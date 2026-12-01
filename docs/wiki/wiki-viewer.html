@@ -226,6 +226,49 @@ timestamp: "2026-12-01T17:16:35.393Z"
   "decisions/index.md": `# Decisions
 
 - [Roblox agent stack chosen around roblox-agent-kit on Windows](./roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) - Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
+- [Multi-game monorepo managed by moonrepo (moon)](./multi-game-monorepo-managed-by-moonrepo-moon.md) - Context
+`,
+  "decisions/multi-game-monorepo-managed-by-moonrepo-moon.md": `---
+type: Decision
+title: Multi-game monorepo managed by moonrepo (moon)
+description: Context
+tags: [monorepo, moonrepo, roblox, architecture]
+status: accepted
+supersedes: roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows
+timestamp: "2026-12-01T17:43:04.462Z"
+---
+
+# Multi-game monorepo managed by moonrepo (moon)
+
+## Context
+
+The repo started as a single-game scaffold (one default.project.json at the root) but the goal is building multiple Roblox games on one account from one repository, with one pinned toolchain, one quality gate, and per-game cloud targets.
+
+## The choice
+
+**moonrepo (moon 2.6.8)** as the monorepo manager:
+
+- Workspace: \`.moon/workspace.yml\` with globs \`games/*\`, \`lib/*\`, \`tools\`
+- Per-project \`moon.yml\` tasks (check/build/test/serve/cloud-publish/cloud-run) delegating to repo-root scripts (\`tools/check.cmd <game>\`)
+- Affected-only CI: \`moon ci\` in GitHub Actions (setup via moonrepo/setup-moon-action)
+- Task caching verified (second identical run = cached)
+- New games: \`tools/new-game.ps1 <name>\` copies games/starter and moon auto-discovers them with zero config edits
+
+**Alternatives rejected:**
+
+- Nx/Turborepo — JS-ecosystem-centric; wrong fit for Luau projects
+- Lune hand-rolled orchestrator — works but homegrown: no affected graph, no caching, no project model
+- Bazel — massively overkill
+- Argon — a Rojo-alternative sync tool, not a monorepo manager
+
+**Structure:** games own their Rojo project, wally deps, design docs, art refs, and a \`game.json\` manifest (universeId/placeId/testPlaceId) for the one-account Open Cloud setup. \`lib/shared/\` is mounted into every game as ReplicatedStorage.Shared via Rojo parent-relative \`$path\` (\`"../../lib/shared"\` — verified working in Rojo 7.7.1).
+
+## Consequences
+
+- Every game must pass \`tools/check.cmd <game>\` (or \`moon run <game>:check\`) — non-zero = not done
+- \`lib/shared\` changes affect all games; \`moon run :check\` gates everything
+- moon v2 schema notes: no \`type\` field in moon.yml; task option is \`runFromWorkspaceRoot: true\`; cmd-script args need backslashes
+- Rokit shims resolve from any repo subdir (walk-up to root rokit.toml — verified)
 `,
   "decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md": `---
 type: Decision
@@ -277,7 +320,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 6 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-01T17:22:03.565Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 10 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-01T17:33:50.037Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -293,11 +336,18 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 ### Pages
 
 - [Roblox Agent Stack Research Report](pages/artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
+- [Roblox Dev Best-Practices Doc Set](pages/artifacts/roblox-dev-best-practices-doc-set.md) — Artifact: extracted best-practices documentation for professional-level Roblox game building.
 - [Page Templates](pages/TEMPLATES.md) — Reference templates for Concept, Entity, and Artifact pages. Follow these when using wiki_note_page.
+
+### Decisions
+
+- [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
 
 ### Learnings
 
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
+- [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
+- [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp
 <!-- wiki-nav:end -->
 
 An [OKF](https://github.com/earendil-works/okf) bundle documenting this project.
@@ -333,6 +383,44 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](./glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) - Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
 - [Studio's MCP mcp.bat breaks on every Studio update](./studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) - The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp
 - [slime-tycoon-forge repo is malware bait, not a Roblox engine](./slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) - While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
+- [slime-tycoon-forge repo is malware bait](./slime-tycoon-forge-repo-is-malware-bait.md) - \`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" with a Download button
+- [repos.md is a URL index, not a practices doc](./repos-md-is-a-url-index-not-a-practices-doc.md) - \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
+- [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](./monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md) - Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):
+`,
+  "learnings/monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md": `---
+type: Learning
+title: "Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths"
+description: "Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):"
+tags: [lune, moonrepo, rokit, rojo, selene, windows, gotchas]
+timestamp: "2026-12-01T17:43:12.158Z"
+---
+
+# Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths
+
+Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):
+
+1. Lune require is compile-time injected: luau.load'ed chunks CANNOT use require (even with environment=getfenv()). Pattern: the runner pre-resolves modules into a map and passes it to specs — specs never call require. Also: luau.load returns a chunk WRAPPER — calling it evaluates the module and returns the module's return value. Dotted module filenames (format.spec.luau) cannot be require'd at all — Lune splits paths on dots, so load them via fs.readFile + luau.load. Dynamic require paths resolve relative to the REQUIRING FILE (not CWD), and require args like process.cwd are string properties, not functions.
+2. moon v2 schema: moon.yml has NO \`type\` field (fields: id, language, layer, stack, tasks, ...); task option is \`runFromWorkspaceRoot: true\` (not runFrom); \`language: unknown\` is valid for Luau/system projects; YAML double-quoted strings need \\\\\\\\ for backslashes — cmd-script args must use backslashes or cmd parses "/c tools/x.cmd" as running "tools".
+3. Rokit shims DO walk up to the nearest rokit.toml — one root rokit.toml covers all games/ subdirs (verified: rojo --version resolves 7.7.1 from games/starter).
+4. Rojo 7.7.1 accepts parent-relative $path ("../../lib/shared") — the clean monorepo shared-code mount, no symlinks needed. But \`optional\`/\`$optional\` are NOT valid project node fields (silently deserialization-fails as "Failed to deserialize JSON").
+5. selene 0.32 config: top-level \`exclude\` exists but matching is unreliable for subdirs on Windows; the robust pattern is passing explicit paths (the gate lints \`lib\\shared games\\<g>\\src games\\<g>\\tests tools\\test.luau\`).
+6. cmd gotcha: unescaped parentheses in \`echo\` inside a parenthesized \`if\` block = "... was unexpected at this time".
+7. GitHub ubuntu runners include pwsh, so PowerShell tool scripts work in CI.
+8. moon needs VCS: \`git init\` before \`moon query\`/\`moon ci\`.
+`,
+  "learnings/repos-md-is-a-url-index-not-a-practices-doc.md": `---
+type: Learning
+title: repos.md is a URL index, not a practices doc
+description: \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
+tags: [roblox, rojo, repos.md]
+timestamp: "2026-12-01T17:34:05.344Z"
+---
+
+# repos.md is a URL index, not a practices doc
+
+\`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sources: desert-bus-2077 (official Rojo-ecosystem demo — typed Net layer, Roact, Foreman/Remodel/Tarmac toolchain), Super-Nostalgia-Zone (218-file shipped game — multi-project Rojo, Argon .model.json fragments, data stores, self-defending core module), plus two .rbxl study corpora.
+
+Read the real code, not the READMEs, when drawing best practices from this repo set; README polish does not correlate with legitimacy (see slime-tycoon-forge).
 `,
   "learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md": `---
 type: Learning
@@ -356,6 +444,20 @@ While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`
 
 The other four repos vetted clean: rojo-rbx/desert-bus-2077 and MaximumADHD/Super-Nostalgia-Zone are high-trust production code; the two .rbxl archives (KH0DIN uncopylocked library, MiaGobble open-sourced projects) are medium-trust study corpora — never publish from them directly, and pre-2018 archive games are broken under modern FilteringEnabled.
 `,
+  "learnings/slime-tycoon-forge-repo-is-malware-bait.md": `---
+type: Learning
+title: slime-tycoon-forge repo is malware bait
+description: "\`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" with a Download button "
+tags: [security, supply-chain, vetting]
+timestamp: "2026-12-01T17:34:05.338Z"
+---
+
+# slime-tycoon-forge repo is malware bait
+
+\`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" with a Download button linking to GitHub Pages, but the \`index.html\` is an XOR-obfuscated base64 payload loader with runtime script injection. Also present: a spam workflow using randomized repo names and a victim-counting file.
+
+Treat this repo as a security case study only — never clone-and-run its assets or open its download link. Documented in \`docs/roblox-dev/05-study-corpora-and-vetting.md\` with a vetting checklist.
+`,
   "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md": `---
 type: Learning
 title: Studio's MCP mcp.bat breaks on every Studio update
@@ -378,14 +480,18 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T17:33:48.561Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T17:43:12.161Z.
 
 ## Recent Decisions
 
+- [Multi-game monorepo managed by moonrepo (moon)](decisions/multi-game-monorepo-managed-by-moonrepo-moon.md) — Context (2026-12-01)
 - [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pit… (2026-12-01)
 
 ## Recent Learnings — development patterns
 
+- [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](learnings/monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md) — Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1): (2026-12-01)
+- [repos.md is a URL index, not a practices doc](learnings/repos-md-is-a-url-index-not-a-practices-doc.md) — \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and re… (2026-12-01)
+- [slime-tycoon-forge repo is malware bait](learnings/slime-tycoon-forge-repo-is-malware-bait.md) — \`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" wit… (2026-12-01)
 - [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicio… (2026-12-01)
 - [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it… (2026-12-01)
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) … (2026-12-01)
@@ -413,11 +519,24 @@ Agent working state lives in \`.pi/todos/\` (empty at bootstrap), which stores P
 
 When game code is added (Luau scripts, Rojo project files, asset folders), this overview and the architecture file tree should be updated to describe the new structure — that is the primary maintenance duty of each sync.
 `,
+  "pages/artifacts/docs-roblox-dev-best-practices-doc-set.md": `---
+type: Artifact
+title: docs/roblox-dev/ best-practices doc set
+description: "Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + "
+tags: [docs, roblox]
+timestamp: "2026-12-01T17:34:05.347Z"
+---
+
+# docs/roblox-dev/ best-practices doc set
+
+Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + trust ratings), 01-project-structure-and-toolchain (pinned toolchains, FilteringEnabled pinning, $ignoreUnknownInstances), 02-code-architecture (ServerSession/ClientSession, server-authoritative sim, atomic PlayerDataStore anti-dupe), 03-networking (typed ApiSpec + generated remotes, 5-question remote checklist), 04-quality-ci-and-deploy (secret-cookie CI deploys, watch+serve dev loop), 05-study-corpora-and-vetting (.rbxl corpora handling, vetting checklist). Notes modern stack equivalents (Foreman→Rokit, submodules→Wally).
+`,
   "pages/artifacts/index.md": `# Artifacts
 
 _Documents, diagrams, and deliverables will be listed here._
 - [Roblox Agent Stack Research Report](./roblox-agent-stack-research-report.md) - Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
 - [Roblox Dev Best-Practices Doc Set](./roblox-dev-best-practices-doc-set.md) - Artifact: extracted best-practices documentation for professional-level Roblox game building.
+- [docs/roblox-dev/ best-practices doc set](./docs-roblox-dev-best-practices-doc-set.md) - Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + 
 `,
   "pages/artifacts/roblox-agent-stack-research-report.md": `---
 type: Artifact
@@ -501,6 +620,7 @@ Knowledge graph: concepts, entities, and artifacts that make up this project.
 - [Artifacts](./artifacts/) — Documents, diagrams, code files, and deliverables
 - [Roblox Agent Stack Research Report](./artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
 - [Roblox Dev Best-Practices Doc Set](./artifacts/roblox-dev-best-practices-doc-set.md) — Artifact: extracted best-practices documentation for professional-level Roblox game building.
+- [docs/roblox-dev/ best-practices doc set](./artifacts/docs-roblox-dev-best-practices-doc-set.md) — Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + 
 `,
   "pages/TEMPLATES.md": `---
 type: Concept
@@ -582,14 +702,19 @@ var WIKI_PAGES = [
     { path: "overview.md", label: "Overview", group: "" },
     { path: "architecture/file-tree.md", label: "File tree", group: "Architecture" },
     { path: "decisions/index.md", label: "Decisions", group: "Decisions" },
+    { path: "decisions/multi-game-monorepo-managed-by-moonrepo-moon.md", label: "Multi-game monorepo managed by moonrepo (moon)", group: "Decisions" },
     { path: "decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md", label: "Roblox agent stack chosen around roblox-agent-kit on Windows", group: "Decisions" },
     { path: "learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
     { path: "learnings/index.md", label: "Learnings", group: "Learnings" },
+    { path: "learnings/monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md", label: "Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths", group: "Learnings" },
+    { path: "learnings/repos-md-is-a-url-index-not-a-practices-doc.md", label: "repos.md is a URL index, not a practices doc", group: "Learnings" },
+    { path: "learnings/slime-tycoon-forge-repo-is-malware-bait.md", label: "slime-tycoon-forge repo is malware bait", group: "Learnings" },
     { path: "learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md", label: "slime-tycoon-forge repo is malware bait, not a Roblox engine", group: "Learnings" },
     { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
     { path: "pages/TEMPLATES.md", label: "Page Templates", group: "Pages" },
     { path: "pages/index.md", label: "Pages", group: "Pages" },
     { path: "pages/artifacts/index.md", label: "Artifacts", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/docs-roblox-dev-best-practices-doc-set.md", label: "docs/roblox-dev/ best-practices doc set", group: "Pages / Artifacts" },
     { path: "pages/artifacts/roblox-agent-stack-research-report.md", label: "Roblox Agent Stack Research Report", group: "Pages / Artifacts" },
     { path: "pages/artifacts/roblox-dev-best-practices-doc-set.md", label: "Roblox Dev Best-Practices Doc Set", group: "Pages / Artifacts" },
     { path: "pages/concepts/index.md", label: "Concepts", group: "Pages / Concepts" },
