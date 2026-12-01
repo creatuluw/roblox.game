@@ -22,7 +22,9 @@
 --      until the next reply that includes it.
 --   2. No business-list sync. The client learns records only from BusinessPlaceReply (new
 --      placement) and then keeps them up to date from BusinessConfigReply / StaffReply, so on a
---      fresh join (before placing anything) the manage panel has no record to open.
+--      fresh join (before placing anything) the manage panel has no record to open — the
+--      building prompt's ManageOpen payload covers that case with a default record (see
+--      onManageOpen).
 --   3. No permit count in any payload, so the "permits: N" chip from §8 is omitted rather than
 --      guessed. Add it to setStreaks here once a payload carries it.
 --   4. The 7-day ledger is not replicated — ManagePanel shows its placeholder block.
@@ -230,6 +232,8 @@ local remotes = {
 	placeReply = Net.remote("BusinessPlaceReply"),
 	configReply = Net.remote("BusinessConfigReply"),
 	staffReply = Net.remote("StaffReply"),
+	-- Fired by a building's ProximityPrompt on the server (LTY-23): "open the manage panel".
+	manageOpen = Net.remote("ManageOpen"),
 }
 
 --- CitySync: { slabs: { [slabId]: true }, cash } — ownership snapshot on join and after a purchase.
@@ -341,11 +345,37 @@ local function onStaffReply(payload: unknown): ()
 	refreshChips()
 end
 
+--- ManageOpen: (slabId, archetypeName?) fired by a building's ProximityPrompt. Opens the panel
+--- for that slab — the record this client already tracks, or, when it has never seen one (fresh
+--- join: v1 has no business-list payload, gap 2), a §5 default record built from the catalog row
+--- the server named. The client only renders; every action still goes through the config/staff
+--- remotes and is re-validated against the caller's own profile server-side.
+local function onManageOpen(slabId: unknown, archetypeName: unknown): ()
+	if type(slabId) ~= "string" or not Net.check.slabId(slabId) then
+		return
+	end
+	local known = businesses[slabId]
+	if known ~= nil then
+		selectedSlab = slabId
+		managePanel.open(known)
+		return
+	end
+	local archetypeId = if type(archetypeName) == "string" then archetypeName else nil
+	local archetype = if archetypeId ~= nil then Catalog.get(archetypeId) else nil
+	if archetypeId == nil or archetype == nil then
+		hud.showAdvisor("That business is not yours to manage.", 4)
+		return
+	end
+	selectedSlab = slabId
+	managePanel.open(defaultRecord(slabId, archetypeId))
+end
+
 remotes.citySync.OnClientEvent:Connect(onCitySync)
 remotes.cityBuyReply.OnClientEvent:Connect(onCityBuyReply)
 remotes.placeReply.OnClientEvent:Connect(onPlaceReply)
 remotes.configReply.OnClientEvent:Connect(onConfigReply)
 remotes.staffReply.OnClientEvent:Connect(onStaffReply)
+remotes.manageOpen.OnClientEvent:Connect(onManageOpen)
 
 -- "My Business" tracker: open the panel on the record we know, or coach the player forward.
 function openManage(): ()

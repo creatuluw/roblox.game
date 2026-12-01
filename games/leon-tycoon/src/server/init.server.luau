@@ -11,7 +11,7 @@ local ORDER = {
 	"BusinessSystem",
 	"StaffSystem",
 	"SettlementSystem",
-	"QACommands",
+	"QACommands", "BuildingsSystem",
 	"WorldGen",
 }
 

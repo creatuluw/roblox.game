@@ -17,7 +17,9 @@
 --     field "priceMult" (0.5..1.5), "quality" (1..3, upgrade only, costs Catalog tier price),
 --     "stockAuto" (boolean). Anything else is refused.
 --
--- Building visuals (models/props on placement) are LTY-23 scope: this system writes state only.
+-- Building visuals (models/props on placement) belong to BuildingsSystem (LTY-23): after a
+-- record is registered this system asks it to draw the model, wrapped in pcall so a cosmetic
+-- failure never blocks gameplay.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -30,6 +32,7 @@ local BusinessLogic = require(Game:WaitForChild("BusinessLogic"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
+local BuildingsSystem = require(script.Parent.BuildingsSystem)
 
 type ProfileData = DataSystem.ProfileData
 type BusinessRecord = DataSystem.BusinessRecord
@@ -188,6 +191,13 @@ local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unkn
 	data.cash -= archetype.buildCost
 	table.insert(data.businesses, record)
 	CityStore.registerBusiness(id, record)
+
+	-- LTY-23: draw the building the new record describes. Visuals are cosmetic, so a failure is
+	-- logged and never blocks (or rolls back) a placement that has already charged the player.
+	local drawn, drawErr = pcall(BuildingsSystem.placeBusiness, id, record)
+	if not drawn then
+		warn(`[BusinessSystem] building for {id} not drawn: {drawErr}`)
+	end
 
 	replyPlace(player, { ok = true, slabId = id, archetype = archetypeKey, cash = data.cash })
 end
