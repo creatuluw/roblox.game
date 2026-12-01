@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T21:13:35.022Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T21:31:26.016Z.
 
 ## Recent Decisions
 
@@ -38,6 +38,7 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T21
 
 ## Preferences & Conventions
 
+- [Judge screenshots with native vision — no external vision delegation](preferences/judge-screenshots-with-native-vision-no-external-vision-dele.md) — PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the… (2026-12-01)
 - [~10-14 archetypes for v1 (focused scope over faithful)](preferences/archetypes-v1-focused-scope.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains … (2026-12-01)
 
 ## Recent Learnings — development patterns
