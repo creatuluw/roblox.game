@@ -1,0 +1,722 @@
+{
+  "schema_version": 1,
+  "game": "LeonTycoon",
+  "spec_revision": 1,
+  "scope": "launch",
+  "milestones": [
+    { "id": "M0", "title": "Foundation" },
+    { "id": "M1", "title": "Core loop playable: place, staff, settle, ledger" },
+    { "id": "M2", "title": "Progression and meta: permits, auctions, offline, leaderboards" },
+    { "id": "M3", "title": "Content, juice and FTUE" },
+    { "id": "M4", "title": "Monetization, social and launch readiness" }
+  ],
+  "features": [
+    {
+      "id": "CORE-00",
+      "milestone": "M0",
+      "title": "Art direction and reference images",
+      "description": "Palette and lighting match spec §7; 12 reference shots generated into art/refs/ with a manifest.",
+      "category": "foundation",
+      "depends_on": [],
+      "skills": ["roblox-reference-art"],
+      "spec_refs": ["§7 World and art direction"],
+      "acceptance": [
+        { "id": "CORE-00-AC1", "given": "the spec §7 palette", "when": "art/refs/manifest.json is checked", "then": "it lists all 12 reference shots (mood-plaza … leaderboard-wall) and each file exists", "verify": ["review"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-01",
+      "milestone": "M0",
+      "title": "Project builds, lints and runs tests",
+      "description": "The repo gate (moon run leon-tycoon:check) passes and the TestRunner reports passing specs.",
+      "category": "foundation",
+      "depends_on": [],
+      "skills": ["roblox-agent-checks"],
+      "spec_refs": ["§0 Identity"],
+      "acceptance": [
+        { "id": "CORE-01-AC1", "given": "the scaffolded project", "when": "tools/check.cmd leon-tycoon runs", "then": "exit code 0 with GATE GREEN and TestRunner ≥ 1 spec, 0 failed", "verify": ["static", "unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-02",
+      "milestone": "M0",
+      "title": "Bootstrap starts every system in order",
+      "description": "Server and client bootstraps start all systems/controllers in dependency order with ready logs.",
+      "category": "foundation",
+      "depends_on": ["CORE-01"],
+      "skills": ["roblox-architecture"],
+      "spec_refs": ["§4 Systems"],
+      "acceptance": [
+        { "id": "CORE-02-AC1", "given": "a Studio playtest", "when": "the server and client boot", "then": "console shows '[server] ready (<n> systems)' and '[client] ready (<n> controllers)' with zero errors or warnings from game code", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-03",
+      "milestone": "M0",
+      "title": "Remotes, validation and rate limiting",
+      "description": "All gameplay remotes defined from Rojo files; shared validator rejects bad payloads; token-bucket rate limiter.",
+      "category": "foundation",
+      "depends_on": ["CORE-02"],
+      "skills": ["roblox-networking", "roblox-security"],
+      "spec_refs": ["§4 Systems", "§2 Rules R15"],
+      "acceptance": [
+        { "id": "CORE-03-AC1", "given": "the validator spec", "when": "payloads NaN, ±inf, negative, fractional, out-of-range, wrong type and oversize strings are fired", "then": "each is rejected and the handler never runs", "verify": ["unit", "engine"] },
+        { "id": "CORE-03-AC2", "given": "a 6-per-minute business-action limit (R15)", "when": "a 7th call arrives inside the window", "then": "it is rejected with a rate signal and state is unchanged", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-04",
+      "milestone": "M0",
+      "title": "Player data loads, saves and migrates",
+      "description": "ProfileStore 'LeonTycoonProd_v1' keyed by UserId; new players get cash 500 template; migration path; failed load kicks.",
+      "category": "data",
+      "depends_on": ["CORE-02"],
+      "skills": ["roblox-data"],
+      "spec_refs": ["§5 Data"],
+      "acceptance": [
+        { "id": "CORE-04-AC1", "given": "a fresh player", "when": "they join via the Mock store", "then": "profile.version == 1, profile.cash == 500, all collection fields empty", "verify": ["unit", "engine"] },
+        { "id": "CORE-04-AC2", "given": "a mutated profile", "when": "the player leaves and rejoins through the Mock store", "then": "all mutated values (cash, slabs, businesses, permits) are restored exactly", "verify": ["engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-05",
+      "milestone": "M0",
+      "title": "QA commands for every state",
+      "description": "ServerStorage.QA invoke surface: help, Cash.grant, Clock.set, Clock.advanceMinutes, Slab.grant, Business.place, Settlement.run, Data.reset, Data.reload, Offline.simulate.",
+      "category": "foundation",
+      "depends_on": ["CORE-04"],
+      "skills": ["roblox-testing"],
+      "spec_refs": ["§4 Systems"],
+      "acceptance": [
+        { "id": "CORE-05-AC1", "given": "QA:Invoke(\"help\") in Studio", "when": "called", "then": "it lists every command and each command mutates state through system APIs; non-Studio callers are refused", "verify": ["engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-06",
+      "milestone": "M0",
+      "title": "World blockout matches the spec layout",
+      "description": "Central Plaza, Docks, Old Town, Midtown, Uptown, Parkside zones exist under Workspace.World with spawn and hero cameras recorded.",
+      "category": "world",
+      "depends_on": ["CORE-00", "CORE-02"],
+      "skills": ["roblox-building", "roblox-architecture"],
+      "spec_refs": ["§7 World and art direction"],
+      "acceptance": [
+        { "id": "CORE-06-AC1", "given": "the §7 zone list", "when": "the blockout is captured from each hero camera", "then": "every zone exists, spawn lands in Central Plaza, and the judge scores composition and readability ≥ 4 against each zone ref", "verify": ["playtest", "visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-07",
+      "milestone": "M0",
+      "title": "Lighting and atmosphere match the art direction",
+      "description": "Future lighting technology, PBR material pass, Atmosphere/Bloom per spec §7 (day baseline; cycle comes with LTY-25).",
+      "category": "world",
+      "depends_on": ["CORE-06"],
+      "skills": ["roblox-lighting"],
+      "spec_refs": ["§7 World and art direction"],
+      "acceptance": [
+        { "id": "CORE-07-AC1", "given": "the §7 lighting values", "when": "inspected via engine probe", "then": "Lighting.Technology == Future, Atmosphere density and Bloom equal spec values, and the judge scores the World rubric ≥ 4 from each hero camera", "verify": ["engine", "visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-08",
+      "milestone": "M0",
+      "title": "UI shell, theme and HUD frame",
+      "description": "Theme StyleSheet (palette §7), HUD placeholders for cash, clock chip, streak chips, advisor card, tracker button; toast helper.",
+      "category": "ui",
+      "depends_on": ["CORE-00", "CORE-02"],
+      "skills": ["roblox-gui"],
+      "spec_refs": ["§8 UI and input"],
+      "acceptance": [
+        { "id": "CORE-08-AC1", "given": "a phone viewport 390x844 and a desktop viewport", "when": "the HUD renders", "then": "all §8 elements appear in position, respect the safe area, and the judge scores the UI rubric ≥ 4", "verify": ["playtest", "visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-09",
+      "milestone": "M0",
+      "title": "Input actions for every platform",
+      "description": "Input map: camera orbit/zoom, panel open/close, bid actions, management actions — keyboard, gamepad and touch bindings.",
+      "category": "foundation",
+      "depends_on": ["CORE-02"],
+      "skills": ["roblox-input"],
+      "spec_refs": ["§8 UI and input"],
+      "acceptance": [
+        { "id": "CORE-09-AC1", "given": "the §8 input map", "when": "each action is triggered from keyboard", "then": "its handler logs a console line; gamepad ButtonA opens panels", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-10",
+      "milestone": "M0",
+      "title": "Analytics events helper",
+      "description": "One AnalyticsWrapper module for the §12 funnel and economy events.",
+      "category": "analytics",
+      "depends_on": ["CORE-04"],
+      "skills": ["roblox-analytics"],
+      "spec_refs": ["§12 Analytics"],
+      "acceptance": [
+        { "id": "CORE-10-AC1", "given": "a scripted placement run", "when": "funnel calls fire", "then": "each event payload logs in Studio without errors and in funnel order", "verify": ["engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "CORE-11",
+      "milestone": "M0",
+      "title": "Audio groups and settings",
+      "description": "Music/SFX/UI SoundGroups; settings toggles persist in profile.",
+      "category": "audio",
+      "depends_on": ["CORE-08"],
+      "skills": ["roblox-audio"],
+      "spec_refs": ["§8 UI and input", "§5 Data"],
+      "acceptance": [
+        { "id": "CORE-11-AC1", "given": "the settings screen", "when": "music/sfx toggles change and the player rejoins", "then": "group volumes and profile.settings persist", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-01",
+      "milestone": "M1",
+      "title": "City slab grid: 48 blocks, 2,352 slabs, district stars",
+      "description": "8×6 block grid of 7×7 slabs (8×8 studs each), 16-stud roads, canal + 2 bridges, rail station, District attributes with stars, Slab/Block tags, slab price labels per district.",
+      "category": "world",
+      "depends_on": ["CORE-06"],
+      "skills": ["roblox-building", "roblox-architecture"],
+      "spec_refs": ["§3 Content", "§7 World and art direction"],
+      "acceptance": [
+        { "id": "LTY-01-AC1", "given": "the built city", "when": "an engine probe counts tagged parts", "then": "exactly 48 blocks tagged Block, 2,352 parts tagged Slab, District.stars ∈ {1..5} matching the §3 district table, and slab count per district matches (8×49, 12×49, 12×49, 10×49, 6×49)", "verify": ["engine"] },
+        { "id": "LTY-01-AC2", "given": "the Docks hero camera", "when": "captured", "then": "the judge scores ≥ 4 on World rubric lines against art/refs/zone-docks.png", "verify": ["visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-02",
+      "milestone": "M1",
+      "title": "ClockSystem: real-time day, trade windows, settlement schedule",
+      "description": "Pure ClockLogic: 1 day = 24 h real time; day window 09–17, night 18–24, settlement at 06:00; injectable time source for QA.",
+      "category": "system",
+      "depends_on": ["CORE-01"],
+      "skills": ["roblox-luau-core"],
+      "spec_refs": ["§4 ClockSystem", "§2 Rules R2"],
+      "acceptance": [
+        { "id": "LTY-02-AC1", "given": "ClockLogic with injected datetimes", "when": "evaluated at 08:59, 09:00, 17:00, 17:01, 18:00, 05:59 and 06:00", "then": "phase returns closed/day/day/night-closing/night/settling/settlement respectively", "verify": ["unit"] },
+        { "id": "LTY-02-AC2", "given": "QA Clock.advanceMinutes", "when": "advanced across 06:00", "then": "exactly one settlement is scheduled and the HUD clock chip shows the correct next-settlement countdown", "verify": ["engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-03",
+      "milestone": "M1",
+      "title": "CatalogLogic: 12 archetype definitions",
+      "description": "Config-driven catalog matching spec §3 exactly (commodity, window, wholesale, price, stock cap, staff slots, wage, utility, build cost, unlock) with a startup validator.",
+      "category": "system",
+      "depends_on": ["CORE-01"],
+      "skills": ["roblox-luau-core"],
+      "spec_refs": ["§3 Content"],
+      "acceptance": [
+        { "id": "LTY-03-AC1", "given": "the catalog table", "when": "CatalogLogic.validate() runs", "then": "12 archetypes, 7 day / 5 night, Bakery wholesale 2 price 5 cap 60 staff 2 wage 20 utility 10 cost 800, Hotel unlock permit 8; unknown commodity or window fails validation", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-04",
+      "milestone": "M1",
+      "title": "MarketLogic: demand pools and share scoring",
+      "description": "4,000 simulated citizens distributed per district band mix; per-district per-commodity per-window demand pools; purchase share = price-band affinity × quality × prestige match × distance decay × (1 + campaign).",
+      "category": "system",
+      "depends_on": ["LTY-02", "LTY-03"],
+      "skills": ["roblox-luau-core", "roblox-game-design"],
+      "spec_refs": ["§4 MarketSystem", "§2 Rules R11", "§3 Content"],
+      "acceptance": [
+        { "id": "LTY-04-AC1", "given": "the Docks district (60/30/10 bands, ★1)", "when": "daily demand pools initialize", "then": "total food demand equals citizens × 1.0 and splits into day and night windows per need weights", "verify": ["unit"] },
+        { "id": "LTY-04-AC2", "given": "two identical bakeries 1 block and 5 blocks from a citizen cluster", "when": "share scores are computed", "then": "the near bakery captures strictly more share, the far one is 0 beyond 6 blocks, and all shares sum to ≤ the pool (no oversell)", "verify": ["unit"] },
+        { "id": "LTY-04-AC3", "given": "any market state", "when": "pools are recomputed from the same seeded inputs", "then": "results are byte-identical (deterministic, quantized 1e-3)", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-05",
+      "milestone": "M1",
+      "title": "Slab purchase at prestige-tiered list price",
+      "description": "CityBuySlabRequest: free slab, cash ≥ price (§3 prices 500/1500/4000/10000/25000), single-authority write; ownership persists.",
+      "category": "system",
+      "depends_on": ["LTY-01", "CORE-03", "CORE-04"],
+      "skills": ["roblox-networking", "roblox-data"],
+      "spec_refs": ["§4 CitySystem", "§2 Rules R3"],
+      "acceptance": [
+        { "id": "LTY-05-AC1", "given": "a player with 500 cash", "when": "they buy a free Docks slab", "then": "cash == 0, profile.slabs gains the slab, and the slab renders owned-highlight for the buyer", "verify": ["unit", "playtest"] },
+        { "id": "LTY-05-AC2", "given": "any slab purchase attempt", "when": "fired with another player's slab, an owned slab, cash below price, or amount −5/NaN/1e9", "then": "every request is rejected, both profiles unchanged, no server errors", "verify": ["unit", "playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-06",
+      "milestone": "M1",
+      "title": "Business placement on owned slabs",
+      "description": "BusinessPlaceRequest: archetype unlocked (starter Bakery/Grocer/Café at permit 1), slab owned + empty, build cost charged (starter placement free), 1 business per slab, build-up animation.",
+      "category": "system",
+      "depends_on": ["LTY-05", "LTY-03", "CORE-03"],
+      "skills": ["roblox-networking", "roblox-building"],
+      "spec_refs": ["§4 BusinessSystem", "§2 Rules R3"],
+      "acceptance": [
+        { "id": "LTY-06-AC1", "given": "an owned empty slab and permit 1", "when": "the player places a Bakery", "then": "the business record exists with suggested priceMult 1.0, stockAuto true, the model spawns with build-up animation, and a second placement on the same slab is rejected", "verify": ["unit", "playtest"] },
+        { "id": "LTY-06-AC2", "given": "placement attempts for Butcher at permit 1 or on an unowned slab", "when": "fired", "then": "rejected with reason; no cash or record change", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-07",
+      "milestone": "M1",
+      "title": "Staff hiring, wages and manager automation",
+      "description": "StaffRequest hire/fire within archetype slots; service capacity = baseCap × (0.6 + 0.2×staffActive); manager (60/day) auto-sets price and stock at 90% optimality; wages accrue at settlement.",
+      "category": "system",
+      "depends_on": ["LTY-06", "CORE-04"],
+      "skills": ["roblox-luau-patterns"],
+      "spec_refs": ["§4 StaffSystem", "§2 Rules R14"],
+      "acceptance": [
+        { "id": "LTY-07-AC1", "given": "a Bakery (cap 60, staff 2)", "when": "staff == 2", "then": "capacity = 60 × 1.0; staff == 1 → 48; staff == 0 → 36; staff == 3 is rejected (slot cap)", "verify": ["unit"] },
+        { "id": "LTY-07-AC2", "given": "a manager enabled on a mis-priced business", "when": "the next settlement runs", "then": "priceMult moves to within 10% of optimal and the ledger includes the 60 manager wage", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-08",
+      "milestone": "M1",
+      "title": "SettlementSystem: the 06:00 daily ledger",
+      "description": "At 06:00: stock bought (auto or held), 50% spoilage of unsold stock, revenue from day/night pools, wages, rent, utilities charged; net written to the 7-day ledger; streak updated; deterministic chunked catch-up for elapsed time.",
+      "category": "system",
+      "depends_on": ["LTY-02", "LTY-04", "LTY-06", "LTY-07"],
+      "skills": ["roblox-luau-patterns", "roblox-data"],
+      "spec_refs": ["§4 SettlementSystem", "§2 Rules R2, R5, R6, R10, R16"],
+      "acceptance": [
+        { "id": "LTY-08-AC1", "given": "a healthy Bakery (60 stock sold at price 5, 2 staff)", "when": "a settlement runs on an unleased block", "then": "ledger line = revenue 300, stock 120, wages 40, rent 30 (10%), utilities 10, net +100; streak == previous + 1", "verify": ["unit"] },
+        { "id": "LTY-08-AC2", "given": "20 unsold stock units at settlement", "when": "spoilage applies", "then": "10 units are destroyed and the next day's auto-order refills to cap", "verify": ["unit"] },
+        { "id": "LTY-08-AC3", "given": "QA Offline.simulate(48h) across 2 settlement times", "when": "catch-up runs", "then": "exactly 2 settlements execute in order, results identical to two separate 24 h runs, server frame never exceeds the 8 ms chunk budget during catch-up", "verify": ["unit", "engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-09",
+      "milestone": "M1",
+      "title": "Management panel and ledger screen",
+      "description": "Manage Business screen: price slider ±50%, stock auto toggle, staff hire/fire, manager toggle, quality buy, campaign button, upgrades, 7-day ledger table (§8).",
+      "category": "ui",
+      "depends_on": ["LTY-06", "LTY-08", "CORE-08"],
+      "skills": ["roblox-gui"],
+      "spec_refs": ["§8 UI and input", "§4 BusinessSystem"],
+      "acceptance": [
+        { "id": "LTY-09-AC1", "given": "an open management panel", "when": "the price slider is set to +25% and saved", "then": "server priceMult == 1.25, the panel re-reads server truth, and the 7-day ledger table renders the §6 example Bakery day (revenue 300 / net +100)", "verify": ["playtest"] },
+        { "id": "LTY-09-AC2", "given": "any panel control", "when": "operated on phone 390x844", "then": "all targets ≥ 56 px, outside thumb zones, closable with Back", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-10",
+      "milestone": "M1",
+      "title": "HUD: cash, clock chip, streak chips",
+      "description": "Cash top-center, clock chip with phase + next-settlement countdown top-right, per-business streak chips with ✓/✗ glyphs top-left, advisor card bottom-left, tracker button bottom-right.",
+      "category": "ui",
+      "depends_on": ["LTY-08", "CORE-08"],
+      "skills": ["roblox-gui"],
+      "spec_refs": ["§8 UI and input"],
+      "acceptance": [
+        { "id": "LTY-10-AC1", "given": "the HUD", "when": "a settlement grants +100 net on business 1", "then": "cash updates, the business-1 streak chip shows ✓ with count 1, and the clock chip countdown decreases in real time", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-11",
+      "milestone": "M2",
+      "title": "Permit chain: slot N+1 needs 3 profitable days",
+      "description": "PermitSystem enforces R4: business N+1 unlocks only after business N posts 3 consecutive net>0 settlements; cap 10; archetype unlock gates per §3; PermitClaimRequest validated.",
+      "category": "system",
+      "depends_on": ["LTY-08"],
+      "skills": ["roblox-game-design"],
+      "spec_refs": ["§4 PermitSystem", "§2 Rules R4"],
+      "acceptance": [
+        { "id": "LTY-11-AC1", "given": "business 1 with streak 2", "when": "PermitClaimRequest fires for slot 2", "then": "rejected; after the 3rd consecutive profitable settlement the same request succeeds and permits == 2", "verify": ["unit", "playtest"] },
+        { "id": "LTY-11-AC2", "given": "a streak broken by a net ≤ 0 day", "when": "the ledger is inspected", "then": "streak reset to 0 and the chip shows ✗", "verify": ["unit"] },
+        { "id": "LTY-11-AC3", "given": "9 owned businesses", "when": "a 10th permit is claimed and an 11th attempted", "then": "the 10th succeeds, the 11th is rejected with cap reason", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-12",
+      "milestone": "M2",
+      "title": "Declining state and quality decay",
+      "description": "3 consecutive net<0 days → declining: −10% effective quality per day compounding, recovered by the next net>0 day; never destroys the business.",
+      "category": "system",
+      "depends_on": ["LTY-08"],
+      "skills": ["roblox-game-design"],
+      "spec_refs": ["§2 Rules R6", "§4 SettlementSystem"],
+      "acceptance": [
+        { "id": "LTY-12-AC1", "given": "a business with 3 net<0 days", "when": "the settlement completes", "then": "decliningDays ≥ 3 and effective quality decays 10% compounding per further loss day, restoring on the next net>0 day; the building is never removed", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-13",
+      "milestone": "M2",
+      "title": "Insolvency: surrender and restart",
+      "description": "cash < 0 at two consecutive settlements → slabs relisted, businesses cleared, player restarts with the starter package; the only forced-loss event.",
+      "category": "system",
+      "depends_on": ["LTY-08", "LTY-05"],
+      "skills": ["roblox-data", "roblox-game-design"],
+      "spec_refs": ["§2 Rules R7"],
+      "acceptance": [
+        { "id": "LTY-13-AC1", "given": "cash driven to −1 before settlement", "when": "two consecutive settlements run", "then": "after the second, slabs and businesses are cleared from the city document, the player has the starter package, and cosmetics/flags survive", "verify": ["unit", "engine"] },
+        { "id": "LTY-13-AC2", "given": "one negative settlement then a positive cash day", "when": "the next settlement runs", "then": "no surrender occurs", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-14",
+      "milestone": "M2",
+      "title": "Block rent: 10% of revenue to landlord or city",
+      "description": "Every settlement charges each business 10% of daily revenue as rent; paid to the block leaseholder, or to the city treasury (sink) when unleased.",
+      "category": "system",
+      "depends_on": ["LTY-08"],
+      "skills": ["roblox-game-design"],
+      "spec_refs": ["§2 Rules R8", "§6 Economy"],
+      "acceptance": [
+        { "id": "LTY-14-AC1", "given": "a business with revenue 300 on an unleased block", "when": "settlement runs", "then": "rent 30 is charged and the city treasury ledger gains 30", "verify": ["unit"] },
+        { "id": "LTY-14-AC2", "given": "the same business on a leased block", "when": "settlement runs", "then": "the 30 rent is credited to the leaseholder's cash", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-15",
+      "milestone": "M2",
+      "title": "Block lease auctions with force-auction cooldowns",
+      "description": "AuctionSystem: premium (★4/★5) blocks lease-only; any block force-auctionable (1 force per initiator per block per 24 h, ≤ 3 concurrent); 120 s bidding + 15 s extension per bid, escrowed bids.",
+      "category": "system",
+      "depends_on": ["LTY-05", "CORE-03"],
+      "skills": ["roblox-networking", "roblox-server-data"],
+      "spec_refs": ["§4 AuctionSystem", "§2 Rules R9"],
+      "acceptance": [
+        { "id": "LTY-15-AC1", "given": "a Parkside block auction", "when": "two players bid 500 then 1000 with escrow", "then": "the second bidder wins at 1000, the first escrow is released, blockLeases gains the winner, and cash reflects exactly one charge", "verify": ["unit", "playtest"] },
+        { "id": "LTY-15-AC2", "given": "cooldown and concurrency rules", "when": "a 2nd force-auction of the same block within 24 h, or a 4th concurrent auction, is attempted", "then": "both are rejected with reasons and no state changes", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-16",
+      "milestone": "M2",
+      "title": "Offline catch-up on rejoin with settlement digest",
+      "description": "On join, elapsed real time is settled via deterministic chunked catch-up; offline yields identical to in-session; join shows a settlement digest of what happened while away.",
+      "category": "data",
+      "depends_on": ["LTY-08", "CORE-04"],
+      "skills": ["roblox-data"],
+      "spec_refs": ["§2 Rules R16", "§4 SettlementSystem", "§11 Social and retention"],
+      "acceptance": [
+        { "id": "LTY-16-AC1", "given": "a player absent 52 h with businesses configured", "when": "they rejoin", "then": "exactly the correct number of settlements applied (accounting settlement times), cash and ledgers equal a continuously-simulated control run, and the digest popup lists each settlement's net", "verify": ["unit", "engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-17",
+      "milestone": "M2",
+      "title": "Marketing campaigns",
+      "description": "CampaignStartRequest: 24 h campaign, cost 100 × district stars, +25% demand weight, max 1 active per business; CampaignSystem expiry.",
+      "category": "system",
+      "depends_on": ["LTY-04"],
+      "skills": ["roblox-game-design"],
+      "spec_refs": ["§4 CampaignSystem", "§2 Rules R12"],
+      "acceptance": [
+        { "id": "LTY-17-AC1", "given": "a Docks bakery (★1) with 100 cash", "when": "a campaign starts", "then": "cash −100, campaignUntil = now + 24 h, and share score gains the 1.25 multiplier in MarketLogic", "verify": ["unit"] },
+        { "id": "LTY-17-AC2", "given": "a business with an active campaign", "when": "a second campaign is requested", "then": "rejected; after expiry the score reverts and a new campaign is accepted", "verify": ["unit", "playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-18",
+      "milestone": "M2",
+      "title": "Cost-optimization upgrade tracks",
+      "description": "3 permanent tracks × 3 tiers: Supplier −10%/tier wholesale, Utilities −15%/tier, Training −10%/tier wages; costs 1,000/5,000/20,000 per track; effects applied at settlement.",
+      "category": "system",
+      "depends_on": ["LTY-08"],
+      "skills": ["roblox-game-design"],
+      "spec_refs": ["§4 UpgradeSystem", "§2 Rules R13", "§6 Economy"],
+      "acceptance": [
+        { "id": "LTY-18-AC1", "given": "a Bakery with Supplier tier 2 and Utilities tier 3", "when": "a settlement runs", "then": "stock cost × 0.8, utilities × 0.55, wage cost unchanged, and tier-3 purchases beyond the cap are rejected", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-19",
+      "milestone": "M2",
+      "title": "Leaderboard writes at settlement",
+      "description": "Two OrderedDataStore boards (LTY_BusinessCount_v1, LTY_AvgNet_v1): count desc; trailing-7-settlement portfolio average net ×100, min 2 businesses; written at each settlement, 6 s/key throttle.",
+      "category": "system",
+      "depends_on": ["LTY-08", "CORE-04"],
+      "skills": ["roblox-server-data"],
+      "spec_refs": ["§4 LeaderboardSystem", "§11 Social and retention", "§2 Rules"],
+      "acceptance": [
+        { "id": "LTY-19-AC1", "given": "a player with 3 businesses and a trailing-7 net sum of +540", "when": "a settlement writes boards", "then": "count board == 3 and avg board == floor(540/3×100) == 18000; a player with 1 business is absent from the avg board", "verify": ["unit", "engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-20",
+      "milestone": "M2",
+      "title": "Leaderboard walls at the plaza",
+      "description": "Two plaza leaderboard walls + panel reading the live boards, with the local player highlighted.",
+      "category": "ui",
+      "depends_on": ["LTY-19", "LTY-01", "CORE-08"],
+      "skills": ["roblox-gui"],
+      "spec_refs": ["§8 UI and input", "§11 Social and retention"],
+      "acceptance": [
+        { "id": "LTY-20-AC1", "given": "the plaza", "when": "a player opens the leaderboard panel", "then": "both boards render top-25 desc with the local row highlighted, and the judge scores the wall shot ≥ 4 against art/refs/leaderboard-wall.png", "verify": ["playtest", "visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-21",
+      "milestone": "M2",
+      "title": "Advisor: budget guidance and next-best action",
+      "description": "AdvisorSystem: one-line contextual hints (can this business clear its costs?, cheapest next slab, streak status), district/prestige explainers, arrows.",
+      "category": "ui",
+      "depends_on": ["LTY-06", "LTY-08"],
+      "skills": ["roblox-gui", "roblox-player-psychology"],
+      "spec_refs": ["§4 AdvisorSystem", "§9 FTUE"],
+      "acceptance": [
+        { "id": "LTY-21-AC1", "given": "cash 700 and a Bakery day-cost ≈ 170", "when": "the advisor evaluates", "then": "the affordability check renders 'day costs ≈ 170; you hold 700' and never recommends an unaffordable action", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-22",
+      "milestone": "M2",
+      "title": "Exploit-hardening pass over management remotes",
+      "description": "Forged, duplicate and out-of-range input over City/Business/Staff/Auction/Campaign/Upgrade remotes; cross-player actions; settlement replay abuse.",
+      "category": "system",
+      "depends_on": ["LTY-05", "LTY-06", "LTY-07", "LTY-15", "LTY-17", "LTY-18"],
+      "skills": ["roblox-security", "roblox-review"],
+      "spec_refs": ["§2 Rules R15", "§4 Systems"],
+      "acceptance": [
+        { "id": "LTY-22-AC1", "given": "a client firing every management remote with NaN, −1, 1e9, strings, 60 calls/min and targeting another player's business", "when": "the burst completes", "then": "server cash, slabs, businesses and permits are unchanged, no error spam, and duplicate settlement triggers are idempotent per day index", "verify": ["unit", "playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-23",
+      "milestone": "M3",
+      "title": "Archetype building kit: 12 PBR models with per-instance variation",
+      "description": "One PBR model per archetype (§3 heights 12–48 studs), seeded hue/height/detail variation per placement, signage that lights at the open window.",
+      "category": "content",
+      "depends_on": ["LTY-06", "CORE-00"],
+      "skills": ["roblox-building", "roblox-lighting"],
+      "spec_refs": ["§3 Content", "§7 World and art direction"],
+      "acceptance": [
+        { "id": "LTY-23-AC1", "given": "12 placed businesses across districts", "when": "each archetype is captured", "then": "all 12 models exist, no two instances of the same archetype are identical (seeded variation present), and the judge scores biz-bakery-day and biz-bar-night ≥ 4 against their refs", "verify": ["visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-24",
+      "milestone": "M3",
+      "title": "Cosmetic crowd and car pools",
+      "description": "≤400 instanced citizens and ≤120 cars, placed as a pure function of demand output (browse near high-demand shops, commute at window changes); server-authoritative demand, client rendering only.",
+      "category": "juice",
+      "depends_on": ["LTY-04"],
+      "skills": ["roblox-performance", "roblox-animation-vfx"],
+      "spec_refs": ["§4 MarketSystem", "§13 Technical budget"],
+      "acceptance": [
+        { "id": "LTY-24-AC1", "given": "a busy district at 12:00", "when": "the crowd renders", "then": "≤ 400 people / ≤ 120 cars exist, clustered near high-share shops, and client FPS at the plaza ≥ 55 on desktop", "verify": ["engine", "visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-25",
+      "milestone": "M3",
+      "title": "Real-clock day/night lighting cycle",
+      "description": "Lighting, sky and shop lighting driven by the server clock: city wakes at 09:00, night venues light at 18:00, settlement lull at 06:00.",
+      "category": "world",
+      "depends_on": ["LTY-02", "CORE-07"],
+      "skills": ["roblox-lighting"],
+      "spec_refs": ["§7 World and art direction", "§2 Rules R2"],
+      "acceptance": [
+        { "id": "LTY-25-AC1", "given": "QA Clock.set at 08:00, 12:00, 19:00 and 02:00", "when": "captured at plaza", "then": "lighting/sky state visibly matches each phase and shop signage switches at 09:00/18:00; judge scores ≥ 4 per phase against mood refs", "verify": ["engine", "visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-26",
+      "milestone": "M3",
+      "title": "District theming: palettes, park, canal, rail station",
+      "description": "Per-district palettes and props per §7, central park (2×2 blocks), canal + 2 bridges, rail station with arriving-train flavor driving tourist arrivals.",
+      "category": "content",
+      "depends_on": ["LTY-01", "CORE-00"],
+      "skills": ["roblox-building"],
+      "spec_refs": ["§3 Content", "§7 World and art direction"],
+      "acceptance": [
+        { "id": "LTY-26-AC1", "given": "each district hero camera", "when": "captured", "then": "palette matches §7 roles, park/canal/bridges/rail exist, and the judge scores each zone ≥ 4 against its §7 ref", "verify": ["visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-27",
+      "milestone": "M3",
+      "title": "FTUE: starter placement and the real-clock lesson",
+      "description": "§9 beats: plaza spawn, guided walk to the reserved slab, free Bakery/Grocer choice + 200 signing bonus, three-lever walkthrough, ledger explainer, return prompt, next-day digest.",
+      "category": "system",
+      "depends_on": ["LTY-21", "LTY-06"],
+      "skills": ["roblox-player-psychology", "roblox-gui"],
+      "spec_refs": ["§9 FTUE", "§4 AdvisorSystem"],
+      "acceptance": [
+        { "id": "LTY-27-AC1", "given": "a fresh profile", "when": "the first session plays out", "then": "first reward ≤ 40 s (signing bonus, cash 500→700), first business placed ≤ 2 min, tutorialDone set, and the return prompt names the next 06:00 settlement", "verify": ["playtest"] },
+        { "id": "LTY-27-AC2", "given": "the FTUE screens", "when": "captured on phone", "then": "each beat renders with ≥ 18 px text and the judge scores the HUD/UI rubric ≥ 4 against art/refs/hud-phone.png", "verify": ["visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-28",
+      "milestone": "M3",
+      "title": "Juice: settlement toast, sale pops, build-up moments",
+      "description": "Cash pop per sale during open hours, settlement summary toast at 06:00 for online players, build-up animation + sound on placement, permit-unlock fanfare.",
+      "category": "juice",
+      "depends_on": ["LTY-09", "CORE-11"],
+      "skills": ["roblox-animation-vfx", "roblox-audio"],
+      "spec_refs": ["§0 Identity", "§8 UI and input"],
+      "acceptance": [
+        { "id": "LTY-28-AC1", "given": "open hours with sales flowing", "when": "a sale lands", "then": "a cash pop renders at the shop, audio fires once per pop, and a settlement toast lists the ledger line at 06:00", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-29",
+      "milestone": "M3",
+      "title": "Cosmetics equip with server validation",
+      "description": "CosmeticEquipRequest: ownership check, per-slot equip (skin family, rooftop deco, name plate, fence, balloon), visual-only effects that persist.",
+      "category": "system",
+      "depends_on": ["LTY-23", "CORE-04"],
+      "skills": ["roblox-networking", "roblox-data"],
+      "spec_refs": ["§4 CosmeticsSystem", "§10 Monetization"],
+      "acceptance": [
+        { "id": "LTY-29-AC1", "given": "an owned skin family", "when": "equipped on a Bakery", "then": "the visual applies, persists across Data.reload, and equipping an unowned cosmetic is rejected with no visual change; ledger values unaffected", "verify": ["unit", "playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-30",
+      "milestone": "M3",
+      "title": "Mobile pass and load performance",
+      "description": "HUD and panels verified at 390×844 with thumb-zone rules; client memory and FPS within budget with a QA-simulated busy city.",
+      "category": "ui",
+      "depends_on": ["LTY-09", "CORE-08"],
+      "skills": ["roblox-gui", "roblox-performance"],
+      "spec_refs": ["§8 UI and input", "§13 Technical budget"],
+      "acceptance": [
+        { "id": "LTY-30-AC1", "given": "a phone viewport with the crowd pool at cap", "when": "the HUD and management panel render", "then": "all targets ≥ 56 px outside thumb zones, client ≥ 30 FPS, and no memory growth over 10 minutes", "verify": ["playtest", "engine"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-31",
+      "milestone": "M4",
+      "title": "Cosmetics shop, products and receipts",
+      "description": "Shop screen listing §10 passes/products with live prices; MarketplaceService purchase flow through an idempotent ReceiptHandler; ids in src/shared/Products.luau.",
+      "category": "monetization",
+      "depends_on": ["LTY-29", "CORE-04"],
+      "skills": ["roblox-monetization"],
+      "spec_refs": ["§10 Monetization", "§8 UI and input"],
+      "acceptance": [
+        { "id": "LTY-31-AC1", "given": "a fake receipt for a product id", "when": "processed twice", "then": "the grant applies exactly once and the shop shows live GetProductInfoAsync prices", "verify": ["unit", "engine"] },
+        { "id": "LTY-31-AC2", "given": "the §10 product list", "when": "audited", "then": "every item is cosmetic and nothing grants cash, demand, permits or time advantage", "verify": ["review"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LTY-32",
+      "milestone": "M4",
+      "title": "Daily and playtime rewards, codes, group reward",
+      "description": "7-day daily cycle (n × 50, day 7 + campaign token, one forgiven miss), playtime rewards 100/150/250 at 10/20/40 min, codes (5/min, single-use), group reward 200 + plate style.",
+      "category": "social",
+      "depends_on": ["LTY-08", "CORE-04"],
+      "skills": ["roblox-growth-design"],
+      "spec_refs": ["§11 Social and retention"],
+      "acceptance": [
+        { "id": "LTY-32-AC1", "given": "QA Daily.setDay(3)", "when": "the daily reward is claimed", "then": "cash +150, streak advances, and a repeated claim the same UTC day pays once only", "verify": ["unit", "playtest"] },
+        { "id": "LTY-32-AC2", "given": "a redeemed code", "when": "redeemed again by the same profile", "then": "rejected; a 6th code redemption within a minute is rate-rejected", "verify": ["unit"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LAUNCH-01",
+      "milestone": "M4",
+      "title": "Security, data and purchase review is clean",
+      "description": "roblox-reviewer over src/ with focus on remotes, city document writes, receipts and settlement authority.",
+      "category": "launch",
+      "depends_on": ["LTY-22", "LTY-31", "LTY-32"],
+      "skills": ["roblox-review", "rafter-code-review"],
+      "spec_refs": ["§4 Systems", "§2 Rules"],
+      "acceptance": [
+        { "id": "LAUNCH-01-AC1", "given": "the full src/ tree", "when": "reviewed", "then": "no Critical or High findings remain (fixes applied and re-reviewed)", "verify": ["review"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LAUNCH-02",
+      "milestone": "M4",
+      "title": "Performance budget holds",
+      "description": "Worst-case load per §13: 100 simulated players, crowd at cap, full catch-up bursts.",
+      "category": "launch",
+      "depends_on": ["LAUNCH-01"],
+      "skills": ["roblox-performance"],
+      "spec_refs": ["§13 Technical budget"],
+      "acceptance": [
+        { "id": "LAUNCH-02-AC1", "given": "QA worst-case load", "when": "3 full settlement cycles run", "then": "server heartbeat ≥ 55 Hz, desktop ≥ 55 FPS / phone ≥ 30 FPS, no instance-count or memory growth", "verify": ["engine", "playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LAUNCH-03",
+      "milestone": "M4",
+      "title": "Store page assets exist",
+      "description": "Icon 512×512 and ≥ 3 thumbnails 1920×1080 in art/marketing/ judged against the §7 direction.",
+      "category": "launch",
+      "depends_on": ["CORE-07"],
+      "skills": ["roblox-reference-art"],
+      "spec_refs": ["§7 World and art direction"],
+      "acceptance": [
+        { "id": "LAUNCH-03-AC1", "given": "art/marketing/", "when": "assets are judged", "then": "1 icon + 3 thumbnails exist and score Store rubric ≥ 4 each", "verify": ["visual"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LAUNCH-04",
+      "milestone": "M4",
+      "title": "Fresh-player full journey",
+      "description": "Reset profile → full §9 FTUE in order → first settlement → first permit claim → second business, zero console errors, screenshots at each beat.",
+      "category": "launch",
+      "depends_on": ["LAUNCH-01", "LAUNCH-02"],
+      "skills": ["roblox-testing"],
+      "spec_refs": ["§9 FTUE", "§1 Loops"],
+      "acceptance": [
+        { "id": "LAUNCH-04-AC1", "given": "a reset profile and QA time compression", "when": "the journey runs", "then": "every §9 beat happens in order within targets, permit 2 unlocks after 3 profitable settlements, and the console stays clean with screenshots at each beat", "verify": ["playtest"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    },
+    {
+      "id": "LAUNCH-05",
+      "milestone": "M4",
+      "title": "Release report is written",
+      "description": "roblox-publish-checklist run; design/RELEASE.md with READY/NOT READY gates, dashboard steps (products, ids, questionnaire), rollback plan.",
+      "category": "launch",
+      "depends_on": ["LAUNCH-04"],
+      "skills": ["roblox-publish-checklist"],
+      "spec_refs": ["§14 Decisions, assumptions and approvals"],
+      "acceptance": [
+        { "id": "LAUNCH-05-AC1", "given": "the checklist run", "when": "design/RELEASE.md is written", "then": "it lists READY/NOT READY per gate and the exact user dashboard steps for product creation and publishing", "verify": ["review"] }
+      ],
+      "status": "todo", "evidence": [], "blocked_reason": null, "notes": ""
+    }
+  ]
+}
