@@ -3,6 +3,7 @@ type: Decision
 title: Roblox agent stack chosen around roblox-agent-kit on Windows
 description: Selected **`roblox-agent-kit` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, `build-game` pitch→launch with evide
 tags: [roblox, agents, windows, toolchain]
+resource: docs/research/roblox-agent-stack.md
 timestamp: "2026-12-01T17:22:20.560Z"
 ---
 

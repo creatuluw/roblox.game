@@ -208,33 +208,234 @@ var WIKI_CONTENT = {
   "architecture/file-tree.md": `---
 type: Artifact
 title: File tree
-description: Complete project file listing with per-file descriptions.
-timestamp: "2026-12-01T17:16:35.393Z"
+description: Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail.
+timestamp: "2026-12-01T18:58:34.234Z"
 ---
 
-# File tree — generated 2026-12-01T17:16:35.404Z
-# Respects .wiki_ignore exclusions.
-# [description] — shorthand summary of each file's function
+# File tree — structural map (2026-12-01)
 
+Represents the multi-game monorepo. Full per-file listings change too fast to track here — this captures the stable structure; use \`wiki_search\` for area detail.
+
+\`\`\`
 .
-├── .pi/ [Pi agent state directory — ephemeral tooling data, not documentation]
-│   └── todos/ [Session todo lists for Pi coding agents (currently empty)]
-├── docs/ [Project documentation root]
-│   └── wiki/ [OKF knowledge bundle — authoritative project map]
-└── .wiki_ignore [Wiki staleness exclusions: wiki itself, build/dependency dirs]
+├── .moon/                      # moon workspace config (workspace.yml, cache/)
+├── .wiki_ignore                # Wiki staleness exclusions (wiki itself, build/, .env, ...)
+├── .env                        # API keys (ROBLOX_API_KEY...) — never committed or wiki-tracked
+├── AGENTS.md                   # Canonical agent rules: the gate, Luau rules, security rules
+├── CONTEXT.md                  # grill-docs interview: city-tycoon glossary + open questions
+├── roblox.yml                  # Agent-kit project manifest
+├── rokit.toml                  # Pinned toolchain (rojo, selene, stylua, luau-lsp, lune, wally)
+├── selene.toml / stylua.toml   # Lint + format config (shared by all games)
+├── docs/
+│   ├── adr/                    # ADR-0001…0012 — locked city-tycoon design decisions
+│   ├── research/               # monopoly-tycoon-city-tycoon-research.md, roblox-agent-stack.md
+│   └── wiki/                   # This OKF knowledge bundle (authoritative project map)
+├── games/
+│   ├── starter/                # First game — starter scaffold + shared-lib integration tests
+│   │   ├── default.project.json  # Rojo mapping (src → game, lib/shared → ReplicatedStorage.Shared)
+│   │   ├── moon.yml            # check/build/test/serve/cloud tasks → tools/ scripts
+│   │   ├── game.json           # universeId/placeId/testPlaceId (one Roblox account)
+│   │   ├── src/                # client/ + server/ Luau
+│   │   ├── tests/              # Lune spec runner tests (*.spec.luau, receive (t, m))
+│   │   ├── design/GAME_SPEC.md # Game pitch/spec
+│   │   ├── art/refs/           # Reference images for vision judging
+│   │   └── wally.toml          # Per-game package deps
+│   └── example-arena/          # Second game — same anatomy as starter
+├── lib/
+│   └── shared/                 # Strict-Luau modules shared by every game (format.luau, ...)
+├── build/                      # Throwaway dev builds (dev.rbxlx) — gitignored artifact
+└── tools/
+    ├── check.cmd               # THE per-game gate: selene → stylua → luau-lsp → rojo build → Lune tests
+    ├── build.cmd               # Per-game dev build (rojo build)
+    ├── cloud.ps1               # Open Cloud publish/run per game (reads game.json, keys from env)
+    ├── new-game.ps1            # Scaffold a new game (copies starter, rewrites identity)
+    ├── test.luau               # Lune spec runner
+    ├── engine_smoke.luau       # Engine smoke test
+    ├── rbx_check.py / rbx_cloud.py  # m4bwav check-report + Open Cloud CLIs
+    ├── studio-mcp.cmd          # Studio MCP launcher wrapper (resolves StudioMCP.exe)
+    ├── link-skills.ps1         # Kit skill linker
+    ├── kit-scripts/            # Vendored roblox-agent-kit scripts
+    └── defs/                   # luau-lsp Roblox type definitions (never lint/format)
+\`\`\`
+`,
+  "decisions/adr-002-deterministic-offline-simulation.md": `---
+type: Decision
+title: "ADR-002: Deterministic offline simulation"
+description: City simulation is fully deterministic and seed-replayable; offline time is settled server-authoritatively on rejoin via chunked catch-up ticks. Offline yields 
+tags: [architecture, offline, economy]
+resource: docs/adr/002-offline-deterministic-simulation.md
+timestamp: "2026-12-01T18:00:27.245Z"
+---
+
+# ADR-002: Deterministic offline simulation
+
+City simulation is fully deterministic and seed-replayable; offline time is settled server-authoritatively on rejoin via chunked catch-up ticks. Offline yields must be identical to in-session yields (fairness rule).
+`,
+  "decisions/adr-002-fairness-constrains-demand-to-npc-only.md": `---
+type: Decision
+title: ADR-002 fairness constraint constrains demand model to NPC-only
+description: ADR-002 (offline yields = in-session yields) rules out players-as-customers revenue (option B). Demand engine must be simulated NPC citizens; player presence is
+tags: [adr, demand, multiplayer]
+timestamp: "2026-12-01T18:20:38.571Z"
+---
+
+# ADR-002 fairness constraint constrains demand model to NPC-only
+
+ADR-002 (offline yields = in-session yields) rules out players-as-customers revenue (option B). Demand engine must be simulated NPC citizens; player presence is cosmetic foot traffic only and never touches the ledger.
+`,
+  "decisions/adr-003-persistent-shared-city-100-players-max.md": `---
+type: Decision
+title: "ADR-003: persistent shared city, 100 players max"
+description: "Locked architecture: one persistent shared city supporting up to 100 players per server, MT-faithful cutthroat direction. World state lives server-side via Data"
+tags: [architecture, adr-003, multiplayer]
+resource: docs/adr/003-persistent-shared-city.md
+timestamp: "2026-12-01T18:08:07.112Z"
+---
+
+# ADR-003: persistent shared city, 100 players max
+
+Locked architecture: one persistent shared city supporting up to 100 players per server, MT-faithful cutthroat direction. World state lives server-side via DataStore + MemoryStore + MessagingService; the deterministic catch-up sim applies to the whole city so every server converges on a single world state; plot mutations serialize through a single authority.
+`,
+  "decisions/adr-004-hybrid-land-acquisition.md": `---
+type: Decision
+title: "ADR-004: Hybrid land acquisition (instant buy + auctions)"
+description: Regular slabs are purchased instantly at list price with prestige-tiered pricing; public auctions are reserved for premium/contested land. Landlord rent applies
+tags: [economy, land, adr-004]
+resource: docs/adr/004-slab-acquisition-hybrid.md
+timestamp: "2026-12-01T18:09:57.444Z"
+---
+
+# ADR-004: Hybrid land acquisition (instant buy + auctions)
+
+Regular slabs are purchased instantly at list price with prestige-tiered pricing; public auctions are reserved for premium/contested land. Landlord rent applies on every block regardless of acquisition path.
+
+Force-to-auction actions carry griefing cooldowns since the city is shared — prevents weaponizing auctions against other players.
+`,
+  "decisions/adr-006-permit-gate-per-business-chain.md": `---
+type: Decision
+title: "ADR-006: permit gate is a per-business chain"
+description: "Locked: business slot N+1 unlocks only after business N posts 3 consecutive profitable real-time days (net settlement, ADR-005) — each business's own ledger gates the next slot, so empire depth equals the player's worst recent business"
+tags: [adr, permits, progression]
+timestamp: "2026-12-01T18:58:34.234Z"
+resource: docs/adr/006-permit-gate-per-business-chain.md
+---
+
+# ADR-006: permit gate is a per-business chain
+
+Business slot N+1 unlocks only after business N posts **3 consecutive profitable real-time days** (net settlement, ADR-005); each business's own daily ledger gates the next slot. Progression is a sequential ladder — a player's empire depth equals their worst recent business.
+
+**Context:** the permit gate's reading had three contested options — (A) per-business chain (literal MT ladder), (B) portfolio-level gate (any streak anywhere unlocks the next slot), (C) per-business parallel permits. The user chose (A), consistent with the original spec wording and ADR-005's authoritative per-business ledger. This supersedes the earlier pending-reading note.
+
+**Consequences:**
+
+- Business #2 unlocks only after business #1 posts 3 consecutive profitable days; business #3 gates on business #2's own streak — each slot reads only that business's net line, so an earlier business can rot while a newer one still gates the next.
+- Every business's **settlement ledger** feeds the gate; the gate is a pure function of that business's daily net-profit history (replayable under ADR-002).
+- UI requirement: each business must show its own streak status (e.g. "2/3 profitable days") so the gate is legible per-business, not just per-player.
+- Streak-reset harshness is pinned separately by ADR-007 (hard reset on a loss day; declining state; insolvency).
+- With a per-business gate, a dead business stops the whole chain — the consequence for chronic loss (ADR-007's decline/sell/refurbish path) determines how a player restarts their ladder.
+`,
+  "decisions/adr-007-streak-reset-declining-insolvency.md": `---
+type: Decision
+title: "ADR-007: streak reset + declining state + whole-player insolvency"
+description: "Locked design decisions: hard reset on a loss day (no decay of winning streaks), declining businesses decay instead of being evicted, and forced loss applies on"
+tags: [adr, economy, bankruptcy]
+resource: docs/adr/007-streak-reset-decay-insolvency.md
+timestamp: "2026-12-01T18:20:38.566Z"
+---
+
+# ADR-007: streak reset + declining state + whole-player insolvency
+
+Locked design decisions: hard reset on a loss day (no decay of winning streaks), declining businesses decay instead of being evicted, and forced loss applies only at whole-player insolvency (MT's actual bankruptcy rule), not per-business.
+`,
+  "decisions/adr-008-npc-citizens-are-the-sole-revenue-source.md": `---
+type: Decision
+title: "ADR-008: NPC citizens are the sole revenue source"
+description: NPC citizens are the only source of revenue in the game economy. Players are ambience/spectacle, never part of the ledger. This is a locked architectural direct
+tags: [economy, design]
+resource: docs/adr/008-npc-demand-engine.md
+timestamp: "2026-12-01T18:23:20.757Z"
+---
+
+# ADR-008: NPC citizens are the sole revenue source
+
+NPC citizens are the only source of revenue in the game economy. Players are ambience/spectacle, never part of the ledger. This is a locked architectural direction (ADR-008).
+`,
+  "decisions/adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md": `---
+type: Decision
+title: "ADR-009: Pooled demand ledger + cosmetic citizen pool"
+description: "Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 people and ≤120 cars o"
+tags: [architecture, economy, crowds, adr-009]
+resource: docs/adr/009-hybrid-demand-simulation.md
+timestamp: "2026-12-01T18:26:29.957Z"
+---
+
+# ADR-009: Pooled demand ledger + cosmetic citizen pool
+
+Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 people and ≤120 cars on screen. Crowds are pure functions of game state, so replays stay deterministic/identical.
+`,
+  "decisions/adr-011-focused-v1-archetype-catalog-config-driven.md": `---
+type: Decision
+title: "ADR-011: focused v1 archetype catalog, config-driven"
+description: Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating hours, utility cost
+tags: [ADR-011, archetypes, config]
+resource: docs/adr/011-catalog-scope-focused-v1.md
+timestamp: "2026-12-01T18:34:53.901Z"
+---
+
+# ADR-011: focused v1 archetype catalog, config-driven
+
+Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating hours, utility costs, footprints, quality tiers) lives in a config-driven table mirroring MT's manual structure, extensible for later era progression.
+`,
+  "decisions/adr-012-onboarding-starter-economics.md": `---
+type: Decision
+title: "ADR-012: Onboarding starter economics"
+description: "Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/archetype advisor shi"
+tags: [onboarding, economy, adr]
+resource: docs/adr/012-starting-conditions-ftue.md
+timestamp: "2026-12-01T18:38:58.266Z"
+---
+
+# ADR-012: Onboarding starter economics
+
+Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/archetype advisor ships as a real UI/tutorial system (not tooltip copy), teaching prestige and budget management via soft guidance before the list-price land game opens at business #2.
 `,
   "decisions/index.md": `# Decisions
 
-- [Roblox agent stack chosen around roblox-agent-kit on Windows](./roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) - Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
-- [Multi-game monorepo managed by moonrepo (moon)](./multi-game-monorepo-managed-by-moonrepo-moon.md) - Context
+- [Roblox agent stack chosen around roblox-agent-kit on Windows](./roblox-agent-stack-chosen-agent-kit-windows.md) - Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
+- [Multi-game monorepo managed by moonrepo (moon)](./multi-game-monorepo-managed-by-moonrepo-moon.md) - moonrepo (moon 2.6.8) as the monorepo manager: games as sibling projects with per-project moon.yml tasks, affected-graph CI via \`moon ci\`, shared Luau in lib/ via Rojo $path, and tools/new-game.ps1 scaffolding — superseding the roblox-agent-kit stack decision for repo organization
+- [Real-time 1:1 time model (ADR-001)](./real-time-1-1-time-model-adr-001.md) - The game clock runs 1:1 with real time: one game day = 24 real hours. Consequences locked into \`docs/adr/0001-time-model-real-time.md\`: the 3-day profit streak
+- [ADR-002: Deterministic offline simulation](./adr-002-deterministic-offline-simulation.md) - City simulation is fully deterministic and seed-replayable; offline time is settled server-authoritatively on rejoin via chunked catch-up ticks. Offline yields
+- [Per-player persistent city for v1 (pending lock)](./per-player-persistent-city-for-v1-pending-lock.md) - Superseded: the per-player private city was the interim recommendation before the user locked the persistent shared city (ADR-003). Shared-city rivalry is v1, not post-v1
+- [ADR-003: persistent shared city, 100 players max](./adr-003-persistent-shared-city-100-players-max.md) - Locked architecture: one persistent shared city supporting up to 100 players per server, MT-faithful cutthroat direction. World state lives server-side via Data
+- [ADR-004: Hybrid land acquisition (instant buy + auctions)](./adr-004-hybrid-land-acquisition.md) - Regular slabs are purchased instantly at list price with prestige-tiered pricing; public auctions are reserved for premium/contested land. Landlord rent applies
+- [ADR-006: permit gate is a per-business chain](./adr-006-permit-gate-per-business-chain.md) - Locked: business slot N+1 unlocks only after business N posts 3 consecutive profitable real-time days (net settlement, ADR-005) — each business's own ledger gates the next slot, so empire depth equals the player's worst recent business
+- [ADR-007: streak reset + declining state + whole-player insolvency](./adr-007-streak-reset-declining-insolvency.md) - Locked design decisions: hard reset on a loss day (no decay of winning streaks), declining businesses decay instead of being evicted, and forced loss applies on
+- [ADR-002 fairness constraint constrains demand model to NPC-only](./adr-002-fairness-constrains-demand-to-npc-only.md) - ADR-002 (offline yields = in-session yields) rules out players-as-customers revenue (option B). Demand engine must be simulated NPC citizens; player presence is
+- [ADR-008: NPC citizens are the sole revenue source](./adr-008-npc-citizens-are-the-sole-revenue-source.md) - NPC citizens are the only source of revenue in the game economy. Players are ambience/spectacle, never part of the ledger. This is a locked architectural direct
+- [ADR-009: Pooled demand ledger + cosmetic citizen pool](./adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md) - Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 people and ≤120 cars o
+- [ADR-011: focused v1 archetype catalog, config-driven](./adr-011-focused-v1-archetype-catalog-config-driven.md) - Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating hours, utility cost
+- [ADR-012: Onboarding starter economics](./adr-012-onboarding-starter-economics.md) - Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/archetype advisor shi
+- [Monetization direction for v1: cosmetics-only](./monetization-direction-for-v1-cosmetics-only.md) - Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa
+`,
+  "decisions/monetization-direction-for-v1-cosmetics-only.md": `---
+type: Decision
+title: "Monetization direction for v1: cosmetics-only"
+description: "Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa"
+tags: [monetization, adr, v1-scope]
+timestamp: "2026-12-01T18:38:58.273Z"
+---
+
+# Monetization direction for v1: cosmetics-only
+
+Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fairness contract; convenience (B) depends on unbuilt systems (advisor is now free core UX, campaign-slot semantics unpinned) — a spec written against vapor. Cosmetics-only is the zero-risk stream, deferring hard calls until the economy is observable live.
 `,
   "decisions/multi-game-monorepo-managed-by-moonrepo-moon.md": `---
 type: Decision
 title: Multi-game monorepo managed by moonrepo (moon)
-description: Context
+description: "moonrepo (moon 2.6.8) as the monorepo manager: games as sibling projects with per-project moon.yml tasks, affected-graph CI via \`moon ci\`, shared Luau in lib/ via Rojo $path, and tools/new-game.ps1 scaffolding — superseding the roblox-agent-kit stack decision for repo organization"
 tags: [monorepo, moonrepo, roblox, architecture]
 status: accepted
-supersedes: roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows
+supersedes: roblox-agent-stack-chosen-agent-kit-windows
 timestamp: "2026-12-01T17:43:04.462Z"
 ---
 
@@ -270,11 +471,39 @@ The repo started as a single-game scaffold (one default.project.json at the root
 - moon v2 schema notes: no \`type\` field in moon.yml; task option is \`runFromWorkspaceRoot: true\`; cmd-script args need backslashes
 - Rokit shims resolve from any repo subdir (walk-up to root rokit.toml — verified)
 `,
-  "decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md": `---
+  "decisions/per-player-persistent-city-for-v1-pending-lock.md": `---
+type: Decision
+title: Per-player persistent city for v1 (pending lock)
+description: "Superseded: the per-player private city was the interim recommendation before the user locked the persistent shared city (ADR-003). Shared-city rivalry is v1, not post-v1"
+tags: [architecture, persistence]
+timestamp: "2026-12-01T18:00:27.253Z"
+---
+
+# Per-player persistent city for v1 (pending lock)
+
+**Superseded.** This was the interim recommendation — each player gets a private persisted city rather than a shared-world architecture, because the then-locked decisions (real-time clock, offline settlement, fairness, permit gate) were per-player-shaped.
+
+The user has since locked the opposite in [ADR-003: persistent shared city, 100 players max](./adr-003-persistent-shared-city-100-players-max.md): one persistent shared city with MT-faithful rivalry is v1 scope. Kept as a decision record of the recommendation trail; do not rely on its direction.
+`,
+  "decisions/real-time-1-1-time-model-adr-001.md": `---
+type: Decision
+title: "Real-time 1:1 time model (ADR-001)"
+description: "The game clock runs 1:1 with real time: one game day = 24 real hours. Consequences locked into \`docs/adr/0001-time-model-real-time.md\`: the 3-day profit streak "
+tags: [design, time]
+resource: docs/adr/0001-time-model-real-time.md
+timestamp: "2026-12-01T17:55:30.372Z"
+---
+
+# Real-time 1:1 time model (ADR-001)
+
+The game clock runs 1:1 with real time: one game day = 24 real hours. Consequences locked into \`docs/adr/0001-time-model-real-time.md\`: the 3-day profit streak goal spans real calendar days, daily settlement runs on the real clock, and the city must persist across sessions.
+`,
+  "decisions/roblox-agent-stack-chosen-agent-kit-windows.md": `---
 type: Decision
 title: Roblox agent stack chosen around roblox-agent-kit on Windows
 description: Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
 tags: [roblox, agents, windows, toolchain]
+resource: docs/research/roblox-agent-stack.md
 timestamp: "2026-12-01T17:22:20.560Z"
 ---
 
@@ -320,7 +549,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 10 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-01T17:33:50.037Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 15 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-01T17:43:23.355Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -335,18 +564,22 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 
 ### Pages
 
+- [docs/roblox-dev/ best-practices doc set](pages/artifacts/docs-roblox-dev-best-practices-doc-set.md) — Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + 
 - [Roblox Agent Stack Research Report](pages/artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
 - [Roblox Dev Best-Practices Doc Set](pages/artifacts/roblox-dev-best-practices-doc-set.md) — Artifact: extracted best-practices documentation for professional-level Roblox game building.
 - [Page Templates](pages/TEMPLATES.md) — Reference templates for Concept, Entity, and Artifact pages. Follow these when using wiki_note_page.
 
 ### Decisions
 
-- [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
+- [Multi-game monorepo managed by moonrepo (moon)](decisions/multi-game-monorepo-managed-by-moonrepo-moon.md) — Context
+- [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-agent-kit-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
 
 ### Learnings
 
-- [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
-- [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
+- [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-roblox-tooling.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
+- [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](learnings/monorepo-wiring-gotchas-lune-rokit.md) — Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):
+- [repos.md is a URL index, not a practices doc](learnings/repos-md-is-a-url-index-not-a-practices-doc.md) — \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
+- [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-malware-bait.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
 - [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp
 <!-- wiki-nav:end -->
 
@@ -357,7 +590,81 @@ An [OKF](https://github.com/earendil-works/okf) bundle documenting this project.
 - [Glossary](./glossary.md) — Key terms for this project
 - [Pages](./pages/) — Concepts, entities, and artifacts of this project
 `,
-  "learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md": `---
+  "learnings/adr-005-net-profit-gate-at-6am-settlement.md": `---
+type: Learning
+title: "ADR-005: net profit gate at 6am settlement"
+description: "ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-business settlement led"
+tags: [adr, economy]
+resource: docs/adr/005-profit-definition-net-settlement.md
+timestamp: "2026-12-01T18:12:04.908Z"
+---
+
+# ADR-005: net profit gate at 6am settlement
+
+ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-business settlement ledger is authoritative, persisted, and replayable, and the UI must surface it to players.
+`,
+  "learnings/adr-010-operational-middle-delegation-scope-locked.md": `---
+type: Learning
+title: "ADR-010: operational middle delegation scope locked"
+description: "Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency penalty. Recorded as ADR"
+tags: [adr, delegation, architecture]
+resource: docs/adr/010-operational-middle-delegation.md
+timestamp: "2026-12-01T18:30:21.337Z"
+---
+
+# ADR-010: operational middle delegation scope locked
+
+Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency penalty. Recorded as ADR-010 with archetype-agnostic levers, so per-archetype cost is mostly art/config, not mechanics.
+`,
+  "learnings/day-night-cycle-rules-out-lighting-bakes.md": `---
+type: Learning
+title: Day/night cycle is a gameplay signal, ruling out static lighting bakes
+description: Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
+tags: [graphics, design]
+timestamp: "2026-12-01T18:57:48.125Z"
+---
+
+# Day/night cycle is a gameplay signal, ruling out static lighting bakes
+
+Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual gameplay signal. Visual direction must support dynamic day/night tied to the clock. Graphics option B (Future lighting, PBR, stylized-realistic) recommended to match the Fortnite-reference bar and give cosmetics value.
+`,
+  "learnings/deep-red-post-mortem-lessons.md": `---
+type: Learning
+title: Deep Red post-mortem lessons
+description: "From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted fa"
+tags: [game-design, post-mortem]
+timestamp: "2026-12-01T17:53:45.512Z"
+---
+
+# Deep Red post-mortem lessons
+
+From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted failure was being too hardcore with too steep a learning curve (store-manager + franchise-owner + magnate roles at once = 'a real job'). This directly validates the project's 'manage or delegate' requirement as the modern fix.
+`,
+  "learnings/delegation-worse-than-active-play.md": `---
+type: Learning
+title: Delegation must stay strictly worse than active play
+description: "Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a sing"
+tags: [game-design, delegation]
+timestamp: "2026-12-01T18:26:29.980Z"
+---
+
+# Delegation must stay strictly worse than active play
+
+Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a single manager making delegation ≈ active play would hollow the loop. This pushes toward archetype-agnostic levers (price, stock, staff/shift, quality) with a manager efficiency penalty (~±10%) rather than per-archetype unique processes (content cost multiplies with catalog size).
+`,
+  "learnings/experience-publish-before-open-cloud-limit.md": `---
+type: Learning
+title: Experience must be published before Open Cloud restriction lists it
+description: When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in 
+tags: [roblox, gotcha]
+timestamp: "2026-12-01T17:59:17.886Z"
+---
+
+# Experience must be published before Open Cloud restriction lists it
+
+When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in Studio first, then refresh.
+`,
+  "learnings/glm-5-3-flash-agent-profile-roblox-tooling.md": `---
 type: Learning
 title: GLM-5.3-Flash agent profile and its Roblox tooling implications
 description: Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox 
@@ -380,14 +687,96 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 `,
   "learnings/index.md": `# Learnings
 
-- [GLM-5.3-Flash agent profile and its Roblox tooling implications](./glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) - Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
+- [GLM-5.3-Flash agent profile and its Roblox tooling implications](./glm-5-3-flash-agent-profile-roblox-tooling.md) - Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
 - [Studio's MCP mcp.bat breaks on every Studio update](./studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) - The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp
-- [slime-tycoon-forge repo is malware bait, not a Roblox engine](./slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) - While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
-- [slime-tycoon-forge repo is malware bait](./slime-tycoon-forge-repo-is-malware-bait.md) - \`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" with a Download button
+- [slime-tycoon-forge repo is malware bait, not a Roblox engine](./slime-tycoon-forge-malware-bait.md) - While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
 - [repos.md is a URL index, not a practices doc](./repos-md-is-a-url-index-not-a-practices-doc.md) - \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
-- [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](./monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md) - Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):
+- [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](./monorepo-wiring-gotchas-lune-rokit.md) - Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):
+- [moon v2 schema changes from v1](./moon-v2-schema-changes-from-v1.md) - moonrepo 2.x dropped the \`type\` field from \`moon.yml\` project configs, and task \`runFrom\` paths became the boolean \`runFromWorkspaceRoot: true\`. Older moon docs
+- [selene exclusion machinery is unreliable for defs files](./selene-exclusion-unreliable-for-defs.md) - Selene's top-level \`exclude\` array and glob patterns failed to match the \`declare\`-syntax definitions file, and \`[files]\` table syntax didn't parse either. Robu
+- [Lune require + luau.load gotchas](./lune-require-luau-load-gotchas.md) - In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property,
+- [Rojo 7.7.1 doesn't support $optional](./rojo-7-7-1-doesn-t-support-optional.md) - The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before buil
+- [rokit add has no non-interactive trust prompt](./rokit-add-has-no-non-interactive-trust-prompt.md) - \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md)
+- [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](./studio-ships-studiomcp-exe-not-mcp-bat.md) - Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritt
+- [Rojo plugin install fails before Studio first run](./rojo-plugin-install-fails-before-studio-first-run.md) - \`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of thumb: launch Studio
+- [Rokit trust prompts cannot be automated](./rokit-trust-prompts-cannot-be-automated.md) - \`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; ro
+- [Monopoly Tycoon core mechanics worth borrowing](./monopoly-tycoon-core-mechanics-worth-borrowing.md) - Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, building quality, an
+- [Deep Red post-mortem lessons](./deep-red-post-mortem-lessons.md) - From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted fa
+- [LeonTycoon architecture transfers to Luau/Lune](./leontycoon-architecture-transfers-to-luau-lune.md) - The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
+- [Internal acceleratable clock for testing](./internal-acceleratable-clock-for-testing.md) - Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) witho
+- [Roblox Open Cloud scope dropdown names vs scope strings](./open-cloud-scope-dropdown-names.md) - In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable by searching "place"
+- [Roblox API key gotchas: name field and unused-key expiry](./roblox-api-key-gotchas.md) - On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key auto-expires after 6
+- [Experience must be published before Open Cloud restriction lists it](./experience-publish-before-open-cloud-limit.md) - When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in
+- [Offline sim makes delegation a core mechanic](./offline-sim-makes-delegation-a-core-mechanic.md) - With deterministic offline settlement, delegation is not optional flavor — the business must be configurable enough (stock, staff, pricing) to genuinely run una
+- [Roblox Open Cloud restrict-by-experience replaced by API Extensions](./open-cloud-restrict-by-experience-gone.md) - The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles under "API Extensions".
+- [ADR-005: net profit gate at 6am settlement](./adr-005-net-profit-gate-at-6am-settlement.md) - ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-business settlement led
+- [MT citizen model provides half-specified NPC demand](./mt-citizen-model-npc-demand.md) - The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the NPC demand engine c
+- [Delegation must stay strictly worse than active play](./delegation-worse-than-active-play.md) - Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a sing
+- [ADR-010: operational middle delegation scope locked](./adr-010-operational-middle-delegation-scope-locked.md) - Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency penalty. Recorded as ADR
+- [New requirements: marketing and cost-optimization features](./marketing-cost-optimization-levers.md) - Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit.
+- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](./day-night-cycle-rules-out-lighting-bakes.md) - Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 `,
-  "learnings/monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md": `---
+  "learnings/internal-acceleratable-clock-for-testing.md": `---
+type: Learning
+title: Internal acceleratable clock for testing
+description: Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) witho
+tags: [testing, time]
+timestamp: "2026-12-01T17:55:30.387Z"
+---
+
+# Internal acceleratable clock for testing
+
+Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) without changing production time behavior.
+`,
+  "learnings/leontycoon-architecture-transfers-to-luau-lune.md": `---
+type: Learning
+title: LeonTycoon architecture transfers to Luau/Lune
+description: The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy 
+tags: [architecture, lentycoon]
+timestamp: "2026-12-01T17:53:45.517Z"
+---
+
+# LeonTycoon architecture transfers to Luau/Lune
+
+The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy map cleanly onto Luau modules with Lune specs, per the research doc's requirement→mechanic mapping table.
+`,
+  "learnings/lune-require-luau-load-gotchas.md": `---
+type: Learning
+title: Lune require + luau.load gotchas
+description: In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property, 
+tags: [lune, luau, testing]
+timestamp: "2026-12-01T17:43:40.493Z"
+---
+
+# Lune require + luau.load gotchas
+
+In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property, not a function. Dynamic require resolves relative to the runner file, not CWD. \`luau.load\` on a module returns a wrapper — calling it evaluates the module and returns its value; you must call \`chunk()\` then invoke the result. Pre-resolving modules into a map injected into the chunk avoids require entirely.
+`,
+  "learnings/marketing-cost-optimization-levers.md": `---
+type: Learning
+title: "New requirements: marketing and cost-optimization features"
+description: "Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit."
+tags: [marketing, cost-optimization, scope]
+timestamp: "2026-12-01T18:30:21.352Z"
+---
+
+# New requirements: marketing and cost-optimization features
+
+Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit. Cost optimization covers supplier contracts, efficiency upgrades, and staffing automation as cost-side levers. Exact semantics (one-off vs timed vs permanent) deliberately deferred to a later question.
+`,
+  "learnings/monopoly-tycoon-core-mechanics-worth-borrowing.md": `---
+type: Learning
+title: Monopoly Tycoon core mechanics worth borrowing
+description: "Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, building quality, an"
+tags: [game-design, economy]
+timestamp: "2026-12-01T17:53:45.505Z"
+---
+
+# Monopoly Tycoon core mechanics worth borrowing
+
+Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, building quality, and complementary-shop clustering (that clustering rule *is* the demand system). One day ≈ 10 real minutes = 5 game years; everything settles at 6am (restock, rents, utility bills); 50% of unsold stock spoils overnight; 2 days in bank red = ejected. Block leases go through public timed auctions (25-year lease = 5 game days); color-group monopolies unlock hotels pulling tourists; railroads earn from housing-overflow commuters and tourists.
+`,
+  "learnings/monorepo-wiring-gotchas-lune-rokit.md": `---
 type: Learning
 title: "Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths"
 description: "Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):"
@@ -408,6 +797,66 @@ Verified-on-machine findings while wiring the multi-game Roblox monorepo (Window
 7. GitHub ubuntu runners include pwsh, so PowerShell tool scripts work in CI.
 8. moon needs VCS: \`git init\` before \`moon query\`/\`moon ci\`.
 `,
+  "learnings/moon-v2-schema-changes-from-v1.md": `---
+type: Learning
+title: moon v2 schema changes from v1
+description: "moonrepo 2.x dropped the \`type\` field from \`moon.yml\` project configs, and task \`runFrom\` paths became the boolean \`runFromWorkspaceRoot: true\`. Older moon docs"
+tags: [moonrepo, monorepo]
+timestamp: "2026-12-01T17:43:40.481Z"
+---
+
+# moon v2 schema changes from v1
+
+moonrepo 2.x dropped the \`type\` field from \`moon.yml\` project configs, and task \`runFrom\` paths became the boolean \`runFromWorkspaceRoot: true\`. Older moon docs/config examples referencing these will fail validation.
+`,
+  "learnings/mt-citizen-model-npc-demand.md": `---
+type: Learning
+title: MT citizen model provides half-specified NPC demand
+description: The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the NPC demand engine c
+tags: [simulation, npc, research]
+timestamp: "2026-12-01T18:20:38.583Z"
+---
+
+# MT citizen model provides half-specified NPC demand
+
+The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the NPC demand engine can build on this rather than design from scratch.
+`,
+  "learnings/offline-sim-makes-delegation-a-core-mechanic.md": `---
+type: Learning
+title: Offline sim makes delegation a core mechanic
+description: With deterministic offline settlement, delegation is not optional flavor — the business must be configurable enough (stock, staff, pricing) to genuinely run una
+tags: [design, simulation]
+timestamp: "2026-12-01T18:00:27.262Z"
+---
+
+# Offline sim makes delegation a core mechanic
+
+With deterministic offline settlement, delegation is not optional flavor — the business must be configurable enough (stock, staff, pricing) to genuinely run unattended. Unattended play is a first-class path, not a fallback.
+`,
+  "learnings/open-cloud-restrict-by-experience-gone.md": `---
+type: Learning
+title: Roblox Open Cloud restrict-by-experience replaced by API Extensions
+description: The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles under "API Extensions".
+tags: [roblox, open-cloud, api-keys]
+timestamp: "2026-12-01T18:01:38.405Z"
+---
+
+# Roblox Open Cloud restrict-by-experience replaced by API Extensions
+
+The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles under "API Extensions". For a solo personal account, leaving these toggles OFF is acceptable since the key is already scoped to the owner's own assets/places.
+`,
+  "learnings/open-cloud-scope-dropdown-names.md": `---
+type: Learning
+title: Roblox Open Cloud scope dropdown names vs scope strings
+description: "In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable by searching "place" "
+tags: [roblox, open-cloud, api-keys]
+timestamp: "2026-12-01T17:59:17.859Z"
+---
+
+# Roblox Open Cloud scope dropdown names vs scope strings
+
+In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable by searching "place" — the system is listed as **luau-execution-sessions**, so search "luau" instead. Similarly \`asset:read/write\` lives under **assets**, and place publishing under **universe-places**.
+`,
   "learnings/repos-md-is-a-url-index-not-a-practices-doc.md": `---
 type: Learning
 title: repos.md is a URL index, not a practices doc
@@ -422,7 +871,79 @@ timestamp: "2026-12-01T17:34:05.344Z"
 
 Read the real code, not the READMEs, when drawing best practices from this repo set; README polish does not correlate with legitimacy (see slime-tycoon-forge).
 `,
-  "learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md": `---
+  "learnings/roblox-api-key-gotchas.md": `---
+type: Learning
+title: "Roblox API key gotchas: name field and unused-key expiry"
+description: "On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key auto-expires after 6"
+tags: [roblox, gotcha]
+timestamp: "2026-12-01T17:59:17.877Z"
+---
+
+# Roblox API key gotchas: name field and unused-key expiry
+
+On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key auto-expires after 60 days of inactivity — regular CI usage keeps it alive. IP restriction should stay off for GitHub runners since their IPs change.
+`,
+  "learnings/rojo-7-7-1-doesn-t-support-optional.md": `---
+type: Learning
+title: Rojo 7.7.1 doesn't support $optional
+description: The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before buil
+tags: [rojo, wally]
+timestamp: "2026-12-01T17:43:40.499Z"
+---
+
+# Rojo 7.7.1 doesn't support $optional
+
+The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before builds; gate should auto-run it when Packages/ is missing.
+`,
+  "learnings/rojo-plugin-install-fails-before-studio-first-run.md": `---
+type: Learning
+title: Rojo plugin install fails before Studio first run
+description: "\`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of thumb: launch Studio"
+tags: [rojo, roblox-studio]
+timestamp: "2026-12-01T17:52:31.679Z"
+---
+
+# Rojo plugin install fails before Studio first run
+
+\`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of thumb: launch Studio once before attempting plugin installs on a fresh machine; retry plugin setup after first run.
+`,
+  "learnings/rokit-add-has-no-non-interactive-trust-prompt.md": `---
+type: Learning
+title: rokit add has no non-interactive trust prompt
+description: \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md) 
+tags: [rokit]
+timestamp: "2026-12-01T17:43:40.502Z"
+---
+
+# rokit add has no non-interactive trust prompt
+
+\`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md) rather than scripted.
+`,
+  "learnings/rokit-trust-prompts-cannot-be-automated.md": `---
+type: Learning
+title: Rokit trust prompts cannot be automated
+description: "\`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; ro"
+tags: [rokit, windows]
+timestamp: "2026-12-01T17:52:31.684Z"
+---
+
+# Rokit trust prompts cannot be automated
+
+\`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; rokit add Regnum/asphalt\`).
+`,
+  "learnings/selene-exclusion-unreliable-for-defs.md": `---
+type: Learning
+title: selene exclusion machinery is unreliable for defs files
+description: "Selene's top-level \`exclude\` array and glob patterns failed to match the \`declare\`-syntax definitions file, and \`[files]\` table syntax didn't parse either. Robu"
+tags: [selene, luau, linting]
+timestamp: "2026-12-01T17:43:40.488Z"
+---
+
+# selene exclusion machinery is unreliable for defs files
+
+Selene's top-level \`exclude\` array and glob patterns failed to match the \`declare\`-syntax definitions file, and \`[files]\` table syntax didn't parse either. Robust fix: don't rely on exclusion — pass explicit paths to selene from the gate script. Also selene's TOML parser rejects tabs inside arrays.
+`,
+  "learnings/slime-tycoon-forge-malware-bait.md": `---
 type: Learning
 title: slime-tycoon-forge repo is malware bait, not a Roblox engine
 description: While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
@@ -444,20 +965,6 @@ While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`
 
 The other four repos vetted clean: rojo-rbx/desert-bus-2077 and MaximumADHD/Super-Nostalgia-Zone are high-trust production code; the two .rbxl archives (KH0DIN uncopylocked library, MiaGobble open-sourced projects) are medium-trust study corpora — never publish from them directly, and pre-2018 archive games are broken under modern FilteringEnabled.
 `,
-  "learnings/slime-tycoon-forge-repo-is-malware-bait.md": `---
-type: Learning
-title: slime-tycoon-forge repo is malware bait
-description: "\`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" with a Download button "
-tags: [security, supply-chain, vetting]
-timestamp: "2026-12-01T17:34:05.338Z"
----
-
-# slime-tycoon-forge repo is malware bait
-
-\`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" with a Download button linking to GitHub Pages, but the \`index.html\` is an XOR-obfuscated base64 payload loader with runtime script injection. Also present: a spam workflow using randomized repo names and a victim-counting file.
-
-Treat this repo as a security case study only — never clone-and-run its assets or open its download link. Documented in \`docs/roblox-dev/05-study-corpora-and-vetting.md\` with a vetting checklist.
-`,
   "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md": `---
 type: Learning
 title: Studio's MCP mcp.bat breaks on every Studio update
@@ -470,6 +977,18 @@ timestamp: "2026-12-01T17:22:20.569Z"
 
 The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp add -l roblox-studio -- tools/studio-mcp.cmd\` so the config survives Studio upgrades.
 `,
+  "learnings/studio-ships-studiomcp-exe-not-mcp-bat.md": `---
+type: Learning
+title: Modern Roblox Studio ships StudioMCP.exe, not mcp.bat
+description: Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritt
+tags: [roblox, mcp, windows]
+timestamp: "2026-12-01T17:52:31.672Z"
+---
+
+# Modern Roblox Studio ships StudioMCP.exe, not mcp.bat
+
+Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritten (commit d90c20d) to resolve the newest \`StudioMCP.exe\` by path search instead.
+`,
   "memory.md": `---
 okf_version: "0.2"
 ---
@@ -480,25 +999,66 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T17:43:12.161Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T18:57:48.130Z.
 
 ## Recent Decisions
 
+- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic d… (2026-12-01)
+- [ADR-012: Onboarding starter economics](decisions/adr-012-onboarding-starter-economics.md) — Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/a… (2026-12-01)
+- [ADR-011: focused v1 archetype catalog, config-driven](decisions/adr-011-focused-v1-archetype-catalog-config-driven.md) — Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating… (2026-12-01)
+- [ADR-009: Pooled demand ledger + cosmetic citizen pool](decisions/adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md) — Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 pe… (2026-12-01)
+- [ADR-008: NPC citizens are the sole revenue source](decisions/adr-008-npc-citizens-are-the-sole-revenue-source.md) — NPC citizens are the only source of revenue in the game economy. Players are ambience/spectacle, never part of the ledger. This is a locked … (2026-12-01)
+- [ADR-002 fairness constraint constrains demand model to NPC-only](decisions/adr-002-fairness-constraint-constrains-demand-model-to-npc-o.md) — ADR-002 (offline yields = in-session yields) rules out players-as-customers revenue (option B). Demand engine must be simulated NPC citizens… (2026-12-01)
+- [ADR-007: streak reset + declining state + whole-player insolvency](decisions/adr-007-streak-reset-declining-state-whole-player-insolvency.md) — Locked design decisions: hard reset on a loss day (no decay of winning streaks), declining businesses decay instead of being evicted, and fo… (2026-12-01)
+- [Permit gate reading pending: chain vs portfolio vs parallel](decisions/permit-gate-reading-pending-chain-vs-portfolio-vs-parallel.md) — Question 6 open: whether permit unlocks are (A) per-business chain (literal MT ladder), (B) portfolio-level city-day streak, or (C) per-busi… (2026-12-01)
+- [ADR-004: Hybrid land acquisition (instant buy + auctions)](decisions/adr-004-hybrid-land-acquisition-instant-buy-auctions.md) — Regular slabs are purchased instantly at list price with prestige-tiered pricing; public auctions are reserved for premium/contested land. L… (2026-12-01)
+- [ADR-003: persistent shared city, 100 players max](decisions/adr-003-persistent-shared-city-100-players-max.md) — Locked architecture: one persistent shared city supporting up to 100 players per server, MT-faithful cutthroat direction. World state lives … (2026-12-01)
+- [Per-player persistent city for v1 (pending lock)](decisions/per-player-persistent-city-for-v1-pending-lock.md) — Recommendation (not yet user-confirmed): each player gets a private persisted city rather than a shared-world architecture, because all lock… (2026-12-01)
+- [ADR-002: Deterministic offline simulation](decisions/adr-002-deterministic-offline-simulation.md) — City simulation is fully deterministic and seed-replayable; offline time is settled server-authoritatively on rejoin via chunked catch-up ti… (2026-12-01)
+- [Real-time 1:1 time model (ADR-001)](decisions/real-time-1-1-time-model-adr-001.md) — The game clock runs 1:1 with real time: one game day = 24 real hours. Consequences locked into \`docs/adr/0001-time-model-real-time.md\`: the … (2026-12-01)
+- [Multi-game monorepo with moonrepo manager](decisions/multi-game-monorepo-with-moonrepo-manager.md) — Pivoted from single-game repo to a true multi-game monorepo: moon (moonrepo) as polyglot task manager with affected-graph CI and caching, ga… (2026-12-01)
 - [Multi-game monorepo managed by moonrepo (moon)](decisions/multi-game-monorepo-managed-by-moonrepo-moon.md) — Context (2026-12-01)
-- [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pit… (2026-12-01)
+
+## Active Rules
+
+- [Separate API keys for test vs publish](rules/separate-api-keys-for-test-vs-publish.md) — When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-on… (2026-12-01)
+- [Gates must fail loudly on zero tests](rules/gates-must-fail-loudly-on-zero-tests.md) — A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tes… (2026-12-01)
+
+## Preferences & Conventions
+
+- [~10-14 archetypes for v1 (focused scope over faithful)](preferences/10-14-archetypes-for-v1-focused-scope-over-faithful.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains … (2026-12-01)
 
 ## Recent Learnings — development patterns
 
-- [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](learnings/monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md) — Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1): (2026-12-01)
-- [repos.md is a URL index, not a practices doc](learnings/repos-md-is-a-url-index-not-a-practices-doc.md) — \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and re… (2026-12-01)
-- [slime-tycoon-forge repo is malware bait](learnings/slime-tycoon-forge-repo-is-malware-bait.md) — \`pogogt12/slime-tycoon-forge\` is not a Roblox project: it contains zero Luau source. Its polished README advertises a "Viscosity engine" wit… (2026-12-01)
-- [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicio… (2026-12-01)
-- [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it… (2026-12-01)
-- [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) … (2026-12-01)
+- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-is-a-gameplay-signal-ruling-out-static-light.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-01)
+- [New requirements: marketing and cost-optimization features](learnings/new-requirements-marketing-and-cost-optimization-features.md) — Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that … (2026-12-01)
+- [ADR-010: operational middle delegation scope locked](learnings/adr-010-operational-middle-delegation-scope-locked.md) — Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency pena… (2026-12-01)
+- [Delegation must stay strictly worse than active play](learnings/delegation-must-stay-strictly-worse-than-active-play.md) — Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain… (2026-12-01)
+- [MT citizen model provides half-specified NPC demand](learnings/mt-citizen-model-provides-half-specified-npc-demand.md) — The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the… (2026-12-01)
+- [ADR-005: net profit gate at 6am settlement](learnings/adr-005-net-profit-gate-at-6am-settlement.md) — ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-bus… (2026-12-01)
+- [Roblox Open Cloud restrict-by-experience replaced by API Extensions](learnings/roblox-open-cloud-restrict-by-experience-replaced-by-api-ext.md) — The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles und… (2026-12-01)
+- [Offline sim makes delegation a core mechanic](learnings/offline-sim-makes-delegation-a-core-mechanic.md) — With deterministic offline settlement, delegation is not optional flavor — the business must be configurable enough (stock, staff, pricing) … (2026-12-01)
+- [Experience must be published before Open Cloud restriction lists it](learnings/experience-must-be-published-before-open-cloud-restriction-l.md) — When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish… (2026-12-01)
+- [Roblox API key gotchas: name field and unused-key expiry](learnings/roblox-api-key-gotchas-name-field-and-unused-key-expiry.md) — On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key … (2026-12-01)
+- [Roblox Open Cloud scope dropdown names vs scope strings](learnings/roblox-open-cloud-scope-dropdown-names-vs-scope-strings.md) — In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable b… (2026-12-01)
+- [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-01)
+- [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market +… (2026-12-01)
+- [Deep Red post-mortem lessons](learnings/deep-red-post-mortem-lessons.md) — From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the dev… (2026-12-01)
+- [Monopoly Tycoon core mechanics worth borrowing](learnings/monopoly-tycoon-core-mechanics-worth-borrowing.md) — Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, … (2026-12-01)
+- [Rokit trust prompts cannot be automated](learnings/rokit-trust-prompts-cannot-be-automated.md) — \`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`c… (2026-12-01)
+- [Rojo plugin install fails before Studio first run](learnings/rojo-plugin-install-fails-before-studio-first-run.md) — \`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of … (2026-12-01)
+- [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](learnings/modern-roblox-studio-ships-studiomcp-exe-not-mcp-bat.md) — Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp… (2026-12-01)
+- [rokit add has no non-interactive trust prompt](learnings/rokit-add-has-no-non-interactive-trust-prompt.md) — \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (docume… (2026-12-01)
+- [Rojo 7.7.1 doesn't support $optional](learnings/rojo-7-7-1-doesn-t-support-optional.md) — The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally … (2026-12-01)
 
 ## Architecture
 
 - [File tree](architecture/file-tree.md) — Complete project file listing with per-file descriptions. (2026-12-01)
+
+## Global Patterns
+
+- [Persistent async-friendly economy](pages/concepts/persistent-async-friendly-economy.md) — Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is n… (2026-12-01)
+- [Bootstrap gates A–E for Roblox toolchain](pages/concepts/bootstrap-gates-a-e-for-roblox-toolchain.md) — Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via As… (2026-12-01)
 
 <!-- wiki-memory:end -->
 `,
@@ -506,18 +1066,22 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T17
 type: System Overview
 title: Overview
 description: What this project contains and its structure.
-timestamp: "2026-12-01T17:16:35.393Z"
+timestamp: "2026-12-01T18:58:34.234Z"
 ---
 
 # Overview
 
-**roblox.game** is a fresh project workspace intended for Roblox game development. As of this bootstrap it contains no source code yet — no README, no package manifest, and no game scripts. The repository currently holds only agent tooling state and this documentation bundle, making \`docs/wiki/\` the single substantive content area.
+**roblox.game** is a multi-game Roblox monorepo managed by [moon](https://moonrepo.dev) (moon 2.6.8). It currently holds two games — \`games/starter\` and \`games/example-arena\` — sharing one strict-Luau library (\`lib/shared/\`), one pinned toolchain (\`rokit.toml\`: rojo, selene, stylua, luau-lsp, lune, wally), and one per-game quality gate (\`tools/check.cmd <game>\` / \`moon run <game>:check\`). Code lives on disk and syncs into Roblox Studio via Rojo. The current design effort is a **Monopoly-Tycoon-style persistent shared-city tycoon**, with the design interview (\`CONTEXT.md\`) and its locked decisions in \`docs/adr/0001–0012\`.
 
-The wiki lives at \`docs/wiki/\` as an OKF (Open Knowledge Format) bundle. It holds the project overview (this file), a glossary of Roblox-development vocabulary, an architecture concept folder (currently just the file tree), and a \`pages/\` subfolder with templates for recording concepts, entities, and artifacts as the project grows. The wiki is the authoritative map of the codebase: future sessions should locate things via this bundle before grepping.
+Layout:
 
-Agent working state lives in \`.pi/todos/\` (empty at bootstrap), which stores Pi session todo lists and is ephemeral — it is excluded from wiki staleness tracking. The \`.wiki_ignore\` file at the root controls what the wiki considers "changed" and already ignores the wiki itself plus common build/dependency directories (\`node_modules/\`, \`dist/\`, \`build/\`, etc.) for when real code arrives.
+- \`games/<name>/\` — one game each: \`default.project.json\` (Rojo), \`moon.yml\` (tasks), \`game.json\` (universe/place ids for the one-account Open Cloud setup), \`src/\` (client/server Luau), \`tests/\` (Lune specs), \`design/\`, \`art/refs/\`, \`wally.toml\`.
+- \`lib/shared/\` — Luau modules shared by every game, mounted as ReplicatedStorage.Shared via Rojo \`$path\`.
+- \`tools/\` — the gate and cloud tooling: \`check.cmd\`, \`build.cmd\`, \`cloud.ps1\`, \`new-game.ps1\`, \`test.luau\`, \`rbx_check.py\` / \`rbx_cloud.py\`, vendored \`kit-scripts/\`, luau-lsp \`defs/\`.
+- \`docs/adr/\` — the locked ADR-001…012 set for the city-tycoon design; \`docs/research/\` holds the Monopoly-Tycoon ground-truth research and the agent-stack report; \`CONTEXT.md\` is the grill-docs interview (glossary + open questions).
+- \`docs/wiki/\` — this OKF knowledge bundle, the authoritative map of the codebase.
 
-When game code is added (Luau scripts, Rojo project files, asset folders), this overview and the architecture file tree should be updated to describe the new structure — that is the primary maintenance duty of each sync.
+Agent working state lives in \`.pi/todos/\` (ephemeral). \`.env\` holds API keys (never committed or wiki-tracked; excluded via \`.wiki_ignore\`). The wiki is updated on every sync: when structure changes, \`overview.md\` and the \`architecture/file-tree\` concept are regenerated; design decisions land as ADR decision concepts with \`resource:\` links into \`docs/adr/\`.
 `,
   "pages/artifacts/docs-roblox-dev-best-practices-doc-set.md": `---
 type: Artifact
@@ -536,7 +1100,22 @@ Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extract
 _Documents, diagrams, and deliverables will be listed here._
 - [Roblox Agent Stack Research Report](./roblox-agent-stack-research-report.md) - Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
 - [Roblox Dev Best-Practices Doc Set](./roblox-dev-best-practices-doc-set.md) - Artifact: extracted best-practices documentation for professional-level Roblox game building.
-- [docs/roblox-dev/ best-practices doc set](./docs-roblox-dev-best-practices-doc-set.md) - Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + 
+- [docs/roblox-dev/ best-practices doc set](./docs-roblox-dev-best-practices-doc-set.md) - Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index +
+- [Monopoly Tycoon city-tycoon research doc](./monopoly-tycoon-city-tycoon-research-doc.md) - \`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex r
+- [Second leaderboard: business count per player](./second-leaderboard-business-count-per-player.md) - Alongside the profit-per-business leaderboard, a second leaderboard ranks players by number of businesses owned (descending). The profit metric itself is still 
+`,
+  "pages/artifacts/monopoly-tycoon-city-tycoon-research-doc.md": `---
+type: Artifact
+title: Monopoly Tycoon city-tycoon research doc
+description: \`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex r
+tags: [research, design, monopoly-tycoon]
+resource: docs/research/monopoly-tycoon-city-tycoon-research.md
+timestamp: "2026-12-01T17:53:45.495Z"
+---
+
+# Monopoly Tycoon city-tycoon research doc
+
+\`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex reviews, the RPS 'Making of' post-mortem, and a requirement→mechanic mapping from the LeonTycoon docs. Serves as the reference for the city-tycoon design work; the grill-docs interview (\`CONTEXT.md\`) has since locked 12 ADRs against it (real-time clock, deterministic offline settlement, shared city, hybrid slab acquisition, net-profit gate, permit chain, streak/decline/insolvency, NPC-only demand, pooled demand + cosmetic citizens, operational levers, focused catalog, starting conditions) — see the ADR-001…012 decision concepts.
 `,
   "pages/artifacts/roblox-agent-stack-research-report.md": `---
 type: Artifact
@@ -567,7 +1146,7 @@ Deep-research deliverable defining the recommended CLIs, MCP servers, and skills
 
 ## Relationships
 
-- Related concept: [glm-53-flash-agent-profile](./glm-53-flash-agent-profile.md)
+- Related concept: [glm-5-3-flash-agent-profile-roblox-tooling](../../learnings/glm-5-3-flash-agent-profile-roblox-tooling.md)
 `,
   "pages/artifacts/roblox-dev-best-practices-doc-set.md": `---
 type: Artifact
@@ -585,7 +1164,7 @@ Artifact: extracted best-practices documentation for professional-level Roblox g
 
 - Source: the five repos listed in \`docs/repos/repos.md\` — all five were cloned and read on 2026-12-01
 - Practices extracted with evidence (file path + snippet + rationale) from \`rojo-rbx/desert-bus-2077\` (official Rojo ecosystem demo) and \`MaximumADHD/Super-Nostalgia-Zone\` (shipped game, 218 files)
-- Study guidance for the two .rbxl archives and a malware case study for \`pogogt12/slime-tycoon-forge\` (see [slime-tycoon-forge-is-malware-bait](./slime-tycoon-forge-is-malware-bait.md) learning) — no practices were extracted from it
+- Study guidance for the two .rbxl archives and a malware case study for \`pogogt12/slime-tycoon-forge\` (see the [slime-tycoon-forge-malware-bait](../../learnings/slime-tycoon-forge-malware-bait.md) learning) — no practices were extracted from it
 
 ## Structure
 
@@ -601,15 +1180,66 @@ Artifact: extracted best-practices documentation for professional-level Roblox g
 - **Location**: \`docs/roblox-dev/\` (6 markdown files, ~880 lines)
 - **Format**: Markdown; every practice cites its source file
 - Generated from: shallow clones of the 5 repos.md repos, read in full on 2026-12-01
-- Aligns with the chosen stack in [roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows](./roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) (Foreman→Rokit, submodules→Wally mappings noted per practice)
+- Aligns with the chosen stack in [roblox-agent-stack-chosen-agent-kit-windows](../../decisions/roblox-agent-stack-chosen-agent-kit-windows.md) (Foreman→Rokit, submodules→Wally mappings noted per practice)
+`,
+  "pages/artifacts/second-leaderboard-business-count-per-player.md": `---
+type: Artifact
+title: "Second leaderboard: business count per player"
+description: Alongside the profit-per-business leaderboard, a second leaderboard ranks players by number of businesses owned (descending). The profit metric itself is still 
+tags: [leaderboard, economy]
+timestamp: "2026-12-01T18:20:38.576Z"
+---
+
+# Second leaderboard: business count per player
+
+Alongside the profit-per-business leaderboard, a second leaderboard ranks players by number of businesses owned (descending). The profit metric itself is still ambiguous and flagged for pinning.
+`,
+  "pages/concepts/bootstrap-gates-a-e-for-roblox-toolchain.md": `---
+type: Concept
+title: Bootstrap gates A–E for Roblox toolchain
+description: "Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via Assistant → ⋯ → Manage"
+tags: [setup, roblox, gates]
+timestamp: "2026-12-01T17:52:31.691Z"
+---
+
+# Bootstrap gates A–E for Roblox toolchain
+
+Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via Assistant → ⋯ → Manage MCP Servers, (C) create Open Cloud API key at create.roblox.com/dashboard/credentials with \`universe-places:write\` + \`universe.place.luau-execution-session:write\` scopes (plus assets read/write for Asphalt), stored in \`ROBLOX_API_KEY\` user env var, (D) rokit trust prompt for asphalt, (E) publish experience and capture universe + place IDs for \`games/starter/game.json\`.
 `,
   "pages/concepts/index.md": `# Concepts
 
 _Abstract ideas and definitions will be listed here._
+- [Bootstrap gates A–E for Roblox toolchain](./bootstrap-gates-a-e-for-roblox-toolchain.md) - Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via Assistant → ⋯ → Manage
+- [Persistent async-friendly economy](./persistent-async-friendly-economy.md) - Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is needed. Businesses ru
+`,
+  "pages/concepts/persistent-async-friendly-economy.md": `---
+type: Concept
+title: Persistent async-friendly economy
+description: "Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is needed. Businesses ru"
+tags: [design, economy]
+timestamp: "2026-12-01T17:55:30.394Z"
+---
+
+# Persistent async-friendly economy
+
+Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is needed. Businesses run unsupervised (delegation is real), pending the offline-simulation decision (question 2, recommendation: deterministic offline sim per LeonTycoon seeded command-log fast-forward).
+`,
+  "pages/entities/adr-013-cosmetics-only-monetization.md": `---
+type: Entity
+title: "ADR-013: Cosmetics-only monetization"
+description: "Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitl"
+tags: [adr, monetization]
+timestamp: "2026-12-01T18:57:48.111Z"
+---
+
+# ADR-013: Cosmetics-only monetization
+
+Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitly deferred until the systems it would enhance exist.
 `,
   "pages/entities/index.md": `# Entities
 
 _Concrete named things will be listed here._
+- [ADR-013: Cosmetics-only monetization](./adr-013-cosmetics-only-monetization.md) - Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitl
 `,
   "pages/index.md": `# Pages
 
@@ -620,7 +1250,12 @@ Knowledge graph: concepts, entities, and artifacts that make up this project.
 - [Artifacts](./artifacts/) — Documents, diagrams, code files, and deliverables
 - [Roblox Agent Stack Research Report](./artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
 - [Roblox Dev Best-Practices Doc Set](./artifacts/roblox-dev-best-practices-doc-set.md) — Artifact: extracted best-practices documentation for professional-level Roblox game building.
-- [docs/roblox-dev/ best-practices doc set](./artifacts/docs-roblox-dev-best-practices-doc-set.md) — Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + 
+- [docs/roblox-dev/ best-practices doc set](./artifacts/docs-roblox-dev-best-practices-doc-set.md) — Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index +
+- [Bootstrap gates A–E for Roblox toolchain](./concepts/bootstrap-gates-a-e-for-roblox-toolchain.md) — Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via Assistant → ⋯ → Manage
+- [Monopoly Tycoon city-tycoon research doc](./artifacts/monopoly-tycoon-city-tycoon-research-doc.md) — \`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex r
+- [Persistent async-friendly economy](./concepts/persistent-async-friendly-economy.md) — Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is needed. Businesses ru
+- [Second leaderboard: business count per player](./artifacts/second-leaderboard-business-count-per-player.md) — Alongside the profit-per-business leaderboard, a second leaderboard ranks players by number of businesses owned (descending). The profit metric itself is still
+- [ADR-013: Cosmetics-only monetization](./entities/adr-013-cosmetics-only-monetization.md) — Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitl
 `,
   "pages/TEMPLATES.md": `---
 type: Concept
@@ -694,6 +1329,51 @@ a stable structure so pages are consistent, skimmable, and well-linked.
 - Generated from: [what data, process, or session produced it]
 \`\`\`
 `,
+  "preferences/archetypes-v1-focused-scope.md": `---
+type: Preference
+title: ~10-14 archetypes for v1 (focused scope over faithful)
+description: "Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark"
+tags: [archetypes, scope, v1]
+timestamp: "2026-12-01T18:30:21.360Z"
+---
+
+# ~10-14 archetypes for v1 (focused scope over faithful)
+
+Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled market; era progression (option A) is a poor fit for the real-time 1:1 clock since gating products behind real-world weeks would crawl. Awaiting user confirmation.
+`,
+  "preferences/index.md": `# Preferences
+
+- [~10-14 archetypes for v1 (focused scope over faithful)](./archetypes-v1-focused-scope.md) - Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark
+`,
+  "rules/gates-must-fail-loudly-on-zero-tests.md": `---
+type: Rule
+title: Gates must fail loudly on zero tests
+description: "A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the \`l"
+tags: [testing, ci]
+timestamp: "2026-12-01T17:43:40.495Z"
+---
+
+# Gates must fail loudly on zero tests
+
+A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the \`luau.load\` wrapper bug. Always assert testCount > 0 in test runners.
+`,
+  "rules/index.md": `# Rules
+
+- [Gates must fail loudly on zero tests](./gates-must-fail-loudly-on-zero-tests.md) - A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the \`l
+- [Separate API keys for test vs publish](./separate-api-keys-for-test-vs-publish.md) - When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-pl
+`,
+  "rules/separate-api-keys-for-test-vs-publish.md": `---
+type: Rule
+title: Separate API keys for test vs publish
+description: When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-pl
+tags: [roblox, security, ci]
+timestamp: "2026-12-01T17:59:17.868Z"
+---
+
+# Separate API keys for test vs publish
+
+When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-places:write\`) for live shipping. Never reuse the CI/test key for production publishes.
+`,
 };
 var WIKI_PAGES = [
     { path: "index.md", label: "Project Knowledge Wiki", group: "" },
@@ -701,24 +1381,69 @@ var WIKI_PAGES = [
     { path: "memory.md", label: "Memory — the live contract", group: "" },
     { path: "overview.md", label: "Overview", group: "" },
     { path: "architecture/file-tree.md", label: "File tree", group: "Architecture" },
+    { path: "decisions/adr-002-fairness-constrains-demand-to-npc-only.md", label: "ADR-002 fairness constraint constrains demand model to NPC-only", group: "Decisions" },
+    { path: "decisions/adr-002-deterministic-offline-simulation.md", label: "ADR-002: Deterministic offline simulation", group: "Decisions" },
+    { path: "decisions/adr-003-persistent-shared-city-100-players-max.md", label: "ADR-003: persistent shared city, 100 players max", group: "Decisions" },
+    { path: "decisions/adr-004-hybrid-land-acquisition.md", label: "ADR-004: Hybrid land acquisition (instant buy + auctions)", group: "Decisions" },
+    { path: "decisions/adr-006-permit-gate-per-business-chain.md", label: "ADR-006: permit gate is a per-business chain", group: "Decisions" },
+    { path: "decisions/adr-007-streak-reset-declining-insolvency.md", label: "ADR-007: streak reset + declining state + whole-player insolvency", group: "Decisions" },
+    { path: "decisions/adr-008-npc-citizens-are-the-sole-revenue-source.md", label: "ADR-008: NPC citizens are the sole revenue source", group: "Decisions" },
+    { path: "decisions/adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md", label: "ADR-009: Pooled demand ledger + cosmetic citizen pool", group: "Decisions" },
+    { path: "decisions/adr-011-focused-v1-archetype-catalog-config-driven.md", label: "ADR-011: focused v1 archetype catalog, config-driven", group: "Decisions" },
+    { path: "decisions/adr-012-onboarding-starter-economics.md", label: "ADR-012: Onboarding starter economics", group: "Decisions" },
     { path: "decisions/index.md", label: "Decisions", group: "Decisions" },
+    { path: "decisions/monetization-direction-for-v1-cosmetics-only.md", label: "Monetization direction for v1: cosmetics-only", group: "Decisions" },
     { path: "decisions/multi-game-monorepo-managed-by-moonrepo-moon.md", label: "Multi-game monorepo managed by moonrepo (moon)", group: "Decisions" },
-    { path: "decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md", label: "Roblox agent stack chosen around roblox-agent-kit on Windows", group: "Decisions" },
-    { path: "learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
+    { path: "decisions/per-player-persistent-city-for-v1-pending-lock.md", label: "Per-player persistent city for v1 (pending lock)", group: "Decisions" },
+    { path: "decisions/real-time-1-1-time-model-adr-001.md", label: "Real-time 1:1 time model (ADR-001)", group: "Decisions" },
+    { path: "decisions/roblox-agent-stack-chosen-agent-kit-windows.md", label: "Roblox agent stack chosen around roblox-agent-kit on Windows", group: "Decisions" },
+    { path: "learnings/adr-005-net-profit-gate-at-6am-settlement.md", label: "ADR-005: net profit gate at 6am settlement", group: "Learnings" },
+    { path: "learnings/adr-010-operational-middle-delegation-scope-locked.md", label: "ADR-010: operational middle delegation scope locked", group: "Learnings" },
+    { path: "learnings/day-night-cycle-rules-out-lighting-bakes.md", label: "Day/night cycle is a gameplay signal, ruling out static lighting bakes", group: "Learnings" },
+    { path: "learnings/deep-red-post-mortem-lessons.md", label: "Deep Red post-mortem lessons", group: "Learnings" },
+    { path: "learnings/delegation-worse-than-active-play.md", label: "Delegation must stay strictly worse than active play", group: "Learnings" },
+    { path: "learnings/experience-publish-before-open-cloud-limit.md", label: "Experience must be published before Open Cloud restriction lists it", group: "Learnings" },
+    { path: "learnings/glm-5-3-flash-agent-profile-roblox-tooling.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
+    { path: "learnings/internal-acceleratable-clock-for-testing.md", label: "Internal acceleratable clock for testing", group: "Learnings" },
     { path: "learnings/index.md", label: "Learnings", group: "Learnings" },
-    { path: "learnings/monorepo-wiring-gotchas-lune-require-moon-v2-schema-rokit-wa.md", label: "Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths", group: "Learnings" },
+    { path: "learnings/leontycoon-architecture-transfers-to-luau-lune.md", label: "LeonTycoon architecture transfers to Luau/Lune", group: "Learnings" },
+    { path: "learnings/lune-require-luau-load-gotchas.md", label: "Lune require + luau.load gotchas", group: "Learnings" },
+    { path: "learnings/studio-ships-studiomcp-exe-not-mcp-bat.md", label: "Modern Roblox Studio ships StudioMCP.exe, not mcp.bat", group: "Learnings" },
+    { path: "learnings/monopoly-tycoon-core-mechanics-worth-borrowing.md", label: "Monopoly Tycoon core mechanics worth borrowing", group: "Learnings" },
+    { path: "learnings/monorepo-wiring-gotchas-lune-rokit.md", label: "Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths", group: "Learnings" },
+    { path: "learnings/moon-v2-schema-changes-from-v1.md", label: "moon v2 schema changes from v1", group: "Learnings" },
+    { path: "learnings/mt-citizen-model-npc-demand.md", label: "MT citizen model provides half-specified NPC demand", group: "Learnings" },
+    { path: "learnings/marketing-cost-optimization-levers.md", label: "New requirements: marketing and cost-optimization features", group: "Learnings" },
+    { path: "learnings/offline-sim-makes-delegation-a-core-mechanic.md", label: "Offline sim makes delegation a core mechanic", group: "Learnings" },
     { path: "learnings/repos-md-is-a-url-index-not-a-practices-doc.md", label: "repos.md is a URL index, not a practices doc", group: "Learnings" },
-    { path: "learnings/slime-tycoon-forge-repo-is-malware-bait.md", label: "slime-tycoon-forge repo is malware bait", group: "Learnings" },
-    { path: "learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md", label: "slime-tycoon-forge repo is malware bait, not a Roblox engine", group: "Learnings" },
+    { path: "learnings/roblox-api-key-gotchas.md", label: "Roblox API key gotchas: name field and unused-key expiry", group: "Learnings" },
+    { path: "learnings/open-cloud-restrict-by-experience-gone.md", label: "Roblox Open Cloud restrict-by-experience replaced by API Extensions", group: "Learnings" },
+    { path: "learnings/open-cloud-scope-dropdown-names.md", label: "Roblox Open Cloud scope dropdown names vs scope strings", group: "Learnings" },
+    { path: "learnings/rojo-7-7-1-doesn-t-support-optional.md", label: "Rojo 7.7.1 doesn't support $optional", group: "Learnings" },
+    { path: "learnings/rojo-plugin-install-fails-before-studio-first-run.md", label: "Rojo plugin install fails before Studio first run", group: "Learnings" },
+    { path: "learnings/rokit-add-has-no-non-interactive-trust-prompt.md", label: "rokit add has no non-interactive trust prompt", group: "Learnings" },
+    { path: "learnings/rokit-trust-prompts-cannot-be-automated.md", label: "Rokit trust prompts cannot be automated", group: "Learnings" },
+    { path: "learnings/selene-exclusion-unreliable-for-defs.md", label: "selene exclusion machinery is unreliable for defs files", group: "Learnings" },
+    { path: "learnings/slime-tycoon-forge-malware-bait.md", label: "slime-tycoon-forge repo is malware bait, not a Roblox engine", group: "Learnings" },
     { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
     { path: "pages/TEMPLATES.md", label: "Page Templates", group: "Pages" },
     { path: "pages/index.md", label: "Pages", group: "Pages" },
     { path: "pages/artifacts/index.md", label: "Artifacts", group: "Pages / Artifacts" },
     { path: "pages/artifacts/docs-roblox-dev-best-practices-doc-set.md", label: "docs/roblox-dev/ best-practices doc set", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/monopoly-tycoon-city-tycoon-research-doc.md", label: "Monopoly Tycoon city-tycoon research doc", group: "Pages / Artifacts" },
     { path: "pages/artifacts/roblox-agent-stack-research-report.md", label: "Roblox Agent Stack Research Report", group: "Pages / Artifacts" },
     { path: "pages/artifacts/roblox-dev-best-practices-doc-set.md", label: "Roblox Dev Best-Practices Doc Set", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/second-leaderboard-business-count-per-player.md", label: "Second leaderboard: business count per player", group: "Pages / Artifacts" },
+    { path: "pages/concepts/bootstrap-gates-a-e-for-roblox-toolchain.md", label: "Bootstrap gates A–E for Roblox toolchain", group: "Pages / Concepts" },
     { path: "pages/concepts/index.md", label: "Concepts", group: "Pages / Concepts" },
-    { path: "pages/entities/index.md", label: "Entities", group: "Pages / Entities" }
+    { path: "pages/concepts/persistent-async-friendly-economy.md", label: "Persistent async-friendly economy", group: "Pages / Concepts" },
+    { path: "pages/entities/adr-013-cosmetics-only-monetization.md", label: "ADR-013: Cosmetics-only monetization", group: "Pages / Entities" },
+    { path: "pages/entities/index.md", label: "Entities", group: "Pages / Entities" },
+    { path: "preferences/archetypes-v1-focused-scope.md", label: "~10-14 archetypes for v1 (focused scope over faithful)", group: "Preferences" },
+    { path: "preferences/index.md", label: "Preferences", group: "Preferences" },
+    { path: "rules/gates-must-fail-loudly-on-zero-tests.md", label: "Gates must fail loudly on zero tests", group: "Rules" },
+    { path: "rules/index.md", label: "Rules", group: "Rules" },
+    { path: "rules/separate-api-keys-for-test-vs-publish.md", label: "Separate API keys for test vs publish", group: "Rules" }
 ];
 (function(){
 var a=document.getElementById("hljs-light"),d=document.getElementById("hljs-dark"),t=document.getElementById("themeToggle"),i=document.getElementById("themeIcon");

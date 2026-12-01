@@ -14,7 +14,7 @@ Artifact: extracted best-practices documentation for professional-level Roblox g
 
 - Source: the five repos listed in `docs/repos/repos.md` — all five were cloned and read on 2026-12-01
 - Practices extracted with evidence (file path + snippet + rationale) from `rojo-rbx/desert-bus-2077` (official Rojo ecosystem demo) and `MaximumADHD/Super-Nostalgia-Zone` (shipped game, 218 files)
-- Study guidance for the two .rbxl archives and a malware case study for `pogogt12/slime-tycoon-forge` (see [slime-tycoon-forge-is-malware-bait](./slime-tycoon-forge-is-malware-bait.md) learning) — no practices were extracted from it
+- Study guidance for the two .rbxl archives and a malware case study for `pogogt12/slime-tycoon-forge` (see the [slime-tycoon-forge-malware-bait](../../learnings/slime-tycoon-forge-malware-bait.md) learning) — no practices were extracted from it
 
 ## Structure
 
@@ -30,4 +30,4 @@ Artifact: extracted best-practices documentation for professional-level Roblox g
 - **Location**: `docs/roblox-dev/` (6 markdown files, ~880 lines)
 - **Format**: Markdown; every practice cites its source file
 - Generated from: shallow clones of the 5 repos.md repos, read in full on 2026-12-01
-- Aligns with the chosen stack in [roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows](./roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) (Foreman→Rokit, submodules→Wally mappings noted per practice)
+- Aligns with the chosen stack in [roblox-agent-stack-chosen-agent-kit-windows](../../decisions/roblox-agent-stack-chosen-agent-kit-windows.md) (Foreman→Rokit, submodules→Wally mappings noted per practice)

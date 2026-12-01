@@ -1,0 +1,8 @@
+{
+ "name": "leon-tycoon",
+ "title": "LeonTycoon",
+ "universeId": 10780239763,
+ "placeId": 130801253090344,
+ "testPlaceId": null,
+ "notes": "One Roblox account hosts every game in this repo as its own experience. After creating the experience at create.roblox.com, fill universeId + placeId (production) and testPlaceId (a separate test place for CI uploads). Keys stay in env vars - never here. tools/cloud.ps1 reads this file."
+}

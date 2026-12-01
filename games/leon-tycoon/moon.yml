@@ -1,0 +1,41 @@
+# moon project config: games/leon-tycoon
+language: unknown
+
+tasks:
+  check:
+    command: cmd
+    args: ["/c", "tools\\check.cmd", "leon-tycoon"]
+    options:
+      runFromWorkspaceRoot: true
+      cache: true
+
+  build:
+    command: cmd
+    args: ["/c", "tools\\build.cmd", "leon-tycoon"]
+    options:
+      runFromWorkspaceRoot: true
+
+  test:
+    command: lune
+    args: ["run", "tools/test.luau", "leon-tycoon"]
+    options:
+      runFromWorkspaceRoot: true
+
+  serve:
+    command: rojo
+    args: ["serve", "games/leon-tycoon/default.project.json"]
+    options:
+      runFromWorkspaceRoot: true
+      persistent: true
+
+  cloud-publish:
+    command: powershell
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/cloud.ps1", "publish", "leon-tycoon"]
+    options:
+      runFromWorkspaceRoot: true
+
+  cloud-run:
+    command: powershell
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/cloud.ps1", "run", "leon-tycoon"]
+    options:
+      runFromWorkspaceRoot: true

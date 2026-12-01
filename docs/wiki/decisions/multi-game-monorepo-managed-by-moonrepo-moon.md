@@ -1,10 +1,10 @@
 ---
 type: Decision
 title: Multi-game monorepo managed by moonrepo (moon)
-description: Context
+description: "moonrepo (moon 2.6.8) as the monorepo manager: games as sibling projects with per-project moon.yml tasks, affected-graph CI via `moon ci`, shared Luau in lib/ via Rojo $path, and tools/new-game.ps1 scaffolding — superseding the roblox-agent-kit stack decision for repo organization"
 tags: [monorepo, moonrepo, roblox, architecture]
 status: accepted
-supersedes: roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows
+supersedes: roblox-agent-stack-chosen-agent-kit-windows
 timestamp: "2026-12-01T17:43:04.462Z"
 ---
 

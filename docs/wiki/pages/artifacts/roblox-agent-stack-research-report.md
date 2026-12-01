@@ -27,4 +27,4 @@ Deep-research deliverable defining the recommended CLIs, MCP servers, and skills
 
 ## Relationships
 
-- Related concept: [glm-53-flash-agent-profile](./glm-53-flash-agent-profile.md)
+- Related concept: [glm-5-3-flash-agent-profile-roblox-tooling](../../learnings/glm-5-3-flash-agent-profile-roblox-tooling.md)

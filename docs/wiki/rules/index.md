@@ -1,3 +1,5 @@
 # Rules
 
 - [Gates must fail loudly on zero tests](./gates-must-fail-loudly-on-zero-tests.md) - A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the `l
+- [Separate API keys for test vs publish](./separate-api-keys-for-test-vs-publish.md) - When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (`universe-pl
+- [Repo game-build workflow: scaffold → game-spec → build-game](./repo-game-build-workflow-scaffold-game-spec-build-game.md) - When starting a new game in this repo: scaffold via `tools/new-game.ps1 <name>`, then run the `game-spec` skill to convert CONTEXT.md + ADRs into `design/GAME_S
