@@ -83,9 +83,14 @@ version = "1.2.7"
 dependencies = [["collections", "jsdotlua/collections@1.2.7"]]
 
 [[package]]
+name = "lm-loleris/profilestore"
+version = "1.0.3"
+dependencies = []
+
+[[package]]
 name = "ptw/leon-tycoon"
 version = "0.1.0"
-dependencies = [["Janitor", "howmanysmall/janitor@1.18.3"], ["Promise", "roblox/promise@3.5.2"], ["Signal", "roblox/signals@0.9.0"]]
+dependencies = [["Janitor", "howmanysmall/janitor@1.18.3"], ["Promise", "roblox/promise@3.5.2"], ["Signal", "roblox/signals@0.9.0"], ["ProfileStore", "lm-loleris/profilestore@1.0.3"]]
 
 [[package]]
 name = "roblox/promise"

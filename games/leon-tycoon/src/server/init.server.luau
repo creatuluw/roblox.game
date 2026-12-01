@@ -1,14 +1,34 @@
 --!strict
 -- src/server/init.server.luau
--- Server bootstrap. Keep each gameplay system in its own module under src/server/systems/
--- and register it here. Never trust the client: all state mutations are server-authoritative.
+-- Server bootstrap: starts every system in dependency order (CORE-02).
+-- Each system is a ModuleScript under Systems/ exposing .init() (idempotent).
 
-local Players = game:GetService("Players")
+local Systems = script.Parent:WaitForChild("Systems")
 
-local function onPlayerAdded(player: Player)
-	print(`[server] {player.Name} joined`)
+local ORDER =
+	{ "DataSystem", "CitySystem", "BusinessSystem", "StaffSystem", "SettlementSystem", "WorldGen" }
+
+for _, name in ORDER do
+	local mod = Systems:FindFirstChild(name)
+	if not mod then
+		warn(`[boot] missing system: {name}`)
+		continue
+	end
+	local ok, sys = pcall(require, mod)
+	if not ok then
+		warn(`[boot] {name} require failed: {sys}`)
+		continue
+	end
+	if type(sys.init) ~= "function" then
+		warn(`[boot] {name} has no init()`)
+		continue
+	end
+	local okInit, err = pcall(sys.init)
+	if okInit then
+		print(`[boot] {name} ok`)
+	else
+		warn(`[boot] {name} FAILED: {err}`)
+	end
 end
 
-Players.PlayerAdded:Connect(onPlayerAdded)
-
-print("[server] boot complete")
+print("[server] LeonTycoon boot complete")

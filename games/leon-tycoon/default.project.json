@@ -22,7 +22,11 @@
     "$path": "src/server"
    }
   },
-  "ServerStorage": {},
+  "ServerStorage": {
+   "Packages": {
+    "$path": "ServerPackages"
+   }
+  },
   "StarterPlayer": {
    "StarterPlayerScripts": {
     "$ignoreUnknownInstances": true

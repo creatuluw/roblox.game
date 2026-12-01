@@ -42,7 +42,7 @@ call stylua --check lib\shared "%G%\src" "%G%\tests" tools\test.luau
 if errorlevel 1 goto :fail
 
 echo [3/6] rojo sourcemap...
-call rojo sourcemap "%G%\default.project.json" -o "build\%GAME%\sourcemap.json" --include-non-scripts
+call rojo sourcemap "%G%\default.project.json" -o "build\%GAME%\sourcemap.json" --include-non-scripts --absolute
 if errorlevel 1 goto :fail
 
 echo [4/6] luau-lsp analyze - strict types, Roblox defs...
