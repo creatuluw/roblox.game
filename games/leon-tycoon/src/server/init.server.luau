@@ -11,8 +11,10 @@ local ORDER = {
 	"BusinessSystem",
 	"StaffSystem",
 	"SettlementSystem",
-	"QACommands", "BuildingsSystem",
+	"QACommands",
+	"BuildingsSystem",
 	"WorldGen",
+	"CityLife",
 }
 
 for _, name in ORDER do

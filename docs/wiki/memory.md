@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T21:59:43.867Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T22:27:51.794Z.
 
 ## Recent Decisions
 
@@ -44,6 +44,8 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T21
 
 ## Recent Learnings — development patterns
 
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan-emits-the-dense-city.md) — Zoomed-out fidelity (MT reference look) is produced by **two pure-plan additions** in `WorldGenPlan.plan()`, not by new server systems: (2026-12-01)
+- [MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon](learnings/mt-visual-fidelity-refs-live-in-docs-reference-visual-refs-m.md) — Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources i… (2026-12-01)
 - [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the building kit visual/interaction layer (LTY-23) was queued for M3, leaving placed buil… (2026-12-01)
 - [QA remotes take table args and return {ok, result}](learnings/qa-remotes-take-table-args-and-return-ok-result.md) — The QA remote API expects table arguments (e.g. `{ value = N }`, bare numbers fail) and returns `{ ok, result }` — extract values from the n… (2026-12-01)
 - [Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua](learnings/rojo-studio-sync-pitfalls-case-sensitivity-stale-servers-sty.md) — Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (`systems`) may differ in case from what code expects (`Systems`) — … (2026-12-01)
@@ -62,8 +64,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T21
 - [Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio](learnings/market-capture-needs-reach-normalized-demand-open-cloud-uplo.md) — Two verified findings while building LeonTycoon's economy engine: (2026-12-01)
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon-recipe-with-heavy-adr-ove.md) — `games/leon-tycoon` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADR… (2026-12-01)
 - [Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth](learnings/spec-artifact-doesn-t-exist-yet-adrs-context-md-are-source-o.md) — The game spec (`design/GAME_SPEC.md` + `design/features.json`) has not been generated. Until scaffolding happens, `CONTEXT.md` (glossary + d… (2026-12-01)
-- [Min-2-business floor for profit-average leaderboard](learnings/min-2-business-floor-for-profit-average-leaderboard.md) — The profit-per-business board divides trailing 7-settlement net by business count; a minimum of 2 businesses qualifies a player, preventing … (2026-12-01)
-- [OrderedDataStore supports negative leaderboard values](learnings/ordereddatastore-supports-negative-leaderboard-values.md) — Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clampi… (2026-12-01)
 
 ## Architecture
 

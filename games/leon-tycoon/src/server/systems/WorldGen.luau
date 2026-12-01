@@ -12,9 +12,10 @@
 -- an older plan) it is destroyed and rebuilt, so a layout change self-heals on boot instead
 -- of leaving half a city behind.
 --
--- Cost: 2,373 anchored parts, created once at server start (well under a second), then never
--- touched. Physics is idle (anchored, CanCollide only matters for walking) and Streaming
--- enabled lets clients stream the city in.
+-- Cost: 6,733 anchored parts (2,352 slabs + 16 roads + canal/bridges/plaza + 4,312 filler
+-- parts + 48 block outlines), created once at server start, then never touched. Physics is idle
+-- (anchored; the transparent outlines are CanCollide=false) and StreamingEnabled lets clients
+-- stream the city in.
 --
 -- Not wired here: init.server.luau calls WorldGen.init() at boot (an integrator owns that
 -- file). Nothing else in the server reads WorldGen yet.
@@ -39,6 +40,8 @@ local MATERIALS: { [string]: Enum.Material } = {
 	Grass = Enum.Material.Grass,
 	Plastic = Enum.Material.Plastic,
 	Glass = Enum.Material.Glass,
+	-- Block outlines: unlit, so the district colour stays readable from the zoomed-out camera.
+	Neon = Enum.Material.Neon,
 }
 
 -- Scene look per GAME_SPEC §7 / ADR-014: bright mid-afternoon, warm latitude, neutral
@@ -67,7 +70,8 @@ local function materialFor(name: string): Enum.Material
 end
 
 --- One Instance for one PartSpec: anchored, centred on the spec position, tagged for the
---- systems that look parts up later (Slab, Road, Canal, Bridge, PlazaSpawn).
+--- systems that look parts up later (Slab, Road, Canal, Bridge, PlazaSpawn, Filler,
+--- BlockOutline).
 local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	local part: BasePart
 	if spec.name == SPAWN_PART_NAME then
@@ -82,12 +86,17 @@ local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 		part = plain
 	end
 
+	local transparency = spec.transparency or 0
 	part.Name = spec.name
 	part.Anchored = true
 	part.Size = Vector3.new(spec.sx, spec.sy, spec.sz)
 	part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z))
 	part.Color = Color3.fromRGB(spec.color.r, spec.color.g, spec.color.b)
 	part.Material = materialFor(spec.material)
+	part.Transparency = transparency
+	-- A see-through plan part is decoration (the block outlines): it must never block citizens,
+	-- characters or raycasts on the street below it.
+	part.CanCollide = transparency == 0
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
 

@@ -17,11 +17,21 @@
 --                 as bridges instead of zebra crossings
 --   * plaza       brass pad + spawn on the city centre crossing, inside the 2x2 park blocks
 --
+-- Filler buildings (zoomed-out fidelity, MT reference refs in
+-- docs/reference/visual-refs/monopoly-tycoon/): every sellable slab starts with a decorative
+-- block so the city reads dense from far away, instead of 2,352 empty pads. A real business
+-- replaces it (server/systems/FillerClear.luau destroys the "Filler_<slabId>" parts).
+--
+-- Block outlines: one thin neon plate per block, tinted by the district's star rating, so the
+-- 8x6 block structure and the district tiers stay legible from the zoomed-out camera (and the
+-- client's 2D CityMap mirrors the same palette).
+--
 -- Palette: GAME_SPEC §7 / ADR-014 — brick #B5482F, cream #F2E8D5, slate #4A5568, canal teal
 -- #2E8B8B, park green #5A8F4C, brass #D9A441, asphalt #3A3F46.
 --
--- Determinism: no RNG anywhere. The same CityLogic always yields the same list, in the same
--- order (per-instance variation — hue, height, detail — is LTY-23 and belongs to a later pass).
+-- Determinism: no RNG anywhere. Per-slab variation (filler height, wall shade, roof colour) comes
+-- from a hash of the slab id, so the same CityLogic always yields the same list, in the same
+-- order, on every server.
 
 export type Rgb = {
 	r: number,
@@ -42,11 +52,18 @@ export type PartSpec = {
 	-- Roblox Enum.Material NAME (the plan stays engine-free, so it carries strings).
 	material: string,
 	tags: { string },
+	-- Optional see-through decoration (block outlines): 0..1, absent means opaque. A part with
+	-- transparency > 0 is decoration only, so WorldGen leaves CanCollide off for it.
+	transparency: number?,
 }
 
 export type PlanMeta = {
 	slabCount: number,
 	roadCount: number,
+	-- Filler building PARTS (body + roof per slab), not buildings: 2 per filler.
+	fillerCount: number,
+	-- One transparent outline plate per block (48 on the 8x6 grid).
+	outlineCount: number,
 	total: number,
 }
 
@@ -68,6 +85,19 @@ export type CityLayout = {
 	slabCenterWorld: (slab: string) -> (number, number),
 	districtForBlock: (row: number, col: number) -> string,
 	parseBlockId: (id: string) -> (number?, number?),
+	-- District prestige (CityLogic.districtData) — the outline tint and the map legend need it.
+	districtData: (id: string) -> DistrictInfo?,
+	-- The 2x2 central park: park blocks never get filler buildings (they stay green).
+	isParkCenter: (row: number, col: number) -> boolean,
+}
+
+--- Structurally identical to CityLogic.DistrictData (mirrored on purpose: this module stays
+--- engine-free and require-free apart from its type contract, so the spec can pass a fake layout).
+export type DistrictInfo = {
+	id: string,
+	stars: number,
+	slabPrice: number,
+	bandMix: { low: number, mid: number, high: number },
 }
 
 local SLAB_TAG = "Slab"
@@ -75,6 +105,27 @@ local ROAD_TAG = "Road"
 local CANAL_TAG = "Canal"
 local BRIDGE_TAG = "Bridge"
 local PLAZA_TAG = "PlazaSpawn"
+local FILLER_TAG = "Filler"
+local OUTLINE_TAG = "BlockOutline"
+
+-- Filler buildings: one body box + one roof slab on every sellable, non-plaza slab.
+local FILLER_PREFIX = "Filler_"
+local FILLER_FOOTPRINT = 7
+local FILLER_MIN_HEIGHT = 8
+local FILLER_HEIGHT_SPREAD = 13 -- heights 8..20 studs, seeded per slab
+local FILLER_ROOF_SIZE = 7.4
+local FILLER_ROOF_HEIGHT = 0.5
+
+-- Block outlines: 56 x 56, one thin plate per block, floating above the street furniture.
+local OUTLINE_SIZE = 56
+local OUTLINE_HEIGHT = 0.15
+local OUTLINE_CENTER_Y = 2.2
+local OUTLINE_TRANSPARENCY = 0.75
+
+-- The plaza pad + spawn sit on the road crossing at the city centre; fillers keep this clear so
+-- no block clips the pad. (On this layout the four slabs inside the radius are park slabs and
+-- are skipped by the park rule already — the clearance is the invariant, not a second filter.)
+local PLAZA_CLEAR_RADIUS = 20
 
 -- Slabs are 8x8x1 with the centre at y = 0.5, so the top face lands on y = 1: one stud above
 -- ground level, which is what every later system (buildings, citizens, plot selection) assumes.
@@ -135,6 +186,50 @@ local DISTRICT_MATERIALS: { [string]: string } = {
 	Parkside = "Grass",
 }
 
+-- Filler wall shades per district: 2-3 muted cream/slate variants, picked by the slab's hash.
+-- Kept next to the slab palette on purpose — the fillers are the district's colour from far out.
+local WALL_SHADES: { [string]: { Rgb } } = {
+	Docks = {
+		{ r = 242, g = 232, b = 213 }, -- #F2E8D5 cream
+		{ r = 227, g = 216, b = 195 },
+		{ r = 250, g = 242, b = 226 },
+	},
+	OldTown = {
+		{ r = 212, g = 198, b = 176 },
+		{ r = 226, g = 212, b = 190 },
+		{ r = 199, g = 184, b = 162 },
+	},
+	Midtown = {
+		{ r = 242, g = 232, b = 213 },
+		{ r = 231, g = 221, b = 203 },
+		{ r = 250, g = 243, b = 228 },
+	},
+	Uptown = {
+		{ r = 74, g = 85, b = 104 }, -- #4A5568 slate
+		{ r = 92, g = 104, b = 124 },
+		{ r = 58, g = 68, b = 85 },
+	},
+	Parkside = {
+		{ r = 238, g = 234, b = 214 },
+		{ r = 226, g = 226, b = 205 },
+		{ r = 246, g = 242, b = 226 },
+	},
+}
+
+-- Filler roofs alternate slate / brick by seed (MT reference: dark slate and terracotta mixes).
+local ROOF_COLORS: { Rgb } = { PALETTE.slate, PALETTE.brick }
+
+-- Block outline tint per district star rating: 1 teal, 2 yellow, 3 green, 4 purple, 5 red.
+local STAR_COLORS: { [number]: Rgb } = {
+	[1] = PALETTE.canalTeal, -- #2E8B8B
+	[2] = PALETTE.brass, -- #D9A441
+	[3] = PALETTE.parkGreen, -- #5A8F4C
+	[4] = { r = 139, g = 75, b = 139 }, -- #8B4B8B
+	[5] = PALETTE.brick, -- #B5482F
+}
+
+local FILLER_PARTS_PER_SLAB = 2 -- body + roof
+
 --- Precomputed city measurements for one layout (block pitch, span, centre, half road).
 type Metrics = {
 	blockPitch: number,
@@ -147,8 +242,11 @@ type Metrics = {
 
 local WorldGenPlan = {}
 
+-- Top face of every slab: the ground floor of every building (filler or business).
+local SLAB_TOP_Y = SLAB_CENTER_Y + SLAB_HEIGHT / 2
+
 WorldGenPlan.PALETTE = PALETTE
-WorldGenPlan.SLAB_TOP_Y = SLAB_CENTER_Y + SLAB_HEIGHT / 2
+WorldGenPlan.SLAB_TOP_Y = SLAB_TOP_Y
 
 local boundCity: CityLayout? = nil
 
@@ -174,12 +272,25 @@ local function metricsOf(layout: CityLayout): Metrics
 	}
 end
 
---- How many parts plan() will produce — used to size the result table up front.
+--- How many parts plan() will produce — used to size the result table up front. An upper bound
+--- for the fillers (the park and plaza clearances only ever remove some).
 local function planCapacity(layout: CityLayout): number
 	local slabs = layout.BLOCKS_W * layout.BLOCKS_H * layout.SLABS_PER_SIDE * layout.SLABS_PER_SIDE
 	local roads = (layout.BLOCKS_H + 1) + (layout.BLOCKS_W + 1)
 	local furniture = 1 + #BRIDGE_ROWS + 2 -- canal + bridges + plaza pad + spawn
-	return slabs + roads + furniture
+	local outlines = layout.BLOCKS_W * layout.BLOCKS_H
+	return slabs + roads + furniture + slabs * FILLER_PARTS_PER_SLAB + outlines
+end
+
+--- Stable hash of an id, kept inside 2^53 so doubles stay exact: FNV-style with a 31 multiplier
+--- and a prime modulus. This is the whole "seeded RNG": the same slab id always yields the same
+--- height, wall shade and roof, on every server and in every test run.
+local function hashOf(id: string): number
+	local hash = 7
+	for index = 1, #id do
+		hash = (hash * 31 + string.byte(id, index)) % 1000003
+	end
+	return hash
 end
 
 local function slabColor(district: string): Rgb
@@ -329,8 +440,102 @@ local function buildPlaza(metrics: Metrics, parts: { PartSpec })
 	})
 end
 
---- The whole blockout: slabs, roads, canal, bridges, plaza, spawn — in that order, so the
---- first spec is the first slab and the last is the spawn pad.
+--- Filler buildings: one body + one roof on every slab of every non-park block, except the
+--- slabs the central plaza pad sits on. Returns the number of PARTS added (2 per building).
+local function buildFillers(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): number
+	local count = 0
+	local clearRadiusSquared = PLAZA_CLEAR_RADIUS * PLAZA_CLEAR_RADIUS
+	for _, block in layout.allBlockIds() do
+		local row, col = layout.parseBlockId(block)
+		if row == nil or col == nil then
+			error(`WorldGenPlan: CityLogic returned malformed block id "{block}"`)
+		end
+		if not layout.isParkCenter(row, col) then
+			local district = layout.districtForBlock(row, col)
+			local shades = WALL_SHADES[district]
+			if shades == nil then
+				error(`WorldGenPlan: district "{district}" has no filler wall shades`)
+			end
+			for _, slab in layout.slabsOfBlock(block) do
+				local x, z = layout.slabCenterWorld(slab)
+				local dx = x - metrics.centerX
+				local dz = z - metrics.centerZ
+				if dx * dx + dz * dz >= clearRadiusSquared then
+					local seed = hashOf(slab)
+					local height = FILLER_MIN_HEIGHT + seed % FILLER_HEIGHT_SPREAD
+					local wall = shades[(seed % #shades) + 1]
+					local roof = ROOF_COLORS[(seed % #ROOF_COLORS) + 1]
+					table.insert(parts, {
+						name = FILLER_PREFIX .. slab,
+						x = x,
+						y = SLAB_TOP_Y + height / 2,
+						z = z,
+						sx = FILLER_FOOTPRINT,
+						sy = height,
+						sz = FILLER_FOOTPRINT,
+						color = wall,
+						material = "Concrete",
+						tags = { FILLER_TAG },
+					})
+					table.insert(parts, {
+						name = `{FILLER_PREFIX}{slab}_Roof`,
+						x = x,
+						y = SLAB_TOP_Y + height + FILLER_ROOF_HEIGHT / 2,
+						z = z,
+						sx = FILLER_ROOF_SIZE,
+						sy = FILLER_ROOF_HEIGHT,
+						sz = FILLER_ROOF_SIZE,
+						color = roof,
+						material = "Slate",
+						tags = { FILLER_TAG },
+					})
+					count += FILLER_PARTS_PER_SLAB
+				end
+			end
+		end
+	end
+	return count
+end
+
+--- One transparent neon plate per block, tinted by the district's stars. This is the zoomed-out
+--- read of the city: the 8x6 block structure and the district tiers, visible from the camera's
+--- highest zoom (the client's 2D CityMap paints the same palette).
+local function buildOutlines(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): number
+	local count = 0
+	local half = OUTLINE_SIZE / 2
+	for _, block in layout.allBlockIds() do
+		local row, col = layout.parseBlockId(block)
+		if row == nil or col == nil then
+			error(`WorldGenPlan: CityLogic returned malformed block id "{block}"`)
+		end
+		local district = layout.districtForBlock(row, col)
+		local data = layout.districtData(district)
+		local stars = if data ~= nil then data.stars else 1
+		local color = STAR_COLORS[stars]
+		if color == nil then
+			error(`WorldGenPlan: district "{district}" has {stars} stars, no outline colour for it`)
+		end
+		table.insert(parts, {
+			name = `BlockOutline_{block}`,
+			x = (col - 1) * metrics.blockPitch + half,
+			y = OUTLINE_CENTER_Y,
+			z = (row - 1) * metrics.blockPitch + half,
+			sx = OUTLINE_SIZE,
+			sy = OUTLINE_HEIGHT,
+			sz = OUTLINE_SIZE,
+			color = color,
+			material = "Neon",
+			tags = { OUTLINE_TAG },
+			transparency = OUTLINE_TRANSPARENCY,
+		})
+		count += 1
+	end
+	return count
+end
+
+--- The whole blockout: slabs, roads, canal, bridges, plaza, spawn, then the filler buildings and
+--- the block outlines — in that order, so the first spec is the first slab, the slab run keeps
+--- its indices, and the decoration trails the structural city.
 function WorldGenPlan.plan(city: CityLayout?): Plan
 	local layout = city or boundCity
 	if layout == nil then
@@ -344,12 +549,16 @@ function WorldGenPlan.plan(city: CityLayout?): Plan
 	buildCanal(layout, metrics, parts)
 	buildBridges(layout, metrics, parts)
 	buildPlaza(metrics, parts)
+	local fillerCount = buildFillers(layout, metrics, parts)
+	local outlineCount = buildOutlines(layout, metrics, parts)
 
 	return {
 		parts = parts,
 		meta = {
 			slabCount = slabCount,
 			roadCount = roadCount,
+			fillerCount = fillerCount,
+			outlineCount = outlineCount,
 			total = #parts,
 		},
 	}

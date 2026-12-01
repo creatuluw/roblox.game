@@ -19,7 +19,9 @@
 --
 -- Building visuals (models/props on placement) belong to BuildingsSystem (LTY-23): after a
 -- record is registered this system asks it to draw the model, wrapped in pcall so a cosmetic
--- failure never blocks gameplay.
+-- failure never blocks gameplay. The decorative filler building the slab shipped with
+-- (WorldGenPlan "Filler_<slabId>") is then destroyed through FillerClear, so the real business
+-- stands alone — also cosmetic, also pcall'd.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -134,6 +136,19 @@ local function newRecord(slabId: string, archetypeId: string, staffSlots: number
 	}
 end
 
+--- Drop the decorative filler building the purchased slab started with (WorldGenPlan "Filler_*",
+--- FillerClear). Cosmetic only: a missing module or a destroyed city must never block a placement
+--- that has already been charged, so the call is wrapped and only logged.
+local function clearFiller(slabId: string): ()
+	local cleared, err = pcall(function(): number
+		local FillerClear = require(script.Parent.FillerClear)
+		return FillerClear.clearSlab(slabId)
+	end)
+	if not cleared then
+		warn(`[BusinessSystem] filler on {slabId} not cleared: {err}`)
+	end
+end
+
 local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unknown): ()
 	if not Net.check.slabId(slabId) then
 		denyPlace(player, "bad-slab")
@@ -198,6 +213,9 @@ local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unkn
 	if not drawn then
 		warn(`[BusinessSystem] building for {id} not drawn: {drawErr}`)
 	end
+
+	-- The real building replaces the filler that shipped with the slab, so the two never overlap.
+	clearFiller(id)
 
 	replyPlace(player, { ok = true, slabId = id, archetype = archetypeKey, cash = data.cash })
 end
@@ -309,7 +327,8 @@ local function onConfigRequest(
 end
 
 --- Re-index the player's saved businesses into the city on join. The profile owns the records
---- (§5); the city index only mirrors them so settlement can see the whole city in one pass.
+--- (§5); the city index only mirrors them so settlement can see the whole city in one pass. The
+--- slab's filler is cleared here too, so a rejoin does not draw a building inside its filler.
 local function restoreBusinesses(player: Player, data: ProfileData): ()
 	for _, record in data.businesses do
 		if data.slabs[record.slabId] == true then
@@ -318,6 +337,7 @@ local function restoreBusinesses(player: Player, data: ProfileData): ()
 			end
 			if CityStore.ownerOf(record.slabId) == player.UserId then
 				CityStore.registerBusiness(record.slabId, record)
+				clearFiller(record.slabId)
 			end
 		end
 	end

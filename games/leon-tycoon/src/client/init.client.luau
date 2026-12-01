@@ -8,6 +8,7 @@
 --   * builds ScreenGui "LeonTycoonUI" in PlayerGui (instance code only, no prefabs),
 --   * Hud: cash / clock chip / streak chips / "My Business" tracker / advisor card,
 --   * ManagePanel: price, auto-stock, staff, manager and quality for one business,
+--   * CityMap: HUD minimap + full-screen 2D map (colour-coded blocks, owned/business dots),
 --   * ClockLogic tick loop every 5 s (pure local math — no server needed),
 --   * the existing server remotes as the only mutation path (client-side 0.5 s click throttle).
 --
@@ -45,6 +46,7 @@ local Format = require(Shared:WaitForChild("format"))
 local uiFolder = script:WaitForChild("ui")
 local Hud = require(uiFolder:WaitForChild("Hud"))
 local ManagePanel = require(uiFolder:WaitForChild("ManagePanel"))
+local CityMap = require(uiFolder:WaitForChild("CityMap"))
 
 -- Client-side click floor (R15 client politeness; the server rate-limits independently).
 local CLICK_MIN_INTERVAL = 0.5
@@ -84,6 +86,28 @@ local businesses: { [string]: BusinessView } = {}
 local businessOrder: { string } = {}
 local selectedSlab: string? = nil
 local lastFireAt: { [string]: number } = {}
+-- Slab ids this player owns, in discovery order (CitySync snapshot + CityBuySlabReply). The 2D
+-- CityMap paints a white dot per owned slab and a gold dot per business slab.
+local ownedSlabs: { [string]: boolean } = {}
+local ownedOrder: { string } = {}
+-- Built after the HUD; declared here so the reply handlers below can refresh it.
+local cityMap: CityMap.MapApi? = nil
+
+--- Remember an owned slab once (CitySync re-sends the whole set after every purchase).
+local function trackOwnedSlab(slabId: string): ()
+	if ownedSlabs[slabId] == nil then
+		ownedSlabs[slabId] = true
+		table.insert(ownedOrder, slabId)
+	end
+end
+
+--- Redraw the map's owned/business dots from the state the client currently knows.
+local function refreshMap(): ()
+	local map = cityMap
+	if map ~= nil then
+		map.refresh()
+	end
+end
 
 --- Narrow an arbitrary remote argument to a keyed table without trusting it.
 local function asPayload(value: unknown): Payload?
@@ -187,6 +211,18 @@ local managePanel = ManagePanel.build({
 	end,
 })
 
+-- 2D city map: a permanent HUD minimap plus the full-screen map (exact colour-coded blocks).
+-- Both read the state tracked above, so a purchase or a placement shows up on the next refresh.
+cityMap = CityMap.build({
+	parent = screenGui,
+	getOwnedSlabs = function(): { string }
+		return ownedOrder
+	end,
+	getBusinesses = function(): { string }
+		return businessOrder
+	end,
+})
+
 --- Rebuild the top-left chips from the locally known businesses (§8: ✓/✗ glyphs, no colour-only).
 local function refreshChips(): ()
 	local chips: { { label: string, detail: string, positive: boolean } } = {}
@@ -243,8 +279,18 @@ local function onCitySync(payload: unknown): ()
 		return
 	end
 	setCashFrom(body)
-	-- Slab ownership is known here, but not which archetype sits on a slab: v1 has no business
-	-- list payload, so records still come from BusinessPlaceReply only (gap 2 above).
+	-- Slabs: a whitelist of ids this player owns, which the map draws as white dots. Not which
+	-- archetype sits on a slab: v1 has no business list payload, so records still come from
+	-- BusinessPlaceReply only (gap 2 above).
+	local slabs = body.slabs
+	if type(slabs) == "table" then
+		for slabId, owned in slabs :: { [string]: unknown } do
+			if owned == true and type(slabId) == "string" then
+				trackOwnedSlab(slabId)
+			end
+		end
+		refreshMap()
+	end
 end
 
 --- CityBuySlabReply: { ok, reason?, slabId?, price?, cash? }.
@@ -257,6 +303,8 @@ local function onCityBuyReply(payload: unknown): ()
 		setCashFrom(body)
 		local slabId = payloadString(body, "slabId")
 		if slabId ~= nil then
+			trackOwnedSlab(slabId)
+			refreshMap()
 			selectedSlab = slabId
 			hud.showAdvisor("Slab bought — place a business on it to start trading.", 4)
 		end
@@ -282,8 +330,10 @@ local function onPlaceReply(payload: unknown): ()
 		table.insert(businessOrder, slabId)
 	end
 	businesses[slabId] = defaultRecord(slabId, archetypeId)
+	trackOwnedSlab(slabId)
 	selectedSlab = slabId
 	refreshChips()
+	refreshMap()
 end
 
 --- BusinessConfigReply: { ok, reason?, slabId?, field?, priceMult?, quality?, stockAuto?, cash? }.
@@ -414,4 +464,4 @@ if player.Character ~= nil then
 	onCharacterAdded(player.Character)
 end
 
-print("[client] UI ready (LeonTycoonUI: Hud + ManagePanel)")
+print("[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)")
