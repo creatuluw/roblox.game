@@ -3,10 +3,17 @@
 -- Server bootstrap: starts every system in dependency order (CORE-02).
 -- Each system is a ModuleScript under Systems/ exposing .init() (idempotent).
 
-local Systems = script.Parent:WaitForChild("Systems")
+local Systems = script:WaitForChild("systems")
 
-local ORDER =
-	{ "DataSystem", "CitySystem", "BusinessSystem", "StaffSystem", "SettlementSystem", "WorldGen" }
+local ORDER = {
+	"DataSystem",
+	"CitySystem",
+	"BusinessSystem",
+	"StaffSystem",
+	"SettlementSystem",
+	"QACommands",
+	"WorldGen",
+}
 
 for _, name in ORDER do
 	local mod = Systems:FindFirstChild(name)
