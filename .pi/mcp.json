@@ -1,0 +1,19 @@
+{
+	"mcpServers": {
+		"roblox-studio": {
+			"command": "E:\\roblox.game\\tools\\studio-mcp.cmd",
+			"description": "Roblox Studio built-in MCP server: script read/edit/grep, execute_luau, DataModel inspect, playtests with screenshots/video, input simulation, asset generation, Creator Store insert, docs lookup. Requires Studio running with 'Enable Studio as MCP server' on."
+		},
+		"roblox-cloud": {
+			"command": "node",
+			"args": ["E:\\roblox.game\\tools\\kit-scripts\\cloud-mcp.mjs"],
+			"env": {
+				"RAK_API_KEY": "${ROBLOX_API_KEY}",
+				"RAK_UNIVERSE_ID": "${ROBLOX_UNIVERSE_ID}",
+				"RAK_PLACE_ID": "${ROBLOX_PLACE_ID}"
+			},
+			"description": "Roblox Open Cloud: Creator Docs search, headless Luau Execution, cloud test runs, place upload, read-only DataStore inspection. Needs ROBLOX_API_KEY + universe/place IDs set as user env vars, then set enabled=true.",
+			"enabled": false
+		}
+	}
+}

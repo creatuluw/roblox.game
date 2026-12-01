@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  affected-gate:
+    # moon runs only tasks affected by the changed files (per-game gates + lib lint).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # moon affected-detection needs history
+
+      - name: Setup moon
+        uses: moonrepo/setup-moon-action@v2
+
+      - name: Install Rokit-pinned toolchain
+        run: |
+          curl -sSLf -o rokit.zip https://github.com/rojo-rbx/rokit/releases/download/v1.2.0/rokit-1.2.0-linux-x86_64.zip
+          unzip -q rokit.zip
+          chmod +x rokit
+          ./rokit self-install
+          echo "$HOME/.rokit/bin" >> "$GITHUB_PATH"
+          rokit install --no-trust-check
+          selene generate-roblox-std
+
+      - name: Run affected tasks (check per game, lint per lib)
+        run: moon ci
+
+  cloud-tests:
+    # Per-game engine tests via Open Cloud Luau Execution (one account, many experiences).
+    # Needs secret ROBLOX_API_KEY (universe-places:write +
+    # universe.place.luau-execution-session:write, restricted to the test experience)
+    # and per-game universe/place ids filled in games/<game>/game.json.
+    runs-on: ubuntu-latest
+    needs: affected-gate
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup moon
+        uses: moonrepo/setup-moon-action@v2
+
+      - name: Install Rokit-pinned toolchain
+        run: |
+          curl -sSLf -o rokit.zip https://github.com/rojo-rbx/rokit/releases/download/v1.2.0/rokit-1.2.0-linux-x86_64.zip
+          unzip -q rokit.zip
+          chmod +x rokit
+          ./rokit self-install
+          echo "$HOME/.rokit/bin" >> "$GITHUB_PATH"
+          rokit install --no-trust-check
+
+      - name: Build + upload + engine-test each affected game
+        env:
+          ROBLOX_API_KEY: ${{ secrets.ROBLOX_API_KEY }}
+        run: |
+          set -e
+          # Affected games: projects under games/ whose tasks are affected by the change.
+          GAMES=$(moon query projects --affected | jq -r '.projects[].source' | grep '^games/' | cut -d/ -f2 || true)
+          if [ -z "$GAMES" ]; then echo "no affected games - skipping cloud tests"; exit 0; fi
+          for proj in $GAMES; do
+            echo "::group::$proj"
+            moon run "$proj:build"
+            pwsh -NoProfile -ExecutionPolicy Bypass -File tools/cloud.ps1 -Action publish -Game "$proj" -Type Saved
+            pwsh -NoProfile -ExecutionPolicy Bypass -File tools/cloud.ps1 -Action run -Game "$proj"
+            echo "::endgroup::"
+          done

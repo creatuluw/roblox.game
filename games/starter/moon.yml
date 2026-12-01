@@ -1,0 +1,41 @@
+# moon project config: games/starter
+language: unknown
+
+tasks:
+  check:
+    command: cmd
+    args: ["/c", "tools\\check.cmd", "starter"]
+    options:
+      runFromWorkspaceRoot: true
+      cache: true
+
+  build:
+    command: cmd
+    args: ["/c", "tools\\build.cmd", "starter"]
+    options:
+      runFromWorkspaceRoot: true
+
+  test:
+    command: lune
+    args: ["run", "tools/test.luau", "starter"]
+    options:
+      runFromWorkspaceRoot: true
+
+  serve:
+    command: rojo
+    args: ["serve", "games/starter/default.project.json"]
+    options:
+      runFromWorkspaceRoot: true
+      persistent: true
+
+  cloud-publish:
+    command: powershell
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/cloud.ps1", "publish", "starter"]
+    options:
+      runFromWorkspaceRoot: true
+
+  cloud-run:
+    command: powershell
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/cloud.ps1", "run", "starter"]
+    options:
+      runFromWorkspaceRoot: true

@@ -1,0 +1,18 @@
+# Selene linter config. Requires roblox std: roblox.yml generated via `selene generate-roblox-std`.
+# Schema fields: std, config, lints, exclude, roblox-std-source.
+std = "roblox"
+
+[config]
+empty_loop = { comments_count = true }
+
+# Vendored/definition code the linter must not parse:
+# - tools/defs: luau-lsp declare-syntax definitions (selene cannot parse them)
+# - tools/kit-scripts: vendored roblox-agent-kit scripts, maintained upstream
+# - Packages: wally-installed third-party code
+exclude = [
+  "**/tools/defs/**",
+  "**/tools/defs/*",
+  "**/*.d.luau",
+  "**/tools/kit-scripts/**",
+  "**/Packages/**",
+]

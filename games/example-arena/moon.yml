@@ -1,0 +1,41 @@
+# moon project config: games/example-arena
+language: unknown
+
+tasks:
+  check:
+    command: cmd
+    args: ["/c", "tools\\check.cmd", "example-arena"]
+    options:
+      runFromWorkspaceRoot: true
+      cache: true
+
+  build:
+    command: cmd
+    args: ["/c", "tools\\build.cmd", "example-arena"]
+    options:
+      runFromWorkspaceRoot: true
+
+  test:
+    command: lune
+    args: ["run", "tools/test.luau", "example-arena"]
+    options:
+      runFromWorkspaceRoot: true
+
+  serve:
+    command: rojo
+    args: ["serve", "games/example-arena/default.project.json"]
+    options:
+      runFromWorkspaceRoot: true
+      persistent: true
+
+  cloud-publish:
+    command: powershell
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/cloud.ps1", "publish", "example-arena"]
+    options:
+      runFromWorkspaceRoot: true
+
+  cloud-run:
+    command: powershell
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/cloud.ps1", "run", "example-arena"]
+    options:
+      runFromWorkspaceRoot: true

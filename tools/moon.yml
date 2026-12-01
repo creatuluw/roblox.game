@@ -1,0 +1,10 @@
+# moon project config: tools — the monorepo toolbox (gate, test runner, cloud, scaffolder).
+language: unknown
+
+tasks:
+  smoke:
+    # Proves the toolbox works without touching any game.
+    command: lune
+    args: ["run", "tools/test.luau", "starter"]
+    options:
+      runFromWorkspaceRoot: true

@@ -1,0 +1,10 @@
+# moon workspace — the monorepo manager for all games.
+# Projects: one per game (games/*) + shared libraries (lib/*) + the toolbox (tools).
+projects:
+  globs:
+    - "games/*"
+    - "lib/*"
+    - "tools"
+
+vcs:
+  defaultBranch: main

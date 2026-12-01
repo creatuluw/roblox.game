@@ -1,0 +1,18 @@
+[package]
+name = "ptw/roblox-game"
+version = "0.1.0"
+license = "MIT"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+
+[dependencies]
+Promise = "roblox/promise@3.5.2"
+Signal = "roblox/signals@0.9.0"
+Janitor = "howmanysmall/janitor@1.18.3"
+
+[server]
+ProfileStore = "lm-loleris/profilestore@1.0.3"
+
+[dev]
+Jest = "roblox/jest@3.20.1"
+JestGlobals = "roblox/jest-globals@3.20.1"

@@ -1,0 +1,5 @@
+- https://github.com/MaximumADHD/Super-Nostalgia-Zone
+- https://github.com/KH0DIN/Biggest_Uncopylocked_Roblox_Games_Library
+- https://github.com/rojo-rbx/desert-bus-2077
+- https://github.com/pogogt12/slime-tycoon-forge
+- https://github.com/MiaGobble/Open-Sourced-Projects

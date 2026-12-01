@@ -1,0 +1,10 @@
+# moon project config: lib/shared — Luau modules shared by EVERY game in the repo.
+# Games reference it via Rojo $path: "../../lib/shared" (mounted as ReplicatedStorage.Shared).
+language: unknown
+
+tasks:
+  lint:
+    command: selene
+    args: ["lib/shared"]
+    options:
+      runFromWorkspaceRoot: true

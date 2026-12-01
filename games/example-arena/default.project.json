@@ -1,0 +1,30 @@
+{
+	"name": "example-arena",
+	"emitLegacyScripts": false,
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"Shared": { "$path": "../../lib/shared" },
+			"Client": { "$path": "src/client" },
+			"Packages": { "$path": "Packages" }
+		},
+		"ServerScriptService": {
+			"Server": { "$path": "src/server" }
+		},
+		"ServerStorage": {},
+		"StarterPlayer": {
+			"StarterPlayerScripts": { "$ignoreUnknownInstances": true }
+		},
+		"Workspace": {
+			"$properties": {
+				"FilteringEnabled": true
+			},
+			"$ignoreUnknownInstances": true
+		},
+		"SoundService": {
+			"$properties": {
+				"RespectFilteringEnabled": true
+			}
+		}
+	}
+}

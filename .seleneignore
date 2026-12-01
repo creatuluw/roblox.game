@@ -1,0 +1,4 @@
+tools/defs/
+tools/kit-scripts/
+Packages/
+*.d.luau

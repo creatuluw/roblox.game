@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>roblox.game Wiki Viewer</title>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github.min.css" media="all" id="hljs-light" disabled />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github-dark.min.css" media="all" id="hljs-dark" disabled />
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11/highlight.min.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff; --surface: #f6f8fa; --surface-hover: #eaeef2;
+      --border: #d0d7de; --text: #1f2328; --text-secondary: #656d76;
+      --accent: #0969da; --accent-hover: #0550ae; --code-bg: #f6f8fa;
+      --code-text: #1f2328; --pre-bg: #ffffff; --quote-border: #d0d7de;
+      --quote-bg: #f6f8fa; --table-stripe: #f6f8fa; --link: #0969da;
+      --hr: #d8dee4; --danger: #cf222e; --sidebar-bg: #f6f8fa;
+      --sidebar-border: #d0d7de; --shadow: 0 1px 3px rgba(0,0,0,0.08);
+      --sidebar-width: 260px; --toolbar-height: 48px;
+    }
+    html[data-theme="dark"], html[data-theme="auto"].system-dark {
+      --bg: #0d1117; --surface: #161b22; --surface-hover: #1c2128;
+      --border: #30363d; --text: #e6edf3; --text-secondary: #8b949e;
+      --accent: #58a6ff; --accent-hover: #79c0ff; --code-bg: #161b22;
+      --code-text: #e6edf3; --pre-bg: #0d1117; --quote-border: #30363d;
+      --quote-bg: #161b22; --table-stripe: #161b22; --link: #58a6ff;
+      --hr: #21262d; --danger: #f85149; --sidebar-bg: #161b22;
+      --sidebar-border: #30363d; --shadow: 0 1px 3px rgba(0,0,0,0.3);
+    }
+    *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+      font-size: 16px; line-height: 1.7; color: var(--text); background: var(--bg);
+      min-height: 100vh; display: flex; flex-direction: column;
+    }
+    .app-layout { display: flex; flex: 1; min-height: 0; }
+    .sidebar {
+      width: var(--sidebar-width); flex-shrink: 0; background: var(--sidebar-bg);
+      border-right: 1px solid var(--sidebar-border); display: flex; flex-direction: column;
+      overflow: hidden; height: calc(100vh - var(--toolbar-height));
+      position: sticky; top: var(--toolbar-height);
+    }
+    .sidebar-header {
+      padding: 12px 16px; font-size: 13px; font-weight: 600;
+      color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--sidebar-border); flex-shrink: 0;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .sidebar-toggle-label { cursor: pointer; color: var(--accent); font-size: 11px; text-transform: none; letter-spacing: normal; font-weight: 500; }
+    .sidebar-toggle-label:hover { text-decoration: underline; }
+    .sidebar-scroll { flex: 1; overflow-y: auto; padding: 8px 0; }
+    .sidebar-scroll::-webkit-scrollbar { width: 6px; }
+    .sidebar-scroll::-webkit-scrollbar-track { background: transparent; }
+    .sidebar-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    .tree-group-label {
+      padding: 4px 16px 2px; font-size: 11px; font-weight: 600;
+      color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 4px;
+    }
+    .tree-item {
+      display: flex; align-items: center; gap: 6px; padding: 5px 16px 5px 24px;
+      font-size: 13px; color: var(--text); text-decoration: none; cursor: pointer;
+      transition: background 0.12s; border: none; background: none; width: 100%;
+      text-align: left; font-family: inherit; line-height: 1.4;
+    }
+    .tree-item:hover { background: var(--surface-hover); }
+    .tree-item.active { background: var(--accent); color: #fff; font-weight: 500; }
+    .tree-item .tree-icon { flex-shrink: 0; opacity: 0.6; }
+    .tree-item.active .tree-icon { opacity: 1; }
+    .tree-item .tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .breadcrumb {
+      padding: 8px 24px; font-size: 13px; color: var(--text-secondary);
+      border-bottom: 1px solid var(--border); background: var(--bg);
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0;
+    }
+    .breadcrumb a { color: var(--link); text-decoration: none; cursor: pointer; }
+    .breadcrumb a:hover { text-decoration: underline; }
+    .breadcrumb .separator { color: var(--text-secondary); font-size: 12px; }
+    .breadcrumb .current { color: var(--text); font-weight: 500; }
+    .toolbar {
+      height: var(--toolbar-height); flex-shrink: 0; background: var(--surface);
+      border-bottom: 1px solid var(--border); padding: 0 16px;
+      display: flex; align-items: center; gap: 10px; box-shadow: var(--shadow);
+      position: sticky; top: 0; z-index: 30;
+    }
+    .toolbar .file-name {
+      font-weight: 600; font-size: 13px; color: var(--text);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
+    }
+    .toolbar button {
+      background: var(--accent); color: #fff; border: none; border-radius: 6px;
+      padding: 5px 12px; font-size: 12px; font-weight: 500; cursor: pointer;
+      transition: background 0.15s; white-space: nowrap;
+    }
+    .toolbar button:hover { background: var(--accent-hover); }
+    .toolbar .nav-btn {
+      background: none; color: var(--text); border: 1px solid var(--border);
+      padding: 4px 8px; display: flex; align-items: center; gap: 2px; font-size: 13px;
+    }
+    .toolbar .nav-btn:hover { background: var(--surface-hover); }
+    .toolbar .nav-btn:disabled { opacity: 0.35; cursor: default; background: none; }
+    .theme-toggle {
+      background: none !important; color: var(--text) !important;
+      border: 1px solid var(--border) !important; padding: 4px 7px !important;
+      display: flex; align-items: center; gap: 4px; font-size: 13px !important;
+      border-radius: 6px; cursor: pointer; flex-shrink: 0;
+    }
+    .theme-toggle:hover { background: var(--surface-hover) !important; }
+    .theme-toggle svg { width: 15px; height: 15px; }
+    .container {
+      flex: 1; overflow-y: auto; padding: 32px 40px 80px;
+      max-width: 960px; margin: 0 auto; width: 100%;
+    }
+    .container::-webkit-scrollbar { width: 8px; }
+    .container::-webkit-scrollbar-track { background: transparent; }
+    .container::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    .md-body h1,.md-body h2,.md-body h3,.md-body h4,.md-body h5,.md-body h6 { margin-top: 24px; margin-bottom: 16px; font-weight: 600; line-height: 1.25; }
+    .md-body h1 { font-size: 2em; padding-bottom: 0.3em; border-bottom: 1px solid var(--hr); }
+    .md-body h2 { font-size: 1.5em; padding-bottom: 0.3em; border-bottom: 1px solid var(--hr); }
+    .md-body h3 { font-size: 1.25em; }
+    .md-body h4 { font-size: 1em; }
+    .md-body h5 { font-size: 0.875em; }
+    .md-body h6 { font-size: 0.85em; color: var(--text-secondary); }
+    .md-body p { margin-bottom: 16px; }
+    .md-body a { color: var(--link); text-decoration: none; cursor: pointer; }
+    .md-body a:hover { text-decoration: underline; }
+    .md-body strong { font-weight: 600; }
+    .md-body del { text-decoration: line-through; color: var(--text-secondary); }
+    .md-body ul,.md-body ol { margin-bottom: 16px; padding-left: 2em; }
+    .md-body li { margin-bottom: 4px; }
+    .md-body li > p { margin-bottom: 8px; }
+    .md-body blockquote { margin: 0 0 16px; padding: 8px 16px; border-left: 4px solid var(--quote-border); background: var(--quote-bg); color: var(--text-secondary); }
+    .md-body code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; font-size: 85%; background: var(--code-bg); padding: 0.2em 0.4em; border-radius: 6px; color: var(--code-text); }
+    .md-body pre { margin-bottom: 16px; padding: 16px; overflow: auto; border-radius: 8px; background: var(--pre-bg); line-height: 1.5; }
+    .md-body pre code { display: block; background: none; padding: 0; border-radius: 0; font-size: 13px; white-space: pre; word-wrap: normal; }
+    .md-body table { border-collapse: collapse; width: 100%; margin-bottom: 16px; overflow: auto; }
+    .md-body th,.md-body td { border: 1px solid var(--border); padding: 8px 13px; }
+    .md-body th { font-weight: 600; background: var(--surface); }
+    .md-body tr:nth-child(even) td { background: var(--table-stripe); }
+    .md-body hr { border: none; border-top: 2px solid var(--hr); margin: 24px 0; }
+    .md-body img { max-width: 100%; border-radius: 8px; margin: 8px 0; }
+    .md-body input[type="checkbox"] { margin-right: 6px; accent-color: var(--accent); }
+    .loading-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 80px 20px; gap: 20px; }
+    .loading-state .spinner { width: 36px; height: 36px; border: 3px solid var(--border); border-top: 3px solid var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-state p { color: var(--text-secondary); font-size: 15px; }
+    .error-banner { background: #ffebe9; border: 1px solid var(--danger); color: var(--danger); padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; font-size: 14px; }
+    html[data-theme="dark"] .error-banner, html[data-theme="auto"].system-dark .error-banner { background: #3d1214; }
+    @media (max-width: 768px) {
+      .sidebar { display: none; }
+      .sidebar.show-mobile { display: flex; position: fixed; inset: 0; z-index: 50; width: 100%; height: 100%; top: var(--toolbar-height); }
+      .container { padding: 20px 16px 60px; }
+      .breadcrumb { padding: 6px 16px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar" id="toolbar">
+    <button class="nav-btn" id="backBtn" title="Back" disabled>
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8L2 12L6 16"/><path d="M2 12H22"/></svg>
+    </button>
+    <button class="nav-btn" id="fwdBtn" title="Forward" disabled>
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8L22 12L18 16"/><path d="M2 12H22"/></svg>
+    </button>
+    <span class="file-name" id="fileName">roblox.game Wiki</span>
+    <button id="sidebarToggle" title="Toggle sidebar">&#9776;</button>
+    <button id="homeBtn">Home</button>
+    <button class="theme-toggle" id="themeToggle" title="Toggle theme">
+      <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+        <line x1="1" y1="12" x2="3" y2="12"/><line x21="21" y1="12" x2="23" y2="12"/>
+        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+      </svg>
+    </button>
+  </div>
+
+  <div class="app-layout">
+    <nav class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <span>Wiki Pages</span>
+        <span class="sidebar-toggle-label" id="closeSidebarBtn">&#215; close</span>
+      </div>
+      <div style="padding:8px 10px;border-bottom:1px solid var(--sidebar-border);flex-shrink:0;">
+        <input id="wikiSearch" type="search" placeholder="Filter pages…" autocomplete="off" style="width:100%;box-sizing:border-box;padding:6px 8px;border-radius:6px;border:1px solid var(--sidebar-border);background:transparent;color:inherit;font-size:13px;">
+      </div>
+      <div class="sidebar-scroll" id="sidebarScroll"></div>
+    </nav>
+
+    <div class="main-area">
+      <div class="breadcrumb" id="breadcrumb">
+        <a id="breadcrumbHome">Wiki</a>
+        <span class="separator">/</span>
+        <span class="current" id="breadcrumbCurrent">loading...</span>
+      </div>
+      <div class="container" id="container">
+        <article class="md-body" id="output">
+          <div class="loading-state"><div class="spinner"></div><p>Loading wiki...</p></div>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <script>
+var WIKI_CONTENT = {
+  "architecture/file-tree.md": `---
+type: Artifact
+title: File tree
+description: Complete project file listing with per-file descriptions.
+timestamp: "2026-12-01T17:16:35.393Z"
+---
+
+# File tree — generated 2026-12-01T17:16:35.404Z
+# Respects .wiki_ignore exclusions.
+# [description] — shorthand summary of each file's function
+
+.
+├── .pi/ [Pi agent state directory — ephemeral tooling data, not documentation]
+│   └── todos/ [Session todo lists for Pi coding agents (currently empty)]
+├── docs/ [Project documentation root]
+│   └── wiki/ [OKF knowledge bundle — authoritative project map]
+└── .wiki_ignore [Wiki staleness exclusions: wiki itself, build/dependency dirs]
+`,
+  "decisions/index.md": `# Decisions
+
+- [Roblox agent stack chosen around roblox-agent-kit on Windows](./roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) - Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
+`,
+  "decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md": `---
+type: Decision
+title: Roblox agent stack chosen around roblox-agent-kit on Windows
+description: Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evide
+tags: [roblox, agents, windows, toolchain]
+timestamp: "2026-12-01T17:22:20.560Z"
+---
+
+# Roblox agent stack chosen around roblox-agent-kit on Windows
+
+Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pitch→launch with evidence gates, independent screenshot judge). **\`roblox-dev-kit\` is rejected as base despite official pi support: its Windows paths are stubs — its skills work but its installer doesn't.**
+
+Safety layer: \`m4bwav/roblox-agent\` (5 evergreen skills, junction install, \`rbx_check.py\` lint+types+build+test in one ~3s JSON report, \`rbx_cloud.py\` that refuses live publish). Toolchain pinned via Rokit (Rojo/Wally/Selene/StyLua/luau-lsp/Lune/Asphalt) — the gate-driven toolchain is what makes GLM-5.3-Flash viable without needing to 'know' Luau.
+`,
+  "glossary.md": `---
+type: Glossary
+title: Glossary
+description: Key terms for this project.
+timestamp: "2026-12-01T17:16:35.393Z"
+---
+
+# Glossary
+
+| Term | Definition |
+|------|------------|
+| Roblox | The game platform this project targets; games are built from place files containing a 3D scene hierarchy and attached scripts. |
+| Luau | Roblox's dialect of Lua — the scripting language used for all game code in this project. |
+| Rojo | The standard tool for syncing an external filesystem project (\`.rbxl\`/\`.rbxmx\`/Luau files) into Roblox Studio; common convention for file-based Roblox repos like this one. |
+| Instance | A node in Roblox's scene tree (e.g. a Part, Script, Model, ScreenGui). Everything in a place is an Instance. |
+| Place | A Roblox world file (\`.rbxl\`) — one playable map/level. A Roblox game ("experience") is made of one or more places. |
+| DataModel | The root object of a running Roblox place; organizes services like Workspace, Players, ReplicatedStorage. |
+| Service | A singleton DataModel child (Workspace, Players, ReplicatedStorage, ServerScriptService, ...) providing platform functionality. |
+| ReplicatedStorage | Service holding assets/scripts shared between server and clients — the usual home for shared modules. |
+| ServerScriptService | Service where server-only scripts and modules live. |
+| OKF | Open Knowledge Format — the structured markdown convention this wiki bundle (\`docs/wiki/\`) follows. |
+| wiki | The \`docs/wiki/\` OKF bundle: overview, glossary, architecture concepts, and recorded pages. The authoritative project map. |
+| \`.wiki_ignore\` | Root config listing paths excluded from wiki staleness detection (wiki itself, build/dependency dirs). |
+| \`.pi/\` | Pi agent state directory; \`todos/\` holds session todo lists (ephemeral, not documentation). |
+
+<!-- Roblox/Luau terms are the expected project vocabulary based on the project's name and purpose; extend as real systems are named. -->
+`,
+  "index.md": `---
+okf_version: "0.2"
+---
+
+# Project Knowledge Wiki
+
+<!-- wiki-nav:start -->
+## Navigation map
+
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 6 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-01T17:22:03.565Z.
+
+Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
+
+### Core concepts
+
+- [Glossary](glossary.md) — Key terms for this project.
+- [Overview](overview.md) — What this project contains and its structure.
+
+### Architecture
+
+- [File tree](architecture/file-tree.md) — Complete project file listing with per-file descriptions.
+
+### Pages
+
+- [Roblox Agent Stack Research Report](pages/artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
+- [Page Templates](pages/TEMPLATES.md) — Reference templates for Concept, Entity, and Artifact pages. Follow these when using wiki_note_page.
+
+### Learnings
+
+- [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
+<!-- wiki-nav:end -->
+
+An [OKF](https://github.com/earendil-works/okf) bundle documenting this project.
+
+- [Overview](./overview.md) — What this project contains and its structure
+- [File tree](./architecture/file-tree.md) — Complete project file listing
+- [Glossary](./glossary.md) — Key terms for this project
+- [Pages](./pages/) — Concepts, entities, and artifacts of this project
+`,
+  "learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md": `---
+type: Learning
+title: GLM-5.3-Flash agent profile and its Roblox tooling implications
+description: Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox 
+tags: [glm-5.3-flash, roblox, agentic-coding, windows]
+timestamp: "2026-12-01T17:21:58.001Z"
+---
+
+# GLM-5.3-Flash agent profile and its Roblox tooling implications
+
+Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox dev tooling:
+
+1. Terminal-Bench 2.1: 84.3 (0.7 behind Opus 4.8) — near-frontier agentic CLI work, so a CLI-gate-driven stack fits it well.
+2. Weaker API/world knowledge + tendency to overclaim "done" → replace model knowledge with deterministic gates: selene + luau-lsp (strict, BOTH old and new solver) + stylua + rojo build + Lune tests after every edit; evidence attached to every "done".
+3. Roblox docs are agent-ready (llms.txt, per-page Markdown, docs-scoped http_get in Studio MCP) — make docs lookup mandatory before unfamiliar APIs.
+4. Cached turn ≈ $0.003 vs ≈ $0.009 uncached; keep AGENTS.md/system prompt stable to hit prompt caching.
+5. Parallelize cheap work (lint/types/tests via Foreman workers), serialize Studio playtests (one visible Studio window; minimized windows screenshot black).
+6. Proven long-task endurance (8h task, 20 min human attention — Anthropic report): overnight build-game runs are realistic for a few dollars of spend.
+
+Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs only (rejected as primary); Studio mcp.bat hardcodes a version and breaks on update → use a newest-version-resolving wrapper .cmd; use junctions not symlinks for skills in ~/.agents/skills/; Rokit shims only resolve inside a rokit.toml folder.
+`,
+  "learnings/index.md": `# Learnings
+
+- [GLM-5.3-Flash agent profile and its Roblox tooling implications](./glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) - Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
+- [Studio's MCP mcp.bat breaks on every Studio update](./studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) - The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp
+- [slime-tycoon-forge repo is malware bait, not a Roblox engine](./slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) - While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
+`,
+  "learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md": `---
+type: Learning
+title: slime-tycoon-forge repo is malware bait, not a Roblox engine
+description: While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
+tags: [roblox, security, supply-chain, repos, vetting]
+timestamp: "2026-12-01T17:33:48.554Z"
+---
+
+# slime-tycoon-forge repo is malware bait, not a Roblox engine
+
+While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox source repo:
+
+- README advertises "Viscosity — Distributed Idle Progression Engine for Roblox" (server-authoritative idle engine) with a big "Download" button SVG linking to its GitHub Pages site
+- Repo contains ZERO Luau source — only 6 files: an index.html payload loader, 2 generated SVG buttons, a run counter, and a spam workflow
+- \`index.html\` is an obfuscated payload loader: ~10 hidden inputs holding a base64 blob, XOR-decoded at runtime with a hardcoded key, then \`<script>\` tags extracted and injected
+- \`.github/workflows/xpPrCmcNDfjdow.yml\` — randomized-name workflow that only sleeps and emits commit-word noise ("poke record")
+- \`.github/jXZMpBZMlnTjCXl\` — run counter (\`run=… ; n=…\`) tracking visitors
+
+**Rule adopted**: repos get a trust rating before their content informs any practice; nothing from unvetted repos is opened, run, or published. Full vetting checklist lives in \`docs/roblox-dev/05-study-corpora-and-vetting.md\`.
+
+The other four repos vetted clean: rojo-rbx/desert-bus-2077 and MaximumADHD/Super-Nostalgia-Zone are high-trust production code; the two .rbxl archives (KH0DIN uncopylocked library, MiaGobble open-sourced projects) are medium-trust study corpora — never publish from them directly, and pre-2018 archive games are broken under modern FilteringEnabled.
+`,
+  "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md": `---
+type: Learning
+title: Studio's MCP mcp.bat breaks on every Studio update
+description: "The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp "
+tags: [mcp, roblox-studio, pi, windows]
+timestamp: "2026-12-01T17:22:20.569Z"
+---
+
+# Studio's MCP mcp.bat breaks on every Studio update
+
+The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp add -l roblox-studio -- tools/studio-mcp.cmd\` so the config survives Studio upgrades.
+`,
+  "memory.md": `---
+okf_version: "0.2"
+---
+
+<!-- wiki-memory:start -->
+# Memory — the live contract
+
+Auto-generated digest of the most recent conventions, decisions, rules and
+development patterns, plus architecture and global patterns — newest first.
+The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T17:33:48.561Z.
+
+## Recent Decisions
+
+- [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pit… (2026-12-01)
+
+## Recent Learnings — development patterns
+
+- [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicio… (2026-12-01)
+- [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it… (2026-12-01)
+- [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) … (2026-12-01)
+
+## Architecture
+
+- [File tree](architecture/file-tree.md) — Complete project file listing with per-file descriptions. (2026-12-01)
+
+<!-- wiki-memory:end -->
+`,
+  "overview.md": `---
+type: System Overview
+title: Overview
+description: What this project contains and its structure.
+timestamp: "2026-12-01T17:16:35.393Z"
+---
+
+# Overview
+
+**roblox.game** is a fresh project workspace intended for Roblox game development. As of this bootstrap it contains no source code yet — no README, no package manifest, and no game scripts. The repository currently holds only agent tooling state and this documentation bundle, making \`docs/wiki/\` the single substantive content area.
+
+The wiki lives at \`docs/wiki/\` as an OKF (Open Knowledge Format) bundle. It holds the project overview (this file), a glossary of Roblox-development vocabulary, an architecture concept folder (currently just the file tree), and a \`pages/\` subfolder with templates for recording concepts, entities, and artifacts as the project grows. The wiki is the authoritative map of the codebase: future sessions should locate things via this bundle before grepping.
+
+Agent working state lives in \`.pi/todos/\` (empty at bootstrap), which stores Pi session todo lists and is ephemeral — it is excluded from wiki staleness tracking. The \`.wiki_ignore\` file at the root controls what the wiki considers "changed" and already ignores the wiki itself plus common build/dependency directories (\`node_modules/\`, \`dist/\`, \`build/\`, etc.) for when real code arrives.
+
+When game code is added (Luau scripts, Rojo project files, asset folders), this overview and the architecture file tree should be updated to describe the new structure — that is the primary maintenance duty of each sync.
+`,
+  "pages/artifacts/index.md": `# Artifacts
+
+_Documents, diagrams, and deliverables will be listed here._
+- [Roblox Agent Stack Research Report](./roblox-agent-stack-research-report.md) - Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
+- [Roblox Dev Best-Practices Doc Set](./roblox-dev-best-practices-doc-set.md) - Artifact: extracted best-practices documentation for professional-level Roblox game building.
+`,
+  "pages/artifacts/roblox-agent-stack-research-report.md": `---
+type: Artifact
+title: Roblox Agent Stack Research Report
+description: Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on 
+tags: [research, roblox, tooling, setup]
+timestamp: "2026-12-01T17:21:52.575Z"
+---
+
+# Roblox Agent Stack Research Report
+
+Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on Windows.
+
+## What it documents
+
+- **Format**: Markdown research report with install checklist (\`docs/research/roblox-agent-stack.md\`)
+- Generated from: web research (Dec 2026) across official Roblox docs/plugin, roblox-agent-kit, m4bwav/roblox-agent, scenario-labs skills, roblox-dev-kit, robld, GLM-5.3-Flash benchmark sources
+
+## Key conclusions
+
+- Primary kit: **roblox-agent-kit** (JashanMaan28) — the only full pipeline tested on Windows 11 (41 skills, build-game evidence pipeline, screenshot judge)
+- Safety layer: **m4bwav/roblox-agent** evergreen skills + rbx_check.py/rbx_cloud.py
+- Deep procedures reference: scenario-labs roblox-tooling/expert
+- MCPs: official **Roblox Studio MCP** (via newest-version wrapper .cmd on Windows), roblox-cloud MCP, official Blender MCP
+- Toolchain: Rokit-pinned Rojo/Wally/Selene/StyLua/luau-lsp/Lune/Asphalt
+- roblox-dev-kit rejected as primary (Windows paths are stubs only)
+- GLM-5.3-Flash implications: deterministic gates > model knowledge; both-solver type checks; evidence-based done; vision-agent screenshot judging; parallel Foreman workers, serialized Studio playtests
+
+## Relationships
+
+- Related concept: [glm-53-flash-agent-profile](./glm-53-flash-agent-profile.md)
+`,
+  "pages/artifacts/roblox-dev-best-practices-doc-set.md": `---
+type: Artifact
+title: Roblox Dev Best-Practices Doc Set
+description: "Artifact: extracted best-practices documentation for professional-level Roblox game building."
+tags: [roblox, best-practices, documentation, artifact]
+timestamp: "2026-12-01T17:33:48.552Z"
+---
+
+# Roblox Dev Best-Practices Doc Set
+
+Artifact: extracted best-practices documentation for professional-level Roblox game building.
+
+## What it documents
+
+- Source: the five repos listed in \`docs/repos/repos.md\` — all five were cloned and read on 2026-12-01
+- Practices extracted with evidence (file path + snippet + rationale) from \`rojo-rbx/desert-bus-2077\` (official Rojo ecosystem demo) and \`MaximumADHD/Super-Nostalgia-Zone\` (shipped game, 218 files)
+- Study guidance for the two .rbxl archives and a malware case study for \`pogogt12/slime-tycoon-forge\` (see [slime-tycoon-forge-is-malware-bait](./slime-tycoon-forge-is-malware-bait.md) learning) — no practices were extracted from it
+
+## Structure
+
+- \`README.md\` — index, source map with trust ratings, fit with project stack (Rokit/Wally/Rojo)
+- \`01-project-structure-and-toolchain.md\` — pinned toolchain manifests, repo→DataModel mapping, property pinning, \`$ignoreUnknownInstances\`, folder-as-script, rbxmx/.model.json assets
+- \`02-code-architecture.md\` — ServerSession/ClientSession pattern, server-authoritative sim, GameConstants with IsStudio test mode, one-script-per-feature, runtime generation with cache/debounce/tags, PlayerDataStore atomic updates, self-locking modules, Roact session-store UI
+- \`03-networking.md\` — typed ApiSpec (t-validated named args), remote generation with both-end validation, fail-fast contracts, AllPlayers sentinel, gateway pattern, server identity/ownership checks, FilteringEnabled enforcement
+- \`04-quality-ci-and-deploy.md\` — CI deploy via pinned tools + secret cookie, multi-build publishing (place + module assets), build-watch+serve dev loop, debug flags, git hygiene, licensing
+- \`05-study-corpora-and-vetting.md\` — using the archives safely, slime-tycoon-forge case study, repo vetting checklist
+
+## Details
+
+- **Location**: \`docs/roblox-dev/\` (6 markdown files, ~880 lines)
+- **Format**: Markdown; every practice cites its source file
+- Generated from: shallow clones of the 5 repos.md repos, read in full on 2026-12-01
+- Aligns with the chosen stack in [roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows](./roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md) (Foreman→Rokit, submodules→Wally mappings noted per practice)
+`,
+  "pages/concepts/index.md": `# Concepts
+
+_Abstract ideas and definitions will be listed here._
+`,
+  "pages/entities/index.md": `# Entities
+
+_Concrete named things will be listed here._
+`,
+  "pages/index.md": `# Pages
+
+Knowledge graph: concepts, entities, and artifacts that make up this project.
+
+- [Concepts](./concepts/) — Abstract ideas, definitions, and categories
+- [Entities](./entities/) — Concrete named things, systems, tools, and records
+- [Artifacts](./artifacts/) — Documents, diagrams, code files, and deliverables
+- [Roblox Agent Stack Research Report](./artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
+- [Roblox Dev Best-Practices Doc Set](./artifacts/roblox-dev-best-practices-doc-set.md) — Artifact: extracted best-practices documentation for professional-level Roblox game building.
+`,
+  "pages/TEMPLATES.md": `---
+type: Concept
+title: Page Templates
+description: Reference templates for Concept, Entity, and Artifact pages. Follow these when using wiki_note_page.
+timestamp: 2026-12-01T17:16:35.393Z
+---
+# Page Templates
+
+Use these when documenting the projectbase with \`wiki_note_page\`. Each type has
+a stable structure so pages are consistent, skimmable, and well-linked.
+
+## Concept (abstract ideas, definitions, patterns, categories)
+
+\`\`\`markdown
+## What is it?
+[One paragraph — clear definition the team can agree on.]
+
+## Why does it matter?
+[What problem it solves, what depends on it, or what would break without it.]
+
+## Key rules / properties
+- [Characteristic or invariant]
+- [Edge case to watch for]
+
+## Relationships
+- [[entity-that-implements-this]] — how
+- [[related-concept]] — how
+
+## Source
+- \\\`path/to/file.ts\\\` — implements or references this concept
+\`\`\`
+
+## Entity (concrete named things: endpoints, services, models, tools)
+
+\`\`\`markdown
+## What is it?
+[Concrete thing — what it IS, where it lives.]
+
+## Why does it matter?
+[Its role in the system, who/what depends on it.]
+
+## Details
+- **Location**: \\\`path/to/file\\\`
+- **Interface / Schema**: [key fields, methods, routes, or shape]
+- **Configuration**: [env vars, flags, settings]
+
+## Relationships
+- [[concept-it-implements]] — what abstract idea this instantiates
+- [[entity-it-depends-on]] — dependency or peer
+
+## Lifecycle
+- First added: [when, why]
+- Significant changes: [date — what changed]
+\`\`\`
+
+## Artifact (deliverables: diagrams, reports, specs, configs, screenshots)
+
+\`\`\`markdown
+## What is it?
+[Document, diagram, report, or file — what it contains.]
+
+## What it documents
+- [[entity-or-concept]] — what this artifact describes or supports
+
+## Details
+- **Format**: [diagram type, file format, tool used]
+- **Location**: \\\`path/to/file\\\`
+
+## Source
+- Generated from: [what data, process, or session produced it]
+\`\`\`
+`,
+};
+var WIKI_PAGES = [
+    { path: "index.md", label: "Project Knowledge Wiki", group: "" },
+    { path: "glossary.md", label: "Glossary", group: "" },
+    { path: "memory.md", label: "Memory — the live contract", group: "" },
+    { path: "overview.md", label: "Overview", group: "" },
+    { path: "architecture/file-tree.md", label: "File tree", group: "Architecture" },
+    { path: "decisions/index.md", label: "Decisions", group: "Decisions" },
+    { path: "decisions/roblox-agent-stack-chosen-around-roblox-agent-kit-on-windows.md", label: "Roblox agent stack chosen around roblox-agent-kit on Windows", group: "Decisions" },
+    { path: "learnings/glm-5-3-flash-agent-profile-and-its-roblox-tooling-implicati.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
+    { path: "learnings/index.md", label: "Learnings", group: "Learnings" },
+    { path: "learnings/slime-tycoon-forge-repo-is-malware-bait-not-a-roblox-engine.md", label: "slime-tycoon-forge repo is malware bait, not a Roblox engine", group: "Learnings" },
+    { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
+    { path: "pages/TEMPLATES.md", label: "Page Templates", group: "Pages" },
+    { path: "pages/index.md", label: "Pages", group: "Pages" },
+    { path: "pages/artifacts/index.md", label: "Artifacts", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/roblox-agent-stack-research-report.md", label: "Roblox Agent Stack Research Report", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/roblox-dev-best-practices-doc-set.md", label: "Roblox Dev Best-Practices Doc Set", group: "Pages / Artifacts" },
+    { path: "pages/concepts/index.md", label: "Concepts", group: "Pages / Concepts" },
+    { path: "pages/entities/index.md", label: "Entities", group: "Pages / Entities" }
+];
+(function(){
+var a=document.getElementById("hljs-light"),d=document.getElementById("hljs-dark"),t=document.getElementById("themeToggle"),i=document.getElementById("themeIcon");
+function g(){try{return localStorage.getItem("mdv-theme")||"auto"}catch(e){return"auto"}}
+function l(o){var h=document.documentElement;h.setAttribute("data-theme",o);var k=o==="dark"||(o==="auto"&&window.matchMedia("(prefers-color-scheme: dark)").matches);h.classList.toggle("system-dark",o==="auto"&&window.matchMedia("(prefers-color-scheme: dark)").matches);a.disabled=k;d.disabled=!k;i.innerHTML=k?'<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>':'<path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>';t.title=k?"Switch to light mode":"Switch to dark mode"}
+l(g());t.addEventListener("click",function(){var o=g(),h=o==="auto"?"light":o==="light"?"dark":"auto";try{localStorage.setItem("mdv-theme",h)}catch(e){}l(h)});window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",function(){if(g()==="auto")l("auto")});
+var s=document.getElementById("sidebar"),sc=document.getElementById("sidebarScroll"),o=document.getElementById("output"),fn=document.getElementById("fileName"),bc=document.getElementById("breadcrumbCurrent"),bh=document.getElementById("breadcrumbHome"),bb=document.getElementById("backBtn"),fb=document.getElementById("fwdBtn"),hm=document.getElementById("homeBtn"),st=document.getElementById("sidebarToggle"),cs=document.getElementById("closeSidebarBtn"),cp="index.md",hs=[],hi=-1;
+function es(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function at(s){return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/'/g,"&#39;")}
+function rl(fp,ln){if(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ln))return null;if(ln.startsWith("#"))return null;var d=fp.lastIndexOf("/"),r=d>=0?fp.substring(0,d)+"/"+ln:ln;r=r.replace(/^\.\//,"");if(r.endsWith("/"))r+="index.md";if(!r.endsWith(".md"))r+="/index.md";r=r.replace(/\/\//g,"/");var p=r.split("/"),o=[];for(var i=0;i<p.length;i++){if(p[i]===".")continue;if(p[i]===".."&&o.length>0)o.pop();else if(p[i]!=="")o.push(p[i])}return o.join("/")}
+function fm(p){return WIKI_CONTENT[p]?Promise.resolve(WIKI_CONTENT[p]):Promise.reject(new Error('Page "'+p+'" not found'))}
+function rm(t,p){var c=t.replace(/^---[\s\S]*?---\s*/,""),h;if(typeof marked!=="undefined"){marked.setOptions({gfm:true,breaks:false});h=marked.parse(c)}else{h="<pre>"+es(c)+"</pre>"}o.innerHTML=h;if(typeof hljs!=="undefined"){o.querySelectorAll("pre code").forEach(function(b){hljs.highlightElement(b)})}o.querySelectorAll("a").forEach(function(a){var h=a.getAttribute("href");if(!h)return;if(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(h)){a.setAttribute("target","_blank");a.setAttribute("rel","noopener noreferrer");return}if(h.startsWith("#")){a.addEventListener("click",function(e){e.preventDefault();var el=document.getElementById(h.substring(1));if(el)el.scrollIntoView({behavior:"smooth"})});return}a.addEventListener("click",function(e){e.preventDefault();var r=rl(p,h);if(r)nn(r)})});var h1=o.querySelector("h1");return h1?h1.textContent:p.replace(/\.md$/,"").split("/").pop()}
+function nn(p,ph){if(ph===undefined)ph=true;p=p.replace(/^\.\//,"");if(p.endsWith("/"))p+="index.md";if(!p.endsWith(".md"))p+="/index.md";var pp=cp;cp=p;us(p);o.innerHTML='<div class="loading-state"><div class="spinner"></div><p>Loading '+es(p)+'...</p></div>';fm(p).then(function(t){var ti=rm(t,p);fn.textContent=ti;bc.textContent=ti;if(ph){hs=hs.slice(0,hi+1);hs.push(p);hi=hs.length-1;ub();try{window.history.pushState({path:p},"","#"+p)}catch(e){}}}).catch(function(e){o.innerHTML='<div class="error-banner">Could not load <strong>'+es(p)+"</strong>: "+es(e.message)+"</div>";fn.textContent="Error";bc.textContent="Error loading page";cp=pp;us(cp)})}
+function us(p){sc.querySelectorAll(".tree-item").forEach(function(b){b.classList.toggle("active",b.getAttribute("data-path")===p)})}
+function ub(){bb.disabled=hi<=0;fb.disabled=hi>=hs.length-1}
+function gb(){if(hi>0){hi--;nn(hs[hi],false);ub();try{window.history.replaceState({path:hs[hi]},"","#"+hs[hi])}catch(e){}}}
+function gf(){if(hi<hs.length-1){hi++;nn(hs[hi],false);ub();try{window.history.replaceState({path:hs[hi]},"","#"+hs[hi])}catch(e){}}}
+function gh(){nn("index.md")}
+function bt(){var g={};WIKI_PAGES.forEach(function(p){var gr=p.group||"";if(!g[gr])g[gr]=[];g[gr].push(p)});var gn=Object.keys(g).sort(function(a,b){if(a===""||a==="Architecture")return -1;if(b===""||b==="Architecture")return 1;return a.localeCompare(b)});var h="";gn.forEach(function(gr){if(gr)h+='<div class="tree-group-label">'+es(gr)+"</div>";g[gr].forEach(function(p){h+='<button class="tree-item'+(p.path===cp?" active":"")+'" data-path="'+at(p.path)+'"><svg class="tree-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span class="tree-label">'+es(p.label)+"</span></button>"})});sc.innerHTML=h;sc.querySelectorAll(".tree-item").forEach(function(b){b.addEventListener("click",function(){nn(b.getAttribute("data-path"));if(window.innerWidth<=768)s.classList.remove("show-mobile")})})}
+bb.addEventListener("click",gb);fb.addEventListener("click",gf);hm.addEventListener("click",gh);bh.addEventListener("click",gh);st.addEventListener("click",function(){if(window.innerWidth<=768){s.classList.toggle("show-mobile")}else{s.style.display=s.style.display==="none"?"flex":"none"}});cs.addEventListener("click",function(){s.style.display="none"});window.addEventListener("popstate",function(e){if(e.state&&e.state.path){var idx=hs.indexOf(e.state.path);if(idx>=0){hi=idx;nn(e.state.path,false);ub()}else{nn(e.state.path)}}});
+bt();var ip="index.md";if(window.location.hash){var hp=window.location.hash.substring(1);if(hp.endsWith(".md")||hp.endsWith("/")){ip=hp.replace(/^\.\//,"");if(ip.endsWith("/"))ip+="index.md"}}nn(ip,true);
+})();
+  </script>
+<script>
+(function(){
+  var inp=document.getElementById("wikiSearch");
+  if(!inp)return;
+  inp.addEventListener("input",function(){
+    var q=inp.value.toLowerCase().trim();
+    var shown=0;
+    document.querySelectorAll(".tree-item").forEach(function(b){
+      var hit=!q||b.textContent.toLowerCase().indexOf(q)>=0;
+      b.style.display=hit?"":"none";
+      if(hit)shown++;
+    });
+    document.querySelectorAll(".tree-group-label").forEach(function(l){
+      l.style.display=q?"none":"";
+    });
+  });
+})();
+</script>
+</body>
+</html>

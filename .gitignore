@@ -1,0 +1,37 @@
+# --- Roblox build artifacts ---
+build/
+sourcemap.json
+place.rbxlx
+place.rbxl
+*.rbxl
+*.rbxlx
+!assets/*.rbxl
+!assets/*.rbxlx
+
+# --- Rojo sync / Studio ---
+*.rbxm.lock
+*.rbxmx.lock
+*.project.json.lock
+
+# --- Wally ---
+Packages/
+# keep the lock committed
+!wally.lock
+
+# --- Secrets / env ---
+.env
+.env.*
+!.env.example
+
+# --- Node ---
+node_modules/
+
+# --- OS junk ---
+Thumbs.db
+.DS_Store
+
+# --- Agent state (ephemeral) ---
+.pi/todos/
+
+# --- moon (monorepo manager) cache ---
+.moon/cache/
