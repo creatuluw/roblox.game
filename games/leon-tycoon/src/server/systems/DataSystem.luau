@@ -15,6 +15,7 @@
 -- Engine module: Lune cannot run it, so it has no headless spec — it is verified in Studio.
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 
@@ -90,10 +91,10 @@ export type ProfileData = {
 -- Minimal, verified surface of a ProfileStore session.
 type Profile = {
 	Data: ProfileData,
-	Key: string,
+	Key: string?,
 	IsActive: (self: Profile) -> boolean,
 	EndSession: (self: Profile) -> (),
-	Save: (self: Profile) -> (),
+	Save: ((self: Profile) -> ())?,
 	AddUserId: (self: Profile, userId: number) -> (),
 }
 
@@ -300,12 +301,50 @@ local function startSession(player: Player)
 	if activeStore == nil then
 		return
 	end
-	local profile = activeStore:StartSessionAsync(tostring(player.UserId), {
-		Cancel = function(): boolean
-			-- Stop retrying if the player left while the session was being acquired.
-			return player.Parent == nil
-		end,
-	})
+
+	-- ProfileStore yields forever in Studio when DataStore APIs are disabled, so race
+	-- the session against a Studio-only 5s cap; the loser keeps loading in background.
+	-- Live servers (not Studio) wait indefinitely - real players must get real profiles.
+	local studioCap = RunService:IsStudio()
+	local deadline = if studioCap then os.clock() + 5 else nil
+	local done = false
+	local profile: Profile? = nil
+	task.spawn(function()
+		profile = activeStore:StartSessionAsync(tostring(player.UserId), {
+			Cancel = function(): boolean
+				return player.Parent == nil
+			end,
+		})
+		done = true
+	end)
+	while not done do
+		if deadline ~= nil and os.clock() >= deadline then
+			break
+		end
+		if player.Parent == nil then
+			return
+		end
+		task.wait(0.1)
+	end
+
+	if not done then
+		-- Studio: API access disabled - fall back to an in-memory pseudo-profile so
+		-- playtests exercise the full loop (data resets each session).
+		if player.Parent then
+			warn(`[DataSystem] API unavailable - in-memory profile for {player.Name}`)
+			local pseudo = {
+				Data = migrate(template()),
+				IsActive = function(): boolean
+					return player:IsDescendantOf(game)
+				end,
+				EndSession = function() end,
+				AddUserId = function(_self: unknown, _userId: number) end,
+			}
+			profiles[player] = pseudo
+		end
+		return
+	end
+
 	if profile == nil then
 		if player.Parent ~= nil then -- nil also means "the player left while loading"
 			warn(
