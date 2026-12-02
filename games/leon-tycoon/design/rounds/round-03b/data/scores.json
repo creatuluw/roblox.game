@@ -1,0 +1,34 @@
+{
+  "round": "03b",
+  "date": "2026-12-02",
+  "verdicts": {
+    "A1_worldgen_aerial": { "score": 5, "verdict": "REJECT" },
+    "A2_kit_ambience_facades": { "score": 5, "verdict": "REJECT" },
+    "A3_lighting": { "score": 6, "verdict": "REJECT" },
+    "A4_districts_tints": { "score": 4, "verdict": "REJECT" },
+    "A5_city_life": { "score": 7, "verdict": "REJECT" },
+    "A6_qa_fixes": { "score": 7, "verdict": "REJECT" },
+    "A7_plaza": { "score": 6, "verdict": "REJECT" },
+    "B8_lifeview_hud": { "score": 9, "verdict": "ACCEPT" },
+    "B9_managepanel": { "score": 7, "verdict": "REJECT" },
+    "B10_citymap": { "score": 7, "verdict": "REJECT" },
+    "B11_camera_input_settings": { "score": 5, "verdict": "REJECT" },
+    "C12_permits_streak": { "score": 6, "verdict": "REJECT" },
+    "C13_rent_auctions": { "score": 4, "verdict": "REJECT" },
+    "C14_offline": { "score": 8, "verdict": "REJECT" },
+    "C15_campaigns_upgrades": { "score": 8, "verdict": "REJECT" },
+    "C16_leaderboards": { "score": 6, "verdict": "REJECT" },
+    "C17_advisor": { "score": 9, "verdict": "ACCEPT" },
+    "C18_hardening": { "score": 6, "verdict": "REJECT" },
+    "D19_archetype_identity": { "score": 6, "verdict": "REJECT" },
+    "D20_economics_uniqueness": { "score": 9, "verdict": "ACCEPT" }
+  },
+  "ab": {
+    "p1_avenue_a_vs_mt_09": { "winner": "REF", "fidelity_ours": 70 },
+    "p2_business_row_vs_mt_10": { "winner": "REF", "fidelity_ours": 65 },
+    "p3_bakery_corner_vs_mt_11": { "winner": "OURS", "fidelity_ours": 90 },
+    "p4_aerial_vs_mt_12": { "winner": "REF", "fidelity_ours": 60 }
+  },
+  "accepts": 3,
+  "rejects": 17
+}

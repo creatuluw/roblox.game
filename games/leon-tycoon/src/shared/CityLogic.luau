@@ -10,6 +10,15 @@
 --
 -- The district map mirrors the content table in design/GAME_SPEC.md §3: Docks 8, Old Town 12,
 -- Midtown 12, Uptown 10, Parkside 6 blocks (48 total, 2,352 slabs).
+--
+-- Round-04 additions, all still engine-free:
+--   * `unownedWorldTint` — the un-owned surface tint as a real blend towards the grey of its own
+--     luminance (measured <= 0.35 saturation), which CitySystem wears on every carpet and kerb.
+--     The district/owner colours themselves stay at full saturation: the map legend and the
+--     outline plates read THOSE, and the spec pins the two paths apart.
+--   * `cityTallies` — the live city counts (owned / yours / rivals / for sale / businesses) a sync
+--     payload prints, so a header never has to count a client-side cache that can lag.
+--   * `CARPET_NAME` — the carpet street-name SIZE contract (caps >= 1.5 studs).
 
 export type BandMix = {
 	low: number,
@@ -647,6 +656,239 @@ function CityLogic.slabsOfBlock(block: string): { string }
 	end
 	return ids
 end
+
+-- ── Round-04: the un-owned world tint ────────────────────────────────────────────────────────
+--
+-- The round-03b critic measured the un-owned road carpets at 0.47-0.70 saturation against a <= 0.35
+-- target: every un-owned surface was being painted at the district's full strength, so the street
+-- shouted exactly as loudly as an owner colour and ownership did not read at all. The fix is an
+-- explicit blend, not an eyeballed value: pull the colour towards the grey of its OWN luminance
+-- (chroma goes, brightness stays) by the smallest step that measures <= 0.35, and not one step
+-- further — the district must still read as a tint, never as flat grey.
+local UNOWNED_MAX_SATURATION = 0.35
+-- 1% steps: 100 candidates is exact enough that the retained tint lands in 0.30-0.35, and the loop
+-- is deterministic (no RNG), so every server and every Lune run produce the same colour.
+local UNOWNED_BLEND_STEPS = 100
+
+local function clampChannel(value: number): number
+	if value ~= value then -- NaN: never let one bad channel poison a whole surface
+		return 0
+	end
+	if value <= 0 then
+		return 0
+	end
+	if value >= 255 then
+		return 255
+	end
+	return math.floor(value + 0.5)
+end
+
+--- Rec.601 luminance (0..255). Perceptual-ish on purpose: it is the grey an un-owned tint is blended
+--- towards, and the ink-contrast threshold in the map view-model uses the same number.
+function CityLogic.luminance(rgb: Rgb): number
+	return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b
+end
+
+--- HSV saturation (0..1): 0 for greys, 1 for a pure hue. The number the critic measures.
+function CityLogic.saturation(rgb: Rgb): number
+	local high = math.max(rgb.r, rgb.g, rgb.b)
+	if high <= 0 then
+		return 0
+	end
+	local low = math.min(rgb.r, rgb.g, rgb.b)
+	return (high - low) / high
+end
+
+--- `amount` of the way from `from` to `to` (0..1, clamped), rounded to whole channels. The one
+--- blend every tint below is built from — same arithmetic as MapViewModel.mix, kept here so the
+--- world half has no dependency on the map half.
+function CityLogic.blend(from: Rgb, to: Rgb, amount: number): Rgb
+	local t = math.clamp(amount, 0, 1)
+	return {
+		r = clampChannel(from.r + (to.r - from.r) * t),
+		g = clampChannel(from.g + (to.g - from.g) * t),
+		b = clampChannel(from.b + (to.b - from.b) * t),
+	}
+end
+
+--- `tint` laid over `backdrop` at `coverage` (1 = opaque; 0.75 = the carpets' 25% transparency).
+--- This is the colour a player's eye actually receives, which is the number a saturation floor has
+--- to hold on — not the part's Color3 property in isolation.
+function CityLogic.composite(tint: Rgb, backdrop: Rgb, coverage: number): Rgb
+	return CityLogic.blend(backdrop, tint, coverage)
+end
+
+--- The un-owned look of a district/star/kerb tint: a real lerp towards neutral grey of the SAME
+--- luminance until saturation is <= 0.35 (the round-03b target), luminance preserved (+-2 from
+--- integer rounding). A colour that is already muted is returned untouched, so the function is
+--- idempotent and safe to call on any surface every paint pass.
+---
+--- NOT for the ownership colours and NOT for the map legend: an owner colour is the signal the
+--- whole street is competing for, and the 2D map's district key keeps full saturation (it reads
+--- `districtOutlineColor` / `ownerColor`, which this function never mutates).
+function CityLogic.unownedWorldTint(rgb: Rgb): Rgb
+	local grey = CityLogic.luminance(rgb)
+	local target: Rgb = { r = clampChannel(grey), g = clampChannel(grey), b = clampChannel(grey) }
+	if CityLogic.saturation(rgb) <= UNOWNED_MAX_SATURATION then
+		return { r = rgb.r, g = rgb.g, b = rgb.b }
+	end
+	for step = 1, UNOWNED_BLEND_STEPS do
+		local candidate = CityLogic.blend(rgb, target, step / UNOWNED_BLEND_STEPS)
+		if CityLogic.saturation(candidate) <= UNOWNED_MAX_SATURATION then
+			return candidate
+		end
+	end
+	-- Only reachable for a colour whose grey is itself outside the window (impossible for any
+	-- 0..255 triple with a positive max channel); flat grey is the honest floor.
+	return target
+end
+
+CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
+
+-- ── Round-04: live city tallies ───────────────────────────────────────────────────────────────
+
+--- The city's counts as a payload prints them, computed from ONE ownership map. `owners` is
+--- CityLogic.blockOwners' output (blockId -> dominant owner); `businessSlabs` is any list of slab
+--- ids carrying a business. Pure: a sync handler recomputes it from the registry on every send, so
+--- "1 yours" can never survive a QA grant, a purchase, a release or a settled auction.
+export type CityTallies = {
+	total: number,
+	owned: number,
+	yours: number,
+	rivals: number,
+	forSale: number,
+	parks: number,
+	businesses: number,
+}
+
+--- Live tallies of a city: 48 blocks, how many are owned (and how many of those are the caller's),
+--- how many are still for sale, how many are protected park land, and how many distinct blocks
+--- carry at least one business (the map header's "N businesses" line).
+function CityLogic.cityTallies(
+	owners: { [string]: number },
+	localUserId: number?,
+	businessSlabs: { string }?
+): CityTallies
+	local owned = 0
+	local yours = 0
+	local parks = 0
+	local seen: { [string]: boolean } = {}
+	for blockId, owner in owners do
+		if seen[blockId] ~= true then
+			local row, col = CityLogic.parseBlockId(blockId)
+			if row ~= nil and col ~= nil then
+				seen[blockId] = true
+				owned += 1
+				if localUserId ~= nil and owner == localUserId then
+					yours += 1
+				end
+			end
+		end
+	end
+	for row = 1, BLOCKS_H do
+		for col = 1, BLOCKS_W do
+			if CityLogic.isParkCenter(row, col) then
+				parks += 1
+			end
+		end
+	end
+
+	local businesses = 0
+	if businessSlabs ~= nil then
+		local businessBlocks: { [string]: boolean } = {}
+		for _, slabId in businessSlabs do
+			local block = CityLogic.blockOfSlab(slabId)
+			if block ~= nil and businessBlocks[block] ~= true then
+				businessBlocks[block] = true
+				businesses += 1
+			end
+		end
+	end
+
+	local forSale = BLOCK_COUNT - owned - parks
+	if forSale < 0 then
+		forSale = 0
+	end
+	return {
+		total = BLOCK_COUNT,
+		owned = owned,
+		yours = yours,
+		rivals = owned - yours,
+		forSale = forSale,
+		parks = parks,
+		businesses = businesses,
+	}
+end
+
+-- ── Round-04: the carpet street-name SIZE contract ───────────────────────────────────────────
+--
+-- The round-03b critic still could not read the street names painted flat on the ownership carpets
+-- from the street. The typeface is the renderer's business (WorldGenPlan.SIGNAGE_FONTS); the SIZE
+-- is contract here, because size is what a headless spec can measure: caps >= 1.5 studs on the
+-- carpet's 2.5-stud band (round-03 was ~1.3). WorldGen draws the label; CitySystem enforces the
+-- floor at runtime by clamping the TextLabel's text size from these exact numbers, so the drawn
+-- label cannot silently fall back under the floor.
+---
+--- capRatio is the cap height of the signage sans as a fraction of the TextSize (Roblox's UI font
+--- metric is ~0.7 em for caps). It is pinned at 0.70 — the conservative end — so a font whose caps
+--- are a little taller than assumed still clears the floor.
+local CARPET_NAME = {
+	capHeightStuds = 1.5,
+	capRatio = 0.70,
+	bandStuds = 2.5,
+	inkFill = 0.9,
+	minPixelsPerStud = 72,
+}
+
+--- Cap height in studs of a `fontPixels` text drawn on a face at `pixelsPerStud`.
+function CityLogic.signageCapHeightStuds(
+	fontPixels: number,
+	pixelsPerStud: number,
+	capRatio: number?
+): number
+	local ratio = capRatio or CARPET_NAME.capRatio
+	if pixelsPerStud <= 0 then
+		error(`CityLogic.signageCapHeightStuds: pixelsPerStud {pixelsPerStud} must be > 0`, 2)
+	end
+	if ratio <= 0 then
+		error(`CityLogic.signageCapHeightStuds: capRatio {ratio} must be > 0`, 2)
+	end
+	return fontPixels / pixelsPerStud * ratio
+end
+
+--- The smallest text size (px) whose caps still reach `capHeightStuds` on a `pixelsPerStud` face.
+function CityLogic.signageFontPixels(
+	capHeightStuds: number,
+	pixelsPerStud: number,
+	capRatio: number?
+): number
+	local ratio = capRatio or CARPET_NAME.capRatio
+	if ratio <= 0 then
+		error(`CityLogic.signageFontPixels: capRatio {ratio} must be > 0`, 2)
+	end
+	return math.ceil(capHeightStuds / ratio * pixelsPerStud)
+end
+
+--- (min, max) text size in px for a flat carpet label: the floor from the cap-height contract, the
+--- ceiling from the ink box the label may fill on a `bandStuds`-wide strip. The floor is clamped to
+--- the ceiling so a narrow strip yields a drawable window instead of an impossible one.
+function CityLogic.carpetNameFontPixels(pixelsPerStud: number, bandStuds: number?): (number, number)
+	local band = bandStuds or CARPET_NAME.bandStuds
+	local minPixels =
+		CityLogic.signageFontPixels(CARPET_NAME.capHeightStuds, pixelsPerStud, CARPET_NAME.capRatio)
+	local maxPixels = math.floor(band * pixelsPerStud * CARPET_NAME.inkFill + 0.5)
+	if minPixels > maxPixels then
+		minPixels = maxPixels
+	end
+	return minPixels, maxPixels
+end
+
+CARPET_NAME.minFontPixels = CityLogic.signageFontPixels(
+	CARPET_NAME.capHeightStuds,
+	CARPET_NAME.minPixelsPerStud,
+	CARPET_NAME.capRatio
+)
+CityLogic.CARPET_NAME = CARPET_NAME
 
 --- Block count per district id, derived from districtForBlock (never hand-maintained).
 function CityLogic.districtCounts(): { [string]: number }

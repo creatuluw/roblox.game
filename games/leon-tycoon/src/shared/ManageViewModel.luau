@@ -476,7 +476,10 @@ function ManageViewModel.header(archetype: ArchetypeView?, state: BusinessState)
 	end
 	local windowText = if archetype ~= nil then archetype.window else "unknown"
 	local streak = streakOf(state)
-	local streakText = if streak > 0 then `streak {streak} {GLYPH_OK}` else `streak 0 {GLYPH_NONE}`
+	-- Round-04 (round-03b B9: "subtitle 'streak 0 -' dangles a dash"): the placeholder dash read as a
+	-- broken sentence. A zero streak now wears the same ✗ the HUD chip and the manage-streak row
+	-- use, so the segment says what it means instead of trailing off.
+	local streakText = if streak > 0 then `streak {streak} {GLYPH_OK}` else `streak 0 {GLYPH_BAD}`
 	return {
 		title = title,
 		subtitle = `{state.slabId} / trades {windowText} / {streakText}`,

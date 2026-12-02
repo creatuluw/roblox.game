@@ -305,7 +305,15 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		footer.AnchorPoint = Vector2.new(0, 1)
 		footer.Position = UDim2.new(0, space.sm, 1, -2)
 		footer.Size = UDim2.new(1, -space.sm * 2, 0, 22)
-		footer.TextTruncate = Enum.TextTruncate.AtEnd
+		-- Round-04: the caption must never TRAILING-TRUNCATE. "YOU #1 OF 12" at 18 px was cut to
+		-- "YOU #1 OF 1" in the round-03b screenshot and read as a wrong denominator; shrink to fit
+		-- instead of clipping (the divisor is the last glyph, so it is the first thing lost).
+		footer.TextTruncate = Enum.TextTruncate.None
+		footer.TextScaled = true
+		local footerLimit = Instance.new("UITextSizeConstraint")
+		footerLimit.MaxTextSize = text.chip
+		footerLimit.MinTextSize = 12
+		footerLimit.Parent = footer
 		footer.ZIndex = PANEL_Z + 2
 
 		return { root = root, title = title, list = list, footer = footer, rows = {} }
@@ -399,15 +407,19 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		end
 
 		local caption: string
+		-- The denominator is a FLOOR of the true total and the rows on screen, never a number smaller
+		-- than what a reader can count ("YOU #1 OF 1" over a 12-row board). A stale/short total can
+		-- no longer contradict the list; the server's `board.total` is still the honest upper bound.
+		local shown = math.max(board.total, #board.rows)
 		if board.sample then
 			caption = "SAMPLE ROWS - STUDIO PREVIEW"
-		elseif board.total == 0 then
+		elseif shown == 0 then
 			caption = "NO ENTRIES YET - SETTLE A DAY"
 		elseif board.localRank ~= nil then
 			local rank = board.localRank :: number
-			caption = `YOU #{rank} OF {board.total}`
+			caption = `YOU #{rank} OF {shown}`
 		else
-			caption = `TOP {LeaderboardLogic.TOP_N} OF {board.total}`
+			caption = `TOP {LeaderboardLogic.TOP_N} OF {shown}`
 		end
 		column.footer.Text = caption
 		column.footer.TextColor3 = if board.sample then colours.brass else colours.slate

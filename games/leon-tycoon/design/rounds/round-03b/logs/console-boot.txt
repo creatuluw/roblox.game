@@ -1,0 +1,61 @@
+== ROUND-03B FRESH PLAYTEST BOOT (2026-12-02) ==
+Playtest restarted fresh per instruction (stop -> start). Studio window kept visible (keeper.ps1 from round-03).
+KEY BOOT LINES (full transcript captured via get_console_output):
+[boot] DataSystem ok
+[profilestore]: Roblox API services unavailable - data will not be saved
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync, district look)
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest / CampaignStartRequest / UpgradeBuyRequest)
+[StaffSystem] ready
+[SettlementSystem] ready - next settlement (day 1) in 14h 51m (catch-up + SettlementDigest)
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 18 commands)
+[QA] hardening hook ready - QACommands.hardening() prints the fuzz + guard report
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] WorldGen ok
+[CityLife] 320 citizens, 120 cars, 6 buses (phase day, 3130 B/tick)
+[LightingSystem] rig ready: Atmosphere.Density=0.35, Bloom=0.30/24, stars=3000
+[LightingSystem] Lighting.LightingStyle not available in this engine build - skipped
+[LightingSystem] Lighting.PrioritizeLightingQuality not available in this engine build - skipped
+[LightingSystem] Lighting.Technology is not script-writable on this engine build; ... set Technology=Future on the place (Studio -> Lighting -> Technology) or via rojo $properties.
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[PlazaSystem] plaza ready - 151 props
+[LeaderboardSystem] OrderedDataStore unavailable (Studio) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW
+[LeaderboardSystem] ready (LeaderboardSync, LTY_BusinessCount_v1 / LTY_AvgNet_v1, throttle 6s/key, STUDIO PREVIEW (in-memory boards))
+[PlazaSystem] leaderboard walls wired (2 walls, LeaderboardSystem live boards)
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7
+[server] LeonTycoon boot complete
+[sync] code state round-03b-2026-12-02                        <-- CANARY VERIFIED
+[client] boot
+[LeaderboardSystem] creatuluw77 joined: boards count 12 / avg 12
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   (x3 at client boot)
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)   <-- CONTROLLER LINE VERIFIED
+[settings] mix: Master 0.90, Music 0.55, SFX 0.80, UI 0.70
+[LifeView] CityLife consumer draining batches - 446 actors, phase day, serverVisuals true   <-- VERIFIED
+[input] hud touch targets: 3/3 at least 56 px
+NOTE: NO descendant-scan line for asset 203785492 anywhere in boot. Asset error still fires 3x.
+NOTE: NO [CityLife] phase day->night print at boot (expected; will test at Clock.set 22).
+
+== ADDENDUM: playtest #4 (the judged playtest) ==
+Same boot block as above (canary `[sync] code state round-03b-2026-12-02`, 7-controller client
+line, `[LifeView] CityLife consumer draining batches - 446 actors`, `[settings] mix:`, `[input]
+keys:`, `hud touch targets: 3/3`). Differences vs #1: NO "ContentId: rbxassetid://203785492"
+asset errors this boot (and still NO descendant-scan line explaining their absence); after the
+QA placements the console shows recurring `[CityStore] flush failed... 403` spam (Studio API
+access off), which rotates the output-log buffer — boot lines are from the capture taken at boot.
+Verified console evidence lines this playtest (see qa-transcript.txt):
+[QA] Clock.set before/after x6 (12/17/22/12...)   [LightingSystem] QA clock offset +Ns -> sun HH:MM (bucket)
+[CityLife] phase day->closed: people 320->96, cars 120->54
+[CityLife] phase closed->night: people 96->96, cars 54->54
+[CityLife] phase night->day: people 96->320, cars 54->120
+[CitySystem] rent day 2: 89.61 on 3 business(es) - 0 to 0 landlord block(s), 89.61 to the city treasury (balance 89.61)
+[LeaderboardSystem] settlement (hooked): day 2 ... boards count 1 / avg 1
+[BusinessSystem] campaign on B21:S14 (2 star district): cost 200, multiplier x1.25 until ..., cash ...
+[BusinessSystem] upgrade on B21:S14: supplier tier 1 (cost 1000, cost factor x0.9), cash ...
+[input] action=manage device=keyboard handled=true   (x3, before the keyboard tool stopped delivering)
+[input] manage touch targets: 13/13 at least 56 px
+ZERO "invocation queue exhausted / OnClientEvent" warnings in 35+ min.
+ZERO auction lines at boot (AuctionSystem absent from init.server ORDER).
+NO descendant-scan line for asset 203785492.

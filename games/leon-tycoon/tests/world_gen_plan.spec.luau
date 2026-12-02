@@ -99,6 +99,12 @@ type PlanMeta = {
 	roofYawCount: number,
 	horizonCount: number,
 	shorelineCount: number,
+	-- Round-04 aerial composition (see WorldGenPlan.PlanMeta).
+	aerialRidgeCount: number,
+	terrainCount: number,
+	cityEdgeCount: number,
+	canalQuayCount: number,
+	roofCopperCount: number,
 	total: number,
 }
 
@@ -262,20 +268,20 @@ return function(t, m)
 		return total
 	end
 
-	local SLAB_LIMIT = 60 -- the plan's skyline ceiling (a 48-stud Hotel + its roof crown)
+	local SLAB_LIMIT = 72 -- skyline ceiling: a 48-stud Hotel + crown, or the 65.6-stud clock tower
 
-	t:test("census: 7121 parts, 1935 plots, 216 shops, 5 landmarks, 96 street names", function()
+	t:test("census: 8038 parts, 1913 plots, 238 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
 		assert(plan.meta.roadCount == 16, `roadCount is {plan.meta.roadCount}, expected 16`)
-		assert(plan.meta.plotCount == 1935, `plotCount is {plan.meta.plotCount}, expected 1935`)
+		assert(plan.meta.plotCount == 1913, `plotCount is {plan.meta.plotCount}, expected 1913`)
 		assert(
 			plan.meta.plotPartCount == plan.meta.plotCount,
 			"every plot needs exactly one for-sale plate"
 		)
 		assert(plan.meta.kerbCount == 528, `kerbCount is {plan.meta.kerbCount}, expected 528`)
 		assert(
-			plan.meta.ambienceCount == 216,
-			`ambienceCount is {plan.meta.ambienceCount}, expected 216`
+			plan.meta.ambienceCount == 238,
+			`ambienceCount is {plan.meta.ambienceCount}, expected 238`
 		)
 		assert(
 			plan.meta.landmarkCount == 5,
@@ -307,32 +313,55 @@ return function(t, m)
 			"parkPartCount disagrees with 3 parts per tree + 4 per bench"
 		)
 		assert(plan.meta.dockCount == 33, `dockCount is {plan.meta.dockCount}, expected 33`)
-		-- Round-03 aerial pass: one roof cap + a 2-4-part cluster per ambience shop (935 parts),
-		-- five 44+ stud landmarks (39 parts), the 32-part horizon ring and the 14 canal rims.
-		assert(plan.meta.roofCapCount == 216, `roofCapCount is {plan.meta.roofCapCount}`)
+		-- Round-03/04 aerial pass: one roof cap + a 3-5-part cluster per ambience shop (1,284 parts),
+		-- five landmarks (55 parts), both horizon rings, the ground and the canal quays.
+		assert(plan.meta.roofCapCount == 238, `roofCapCount is {plan.meta.roofCapCount}`)
 		assert(plan.meta.roofCapCount == plan.meta.ambienceCount, "every shop needs one roof cap")
 		assert(
 			plan.meta.roofDetailCount == plan.meta.roofCapCount + plan.meta.roofClusterCount,
 			"roofDetailCount is not caps + cluster parts"
 		)
 		assert(
-			plan.meta.roofClusterCount >= plan.meta.ambienceCount * 2,
-			"every roof cluster needs at least two parts"
-		)
-		assert(
-			plan.meta.roofSlateCount + plan.meta.roofShingleCount + plan.meta.roofTarCount
-				== plan.meta.ambienceCount,
-			"the three roof families do not add up to the ambience shops"
+			plan.meta.roofClusterCount >= plan.meta.ambienceCount * 3,
+			"every roof cluster needs at least three parts (round-04: props big enough to see)"
 		)
 		assert(
 			plan.meta.horizonCount == 32,
 			`horizonCount is {plan.meta.horizonCount}, expected 32`
 		)
 		assert(
+			plan.meta.aerialRidgeCount == 24,
+			`aerialRidgeCount is {plan.meta.aerialRidgeCount}, expected 24`
+		)
+		assert(
+			plan.meta.terrainCount >= 8,
+			`terrainCount is {plan.meta.terrainCount}, expected the apron and its field patches`
+		)
+		assert(
+			plan.meta.cityEdgeCount == 3,
+			`cityEdgeCount is {plan.meta.cityEdgeCount}, expected 3`
+		)
+		assert(
+			plan.meta.canalQuayCount == 4,
+			`canalQuayCount is {plan.meta.canalQuayCount}, expected 4`
+		)
+		assert(
+			plan.meta.roofSlateCount
+					+ plan.meta.roofShingleCount
+					+ plan.meta.roofTarCount
+					+ plan.meta.roofCopperCount
+				== plan.meta.ambienceCount,
+			"the four roof families do not add up to the ambience shops"
+		)
+		assert(
 			plan.meta.shorelineCount == 14,
 			`shorelineCount is {plan.meta.shorelineCount}, expected 14`
 		)
-		assert(plan.meta.total == 7121, `total is {plan.meta.total}, expected 7121`)
+		-- Round-04: the box rung is 8,038 parts — the round-04 two-band walls (+2 parts per shop),
+		-- the ambience density bump (216 -> 238 shops), the round-04b aerial pass (roof clusters 3 ->
+		-- 3-5, the near aerial ridge, the ground apron and field patches, the clock tower's quarter
+		-- ticks, the city-edge promenades and the canal quays) are the whole delta from round-03's 7,121.
+		assert(plan.meta.total == 8038, `total is {plan.meta.total}, expected 8038`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
 
 		-- The filler carpet is gone: no part may be tagged Filler any more.
@@ -377,11 +406,27 @@ return function(t, m)
 			#tagged("Shoreline") == plan.meta.shorelineCount,
 			"Shoreline-tagged parts disagree with meta"
 		)
+		assert(
+			#tagged("AerialRidge") == plan.meta.aerialRidgeCount,
+			"AerialRidge-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("Terrain") == plan.meta.terrainCount,
+			"Terrain-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("CityEdge") == plan.meta.cityEdgeCount,
+			"CityEdge-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("CanalQuay") == plan.meta.canalQuayCount,
+			"CanalQuay-tagged parts disagree with meta"
+		)
 		assert(#tagged("RailStation") == 18, "rail station parts disagree with dockCount")
 
-		-- The plot city (7,121 parts) is still far below the 18,000 ceiling in WorldGen.luau's header,
-		-- even with the round-03 roof dressing and the horizon ring.
-		assert(#parts <= 8000, `the plot city costs {#parts} parts, over the 8000-part ceiling`)
+		-- The plot city (8,038 parts) is still far below the 20,000 ceiling in WorldGen.luau's header,
+		-- even with the round-04 two-band walls, the roof dressing, both horizon rings and the ground.
+		assert(#parts <= 8500, `the plot city costs {#parts} parts, over the 8500-part ceiling`)
 	end)
 
 	t:test("composition: ~90% plots / ~10% shops / 5 landmarks over every sellable slab", function()
@@ -449,8 +494,8 @@ return function(t, m)
 			local got = ambiencePerDistrict[district] or 0
 			assert(got > 0, `district {district} (${blocks} blocks) has no ambience shops`)
 			if district ~= "Parkside" then
-				-- ~10% of the district's sellable slabs, within the quota rounding + constraints.
-				local expected = blocks * 49 * 0.1
+				-- ~11% of the district's sellable slabs, within the quota rounding + constraints.
+				local expected = blocks * 49 * 0.11
 				assert(
 					got >= expected * 0.7 and got <= expected * 1.2,
 					`district {district} has {got} shops, expected around {expected}`
@@ -498,6 +543,56 @@ return function(t, m)
 			assert(distance >= 60, `ambience shop {slab} is {distance} studs from the spawn`)
 		end
 	end)
+
+	-- ── round-04: street-first ambience (the coverage fix) ──────────────────────────────────────
+
+	t:test(
+		"street-first: every ambience shop sits on a block frontage, so it reads from a street",
+		function()
+			-- The round-03b critic measured "full facades on 2-4 of 12-14 buildings" on the business
+			-- rows. The cause was as much PLACEMENT as density: a shop on an interior slab faces its
+			-- neighbour's back wall, so it does not exist from the street. The plan now ranks frontage
+			-- slabs first, so the share of street-visible shops is 100% of the quota by construction.
+			local shops: { [string]: boolean } = {}
+			for _, part in tagged("Ambience") do
+				local slab = slabOf(part)
+				assert(slab ~= nil, `ambience part "{part.name}" carries no slab id`)
+				shops[slab :: string] = true
+			end
+			local frontage, interior = 0, 0
+			local side = CityLogic.SLABS_PER_SIDE
+			for slab in shops do
+				local _, _, x, y = CityLogic.parseSlabId(slab)
+				assert(x ~= nil and y ~= nil, `{slab} is malformed`)
+				local ix = x :: number
+				local iy = y :: number
+				if ix == 1 or iy == 1 or ix == side or iy == side then
+					frontage += 1
+				else
+					interior += 1
+				end
+			end
+			assert(frontage + interior == plan.meta.ambienceCount, "ambience slab count drifted")
+			assert(
+				interior == 0,
+				`{interior} ambience shops sit on interior slabs (no street to face)`
+			)
+			assert(
+				frontage == plan.meta.ambienceCount,
+				`only {frontage} of {plan.meta.ambienceCount} shops are street-facing`
+			)
+
+			-- ...and every block keeps its shops to the frontage ring the block cap allows.
+			local perBlock: { [string]: number } = {}
+			for slab in shops do
+				local block = string.match(slab, "^(B%d%d):") or ""
+				perBlock[block] = (perBlock[block] or 0) + 1
+			end
+			for block, count in perBlock do
+				assert(count <= 8, `block {block} carries {count} ambience shops, cap is 8`)
+			end
+		end
+	)
 
 	t:test("plots: one small brass, non-glowing for-sale plate on the road corner", function()
 		local plates: { [string]: PartSpec } = {}
@@ -741,11 +836,27 @@ return function(t, m)
 					`"{strip.name}" ink is not the cream palette role`
 				)
 			end
+			-- ROUND-04 SIGNAGE: the round-03b critic could not transcribe these names from the
+			-- street. The contract is now resolution + caps + tracking, not "some text exists".
 			assert(
-				(label.pixelsPerStud or 0) >= 18,
-				`"{strip.name}" renders at {label.pixelsPerStud} px/stud, expected >= 18`
+				(label.pixelsPerStud or 0) >= WorldGenPlan.SIGNAGE.minPixelsPerStud,
+				`"{strip.name}" renders at {label.pixelsPerStud} px/stud, expected >= {WorldGenPlan.SIGNAGE.minPixelsPerStud}`
+			)
+			assert(
+				label.tracking == true,
+				`"{strip.name}" is not tracked out (caps + letter spacing)`
 			)
 			assert(#label.text > 0, `"{strip.name}" has empty text`)
+			assert(
+				label.text == string.upper(label.text),
+				`"{strip.name}" reads "{label.text}" in mixed case, expected caps`
+			)
+			-- The cap-height floor is what makes a name transcribable at 25 studs; it is derived from
+			-- the 2.5-stud carpet band and asserted as part of the signage contract.
+			assert(
+				WorldGenPlan.SIGNAGE.capHeightStuds >= 1.2,
+				`signage cap height is {WorldGenPlan.SIGNAGE.capHeightStuds} studs, floor is 1.2`
+			)
 
 			local block, edge = string.match(strip.name, "^OwnerCarpet_(B%d%d)_([SNEW])$")
 			assert(block ~= nil and edge ~= nil, `"{strip.name}" is misnamed`)
@@ -794,7 +905,86 @@ return function(t, m)
 			end
 		end
 		assert(plan.meta.signCount == #names, "signCount is not the number of named strips")
+
+		-- The tracking helper the renderer uses: caps, one space between glyphs, words still
+		-- separate (an existing word space reads as a triple gap).
+		assert(
+			WorldGenPlan.signageText("north ridge") == "N O R T H   R I D G E",
+			`signageText is "{WorldGenPlan.signageText("north ridge")}"`
+		)
+		assert(
+			WorldGenPlan.signageText("A") == "A",
+			"a one-letter name must not gain a trailing space"
+		)
 	end)
+
+	-- ── round-04: two-band walls ────────────────────────────────────────────────────────────────
+
+	t:test(
+		"wall bands: the §7 elevation math is 60/40 with a proud brass string course",
+		function()
+			local recipe = WorldGenPlan.WALL_BANDS
+			assert(recipe.lowerShare == 0.6, `lowerShare is {recipe.lowerShare}, expected 0.6`)
+			local split = WorldGenPlan.wallSplit(7, 7, 1, 20, { r = 242, g = 232, b = 213 })
+			assert(
+				math.abs(split.lowerHeight - 12) < 1e-9,
+				`plinth is {split.lowerHeight}, expected 12`
+			)
+			assert(
+				math.abs(split.lower.sy + split.upper.sy - 20) < 1e-9,
+				"the bands do not fill the wall"
+			)
+			assert(
+				math.abs(split.splitY - (1 + 12)) < 1e-9,
+				`the split is at {split.splitY}, expected 13`
+			)
+			assert(math.abs(split.lower.y - 7) < 1e-9, `plinth centre is {split.lower.y}`)
+			assert(math.abs(split.upper.y - 17) < 1e-9, `storey centre is {split.upper.y}`)
+			assert(math.abs(split.seam.y - split.splitY) < 1e-9, "the seam is not at the joint")
+			assert(
+				split.seam.sx > split.lower.sx and split.seam.sz > split.lower.sz,
+				`the seam is flush ({split.seam.sx} vs {split.lower.sx}), so there is no ledge`
+			)
+			assert(split.lower.sx == 7 and split.lower.sz == 7, "the plinth changed the footprint")
+			assert(split.upper.sx == 7 and split.upper.sz == 7, "the storey changed the footprint")
+			assert(split.lower.material == "Brick", `plinth material is {split.lower.material}`)
+			assert(split.upper.material == "Plaster", `storey material is {split.upper.material}`)
+			assert(split.seam.material == "Metal", `seam material is {split.seam.material}`)
+
+			-- The palette has to separate the two bands for ANY district wall colour (cream, slate,
+			-- brass...), otherwise a cream Midtown shop would read as one flat wall again.
+			for _, wall in
+				{
+					{ r = 242, g = 232, b = 213 },
+					{ r = 74, g = 85, b = 104 },
+					{ r = 90, g = 143, b = 76 },
+				}
+			do
+				local palette = WorldGenPlan.bandPalette(wall)
+				local function luma(c: Rgb): number
+					return c.r * 0.299 + c.g * 0.587 + c.b * 0.114
+				end
+				assert(
+					luma(palette.upper) - luma(palette.lower) >= 25,
+					`wall {wall.r},{wall.g},{wall.b}: bands differ by only {luma(palette.upper) - luma(
+						palette.lower
+					)} luma`
+				)
+				assert(
+					palette.seam.r == 217 and palette.seam.g == 164 and palette.seam.b == 65,
+					"the seam is not the §7 brass"
+				)
+			end
+
+			-- A yawed wall needs a smaller ledge or its corner leaves the 4-stud slab half-width.
+			local yawed =
+				WorldGenPlan.wallSplit(6.4, 6.4, 1, 14, { r = 242, g = 232, b = 213 }, nil, 0.08)
+			local radians = math.rad(15)
+			local rotated = (yawed.seam.sx * math.cos(radians) + yawed.seam.sz * math.sin(radians))
+				/ 2
+			assert(rotated <= 4 + 1e-6, `a yawed seam reaches {rotated} studs, past the slab edge`)
+		end
+	)
 
 	t:test("ambience: one low-rise NPC shop per ambience slab, seeded box without a kit", function()
 		local bySlab: { [string]: { PartSpec } } = {}
@@ -830,57 +1020,109 @@ return function(t, m)
 		)
 
 		for slab, bucket in bySlab do
-			-- Box fallback plus the round-03 roof dressing: body (+ a window band on every third),
-			-- one roof cap, a 2-4-part cluster and a skylight on every third roof.
+			-- Box fallback, round-04: a TWO-BAND wall (plinth / plaster storey / brass seam) + a
+			-- window band on every third, plus the round-03 roof dressing (one cap, a 2-4-part
+			-- cluster and a skylight on every third roof).
 			assert(
-				#bucket >= 4 and #bucket <= 8,
-				`ambience {slab} has {#bucket} parts, expected 4..8`
+				#bucket >= 6 and #bucket <= 10,
+				`ambience {slab} has {#bucket} parts, expected 6..10`
 			)
-			local body: PartSpec? = nil
+			local lower: PartSpec? = nil
+			local upper: PartSpec? = nil
+			local seam: PartSpec? = nil
 			local roof: PartSpec? = nil
 			local clusters, skylights = 0, 0
 			for _, part in bucket do
-				if string.find(part.name, "_Body$") ~= nil then
-					body = part
-				elseif string.find(part.name, "_Roof$") ~= nil then
+				local name = part.name
+				if string.find(name, "_WallLower$") ~= nil then
+					lower = part
+				elseif string.find(name, "_WallUpper$") ~= nil then
+					upper = part
+				elseif string.find(name, "_WallSeam$") ~= nil then
+					seam = part
+				elseif string.find(name, "_Roof$") ~= nil then
 					roof = part
-				elseif string.find(part.name, "^Filler_B%d%d:S%d%d_Amb_Roof%u") ~= nil then
+				elseif string.find(name, "^Filler_B%d%d:S%d%d_Amb_Roof%u") ~= nil then
 					clusters += 1
-					if string.find(part.name, "_RoofSkylight$") ~= nil then
+					if string.find(name, "_RoofSkylight$") ~= nil then
 						skylights += 1
 					end
 				end
 				assert(insideSlab(part, slab), `ambience part "{part.name}" leaves its slab`)
 			end
-			assert(body ~= nil and roof ~= nil, `ambience {slab} has no body/roof`)
 			assert(
-				clusters >= 2 and clusters <= 5,
-				`ambience {slab} has {clusters} roof cluster parts, expected 2..4 (+ a skylight)`
+				lower ~= nil and upper ~= nil and seam ~= nil,
+				`ambience {slab} has no two-band wall`
+			)
+			assert(roof ~= nil, `ambience {slab} has no roof`)
+			assert(
+				clusters >= 3 and clusters <= 6,
+				`ambience {slab} has {clusters} roof cluster parts, expected 3..5 (+ a skylight)`
 			)
 			assert(skylights <= 1, `ambience {slab} has {skylights} skylights`)
-			local box = body :: PartSpec
+
+			local low = lower :: PartSpec
+			local high = upper :: PartSpec
+			local split = seam :: PartSpec
+			local wall = low.sy + high.sy
 			assert(
-				box.sy >= 8 and box.sy <= 20,
-				`ambience {slab} is {box.sy} studs tall, expected the low-rise 8..20 band`
+				wall >= 8 and wall <= 20,
+				`ambience {slab} is {wall} studs tall, expected the low-rise 8..20 band`
+			)
+			-- The §7 recipe: masonry plinth = 60% of the wall, plaster = the rest, seam at the joint.
+			assert(
+				math.abs(low.sy / wall - 0.6) < 1e-6,
+				`ambience {slab} plinth is {low.sy / wall} of the wall, expected 0.6`
+			)
+			assert(low.material == "Brick", `ambience {slab} plinth is {low.material}, not Brick`)
+			assert(
+				high.material == "Plaster",
+				`ambience {slab} storey is {high.material}, not Plaster`
 			)
 			assert(
-				math.abs(box.y - (1 + box.sy / 2)) < 1e-9,
+				split.material == "Metal",
+				`ambience {slab} seam is {split.material}, expected the brass string course`
+			)
+			assert(
+				split.sx > low.sx and split.sz > low.sz,
+				`ambience {slab} seam is flush, so there is no visible ledge`
+			)
+			assert(
+				math.abs(low.y - (1 + low.sy / 2)) < 1e-9,
 				`ambience {slab} does not stand on the slab top`
 			)
+			assert(
+				math.abs(high.y - (1 + low.sy + high.sy / 2)) < 1e-9,
+				`ambience {slab} plaster storey does not sit on the plinth`
+			)
+			assert(
+				math.abs(split.y - (1 + low.sy)) < 1e-9,
+				`ambience {slab} seam is not at the band joint`
+			)
+			-- The bands have to LOOK like two bands: the plaster is lighter and less saturated than
+			-- the plinth, not just a different grey.
+			local lowLuma = low.color.r * 0.299 + low.color.g * 0.587 + low.color.b * 0.114
+			local highLuma = high.color.r * 0.299 + high.color.g * 0.587 + high.color.b * 0.114
+			assert(
+				highLuma - lowLuma >= 25,
+				`ambience {slab} bands differ by only {highLuma - lowLuma} luma`
+			)
+
 			local cap = roof :: PartSpec
-			assert(cap.y > box.y, `ambience {slab} roof is not above its body`)
+			assert(cap.y > high.y, `ambience {slab} roof is not above its wall`)
 			assert(
 				cap.material == "Slate"
 					or cap.material == "RoofShingles"
-					or cap.material == "SmoothPlastic",
-				`ambience {slab} roof is {cap.material}, expected a slate/shingle/tar cap`
+					or cap.material == "SmoothPlastic"
+					or cap.material == "Metal",
+				`ambience {slab} roof is {cap.material}, expected a slate/shingle/tar/copper cap`
 			)
 			assert(
 				cap.sx <= 6.4 and cap.sz <= 6.4,
 				`ambience {slab} roof cap is wider than its slab`
 			)
 			local centerX, centerZ = CityLogic.slabCenterWorld(slab)
-			assert(box.x == centerX and box.z == centerZ, `ambience {slab} is not centred`)
+			assert(low.x == centerX and low.z == centerZ, `ambience {slab} is not centred`)
 		end
 	end)
 
@@ -908,13 +1150,15 @@ return function(t, m)
 	end
 
 	t:test(
-		"roof dressing: three roof families, 2-4-part clusters and a ±15° yaw spread",
+		"roof dressing: four roof families, 3-5-part clusters at aerial scale, ±15° yaw spread",
 		function()
 			local caps: { [string]: number } = {}
 			local shops: { [string]: boolean } = {}
 			local clusterParts = 0
+			local clusterBySlab: { [string]: number } = {}
 			local yawCounts: { [number]: number } = {}
 			local yawed = 0
+			local rectangularCaps = 0
 			for _, part in tagged("Ambience") do
 				local slab = slabOf(part)
 				assert(slab ~= nil, `ambience part "{part.name}" carries no slab id`)
@@ -922,8 +1166,23 @@ return function(t, m)
 					assert(not shops[slab], `ambience {slab} has two roof caps`)
 					shops[slab] = true
 					caps[part.material] = (caps[part.material] or 0) + 1
+					-- ROUND-04: a square cap hides its own ±15° yaw (a square turned 15° is still a
+					-- square, just 8% wider), so every family but the shingle crown lays a cap that is
+					-- visibly deeper than it is wide. This is what makes the yaw readable at aerial zoom.
+					if math.abs(part.sx - part.sz) >= 0.6 then
+						rectangularCaps += 1
+					end
 				elseif string.find(part.name, "^Filler_B%d%d:S%d%d_Amb_Roof%u") ~= nil then
 					clusterParts += 1
+					clusterBySlab[slab] = (clusterBySlab[slab] or 0) + 1
+					-- ROUND-04: every roof prop is at least 1.5 studs in every dimension — a 0.55-stud
+					-- vent is 0.4 px at 400 studs, which is why the round-03b critic found "no parapets,
+					-- AC units, chimneys" at all.
+					local smallest = math.min(part.sx, part.sy, part.sz)
+					assert(
+						smallest >= 1.5 - 1e-9 or string.find(part.name, "_RoofSkylight$") ~= nil,
+						`roof prop "{part.name}" is only {smallest} studs thick`
+					)
 				end
 			end
 			assert(countOf(shops) == plan.meta.ambienceCount, "not every shop has a roof cap")
@@ -940,13 +1199,17 @@ return function(t, m)
 				"tar-gravel roof count disagrees with meta"
 			)
 			assert(
+				caps["Metal"] == plan.meta.roofCopperCount,
+				"verdigris copper count disagrees with meta"
+			)
+			assert(
 				clusterParts == plan.meta.roofClusterCount,
 				`{clusterParts} cluster parts, meta says {plan.meta.roofClusterCount}`
 			)
 
 			-- Variety, not a token one: each family covers at least a fifth of the shops and none
 			-- dominates (the round-02 critic: "colour applied at district scale, not per plot").
-			for _, family in { "Slate", "RoofShingles", "SmoothPlastic" } do
+			for _, family in { "Slate", "RoofShingles", "SmoothPlastic", "Metal" } do
 				local count = caps[family] or 0
 				assert(
 					count >= math.floor(plan.meta.ambienceCount * 0.2),
@@ -955,6 +1218,18 @@ return function(t, m)
 				assert(
 					count <= math.ceil(plan.meta.ambienceCount * 0.5),
 					`roof family {family} covers {count} shops — too dominant to read as variety`
+				)
+			end
+			-- Half the roofs are visibly non-square, i.e. the yaw has something to show.
+			assert(
+				rectangularCaps >= plan.meta.ambienceCount * 0.5,
+				`only {rectangularCaps} of {plan.meta.ambienceCount} roof caps are rectangular`
+			)
+			-- Every roof carries a cluster of 3-5 props (plus the skylight on every third roof).
+			for slab, count in clusterBySlab do
+				assert(
+					count >= 3 and count <= 6,
+					`ambience {slab} carries {count} roof props, expected 3-5 + a skylight`
 				)
 			end
 
@@ -1001,6 +1276,59 @@ return function(t, m)
 			end
 		end
 	)
+
+	t:test("aerial roof variance: >= 3 distinct roof tones per district", function()
+		-- The round-03b critic: roofs "collapse to 2 treatments at zoom (rust-red bits)". Code
+		-- variety is not what a critic sees — TONE variety is. Quantise every ambience roof colour
+		-- into 16-step buckets and require at least three distinct buckets per district, plus a
+		-- minimum luma/warmth spread between the family primaries (a city where all three buckets
+		-- happen to be the same grey would pass a bucket count and still look uniform).
+		local perDistrict: { [string]: { [string]: number } } = {}
+		for _, part in tagged("Ambience") do
+			if string.find(part.name, "_Roof$") ~= nil then
+				local slab = slabOf(part) :: string
+				local row, col, _, _ = CityLogic.parseSlabId(slab)
+				assert(row ~= nil and col ~= nil, `ambience slab {slab} is not a slab id`)
+				local district = CityLogic.districtForBlock(row, col)
+				local tones = perDistrict[district] or {}
+				local tone = WorldGenPlan.aerialTone(part.color)
+				tones[tone.key] = (tones[tone.key] or 0) + 1
+				perDistrict[district] = tones
+			end
+		end
+		for _, district in { "Docks", "OldTown", "Midtown", "Uptown", "Parkside" } do
+			local tones = perDistrict[district]
+			assert(tones ~= nil, `district {district} has no ambience roofs`)
+			local distinct = countOf(tones)
+			assert(
+				distinct >= 3,
+				`{district} roofs fall into {distinct} tones, expected >= 3 distinct hues`
+			)
+		end
+
+		-- The three §7 primaries plus the verdigris family are far apart on a scale a critic can see.
+		local primaries = {
+			{ name = "slate", color = { r = 74, g = 85, b = 104 } },
+			{ name = "terracotta", color = { r = 181, g = 101, b = 74 } },
+			{ name = "tar-gravel", color = { r = 62, g = 62, b = 68 } },
+			{ name = "verdigris", color = { r = 79, g = 127, b = 110 } },
+		}
+		for i = 1, #primaries do
+			for j = i + 1, #primaries do
+				local a = WorldGenPlan.aerialTone(primaries[i].color)
+				local b = WorldGenPlan.aerialTone(primaries[j].color)
+				local distance = math.abs(a.luma - b.luma) + math.abs(a.warmth - b.warmth)
+				assert(
+					a.key ~= b.key,
+					`${primaries[i].name} and {primaries[j].name} are the same tone`
+				)
+				assert(
+					distance >= 20,
+					`{primaries[i].name} and {primaries[j].name} are only {distance} apart — no aerial contrast`
+				)
+			end
+		end
+	end)
 
 	-- The game injects BuildingKit.planFor; here the same contract is exercised with a real
 	-- BuildingKit building (BuildingKit.plan on the slab), which is what planFor returns.
@@ -1057,16 +1385,16 @@ return function(t, m)
 			kitPlan.meta.total > plan.meta.total,
 			"kit buildings must add parts over the box fallback"
 		)
-		-- CEILING — raised from 16,000 to 18,000 in round-03, deliberately and with the accounting in
-		-- meta (planCapacity carries the same growth): the round-03 aerial pass adds the per-slab roof
-		-- dressing to every ambience shop (216 caps + 634 cluster parts + skylights ≈ +950 on the kit
-		-- rung) plus the 32-part horizon ring and 14 canal rims. That is +996 real parts on a rung that
-		-- already stood at ~14,944, and it leaves ~2,000 studs of headroom for the BuildingKit detail
-		-- pass landing in parallel. Everything above is counted in meta, so the ceiling cannot drift
-		-- silently: roofDetailCount + horizonCount + shorelineCount are asserted against the tags.
+		-- CEILING — raised from 18,000 to 20,000 in round-04, deliberately and with the accounting in
+		-- meta (planCapacity carries the same growth): round-04 adds the two-band wall elevation to
+		-- every ambience shop (+2 parts x 238 = +476 on both rungs) and the street-first density bump
+		-- (216 -> 238 shops, +22 x ~48 kit parts ≈ +1,056). That is +1,532 real parts on a rung that
+		-- stood at 16,847, and it leaves ~1,500 parts of headroom under the new ceiling. Everything
+		-- above is counted in meta, so the ceiling cannot drift silently: roofDetailCount +
+		-- horizonCount + shorelineCount are asserted against the tags.
 		assert(
-			kitPlan.meta.total <= 18000,
-			`the kit city costs {kitPlan.meta.total} parts, over the 18000-part ceiling`
+			kitPlan.meta.total <= 20000,
+			`the kit city costs {kitPlan.meta.total} parts, over the 20000-part ceiling`
 		)
 		assert(
 			kitPlan.meta.roofDetailCount
@@ -1133,6 +1461,91 @@ return function(t, m)
 			end
 		end
 
+		-- ROUND-04 TWO-BAND WALLS on the KIT rung: the drawer's flat Body is replaced by the §7
+		-- elevation on EVERY ambience shop — a plinth, a plaster storey and a brass seam — and no
+		-- flat single-colour Body survives. (The round-03b critic found zero banded buildings.)
+		local walls: { [string]: { [string]: PartSpec } } = {}
+		local wallSlabs = 0
+		for _, part in kitPlan.parts do
+			if not hasTag(part, "Ambience") then
+				continue
+			end
+			local slab = slabOf(part)
+			assert(slab ~= nil, `kit ambience part "{part.name}" carries no slab id`)
+			local slabId = slab :: string
+			assert(
+				string.find(part.name, "_Body$") == nil,
+				`kit ambience part "{part.name}" is still a flat Body`
+			)
+			local role = string.match(part.name, "_(Wall%a+)$")
+			if role ~= nil then
+				local bucket = walls[slabId]
+				if bucket == nil then
+					bucket = {}
+					walls[slabId] = bucket
+					wallSlabs += 1
+				end
+				bucket[role] = part
+			end
+		end
+		assert(
+			wallSlabs == kitPlan.meta.ambienceCount,
+			`{wallSlabs} of {kitPlan.meta.ambienceCount} kit shops carry a two-band wall`
+		)
+		-- Every pane on the shop, so the seam can be checked against the glass it must not cut.
+		local glass: { [string]: { PartSpec } } = {}
+		for _, part in kitPlan.parts do
+			if hasTag(part, "Ambience") and part.material == "Glass" then
+				local slab = slabOf(part)
+				if slab ~= nil then
+					local slabId = slab :: string
+					local paneBucket = glass[slabId]
+					if paneBucket == nil then
+						paneBucket = {}
+						glass[slabId] = paneBucket
+					end
+					table.insert(paneBucket, part)
+				end
+			end
+		end
+
+		local snapped = 0
+		for slab, bucket in walls do
+			local low = bucket.WallLower
+			local high = bucket.WallUpper
+			local seam = bucket.WallSeam
+			assert(low ~= nil and high ~= nil and seam ~= nil, `{slab} wall is not two-band`)
+			local wallHeight = low.sy + high.sy
+			local share = low.sy / wallHeight
+			-- The kit rung snaps the joint to clear the kit's own window rows, so the plinth share is
+			-- 0.45..0.75 around the 0.6 target — never a brass shelf through a pane.
+			assert(
+				share >= 0.45 and share <= 0.75,
+				`{slab} plinth is {share} of the wall, expected 0.45..0.75 around 0.6`
+			)
+			if math.abs(share - 0.6) > 1e-6 then
+				snapped += 1
+			end
+			assert(high.material == "Plaster", `{slab} storey is {high.material}, not Plaster`)
+			assert(seam.material == "Metal", `{slab} seam is {seam.material}, not the brass band`)
+			assert(seam.sx > low.sx and seam.sz > low.sz, `{slab} seam is flush with the wall`)
+			assert(high.y > low.y, `{slab} plaster storey is not above the plinth`)
+			local seamBottom = seam.y - seam.sy / 2
+			local seamTop = seam.y + seam.sy / 2
+			for _, pane in glass[slab] or {} do
+				local paneBottom = pane.y - pane.sy / 2
+				local paneTop = pane.y + pane.sy / 2
+				assert(
+					seamTop <= paneBottom or seamBottom >= paneTop,
+					`{slab} brass seam cuts pane "{pane.name}" ({seamBottom}..{seamTop} vs {paneBottom}..{paneTop})`
+				)
+			end
+		end
+		assert(
+			snapped <= math.ceil(kitPlan.meta.ambienceCount * 0.5),
+			`{snapped} of {kitPlan.meta.ambienceCount} seams had to move to clear a pane`
+		)
+
 		-- Same source, same city.
 		local again: Plan = WorldGenPlan.plan(CityLogic, BuildingKit.fillerSpec, makeKitSource(nil))
 		assert(#again.parts == #kitPlan.parts, "two kit runs disagree on the part count")
@@ -1185,15 +1598,19 @@ return function(t, m)
 			end
 		end
 		for slab, top in tops do
-			assert(top <= 56, `landmark {slab} tops out at {top} studs, expected <= 56`)
+			-- ROUND-04: the clock tower is the city's one vertical focal point and now stands well
+			-- above the quadrant band (65.6 studs) so its clock face clears every roofline; the four
+			-- quadrant towers keep the 44..56 skyline band.
+			if slab ~= clockSlab then
+				assert(top <= 56, `landmark {slab} tops out at {top} studs, expected <= 56`)
+				assert(
+					top >= 44,
+					`landmark {slab} tops out at {top} studs, under the 44-stud skyline target`
+				)
+			else
+				assert(top >= 60, `the clock tower tops out at {top} studs, expected >= 60`)
+			end
 			assert(top <= SLAB_LIMIT, `landmark {slab} breaks the city skyline ceiling`)
-			-- Round-03 skyline rule: the surrounding roofline runs 8..20 studs, so a landmark must
-			-- clear it by 20 studs — 40 is the floor and 44 the target the plan actually delivers, on
-			-- the box fallback AND on the kit rung (a squat kit tower is refused, see the test below).
-			assert(
-				top >= 44,
-				`landmark {slab} tops out at {top} studs, under the 44-stud skyline target`
-			)
 			if slab ~= clockSlab then
 				local body = bodies[slab] or 0
 				assert(
@@ -1232,14 +1649,38 @@ return function(t, m)
 				table.insert(clockParts, part)
 			end
 		end
-		-- 7 structure parts (plinth, shaft, band, stage, spire, cap, finial) + 4 faces x 4 dial parts.
-		assert(#clockParts == 23, `{#clockParts} clock parts, expected 7 + 4 x 4`)
+		-- 7 structure parts (plinth, shaft, band, stage, spire, cap, finial) + 4 faces x 8 face parts
+		-- (ring, dial, 4 quarter ticks, hour hand, minute hand).
+		assert(#clockParts == 39, `{#clockParts} clock parts, expected 7 + 4 x 8`)
 
-		local rings, dials, hands = 0, 0, 0
+		local rings, dials, hands, ticks = 0, 0, 0, 0
 		local ringDiameter, dialDiameter = 0, 0
 		local handRotated = 0
 		local shaft: PartSpec? = nil
 		local top = 0
+		local dialCentreY = 0
+		-- The clock stage is the tower's face frame: every dial, tick and hand hangs off it.
+		local stagePart: PartSpec? = nil
+		for _, part in clockParts do
+			if string.find(part.name, "_Stage$") ~= nil then
+				stagePart = part
+			end
+		end
+		assert(stagePart ~= nil, "the clock tower has no clock stage")
+		local stage = stagePart :: PartSpec
+		-- ROUND-04: the face has to CONTRAST with the box it is mounted on. On the old cream stage the
+		-- near-white dial was the same tone as its surround, which is precisely the round-03b read
+		-- ("small pale patch" from the street, nothing from the aerial).
+		local stageLuma = stage.color.r * 0.299 + stage.color.g * 0.587 + stage.color.b * 0.114
+		local dialLuma = 247 * 0.299 + 244 * 0.587 + 236 * 0.114
+		assert(
+			stageLuma <= 140,
+			`the clock stage is luma {stageLuma} — too light for a white dial to read on it`
+		)
+		assert(
+			dialLuma - stageLuma >= 80,
+			`the dial only differs from its stage by {dialLuma - stageLuma} luma`
+		)
 		for _, part in clockParts do
 			assert(insideSlab(part, clock), `clock part "${part.name}" leaves its slab`)
 			top = math.max(top, part.y + part.sy / 2)
@@ -1256,7 +1697,7 @@ return function(t, m)
 				assert(part.shape == "Cylinder", `clock ring "{part.name}" is not a disc`)
 				ringDiameter = math.max(part.sy, part.sz)
 				assert(
-					ringDiameter == 4.4,
+					ringDiameter == 6.8,
 					`clock ring "{part.name}" is {ringDiameter} studs across`
 				)
 				assert(math.min(part.sx, part.sz) == 0.16, `clock ring "{part.name}" is too thick`)
@@ -1270,12 +1711,45 @@ return function(t, m)
 				assert(part.shape == "Cylinder", `clock dial "{part.name}" is not a disc`)
 				dialDiameter = math.max(part.sy, part.sz)
 				assert(
-					dialDiameter == 4,
-					`clock dial "{part.name}" is {dialDiameter} studs, expected 4`
+					dialDiameter == 6.2,
+					`clock dial "{part.name}" is {dialDiameter} studs, expected 6.2`
+				)
+				assert(
+					dialDiameter >= 4,
+					`clock dial "{part.name}" is under the 4-stud legibility floor`
 				)
 				assert(
 					part.y >= 30,
 					`clock dial "{part.name}" sits at y {part.y}, expected high on the tower`
+				)
+				dialCentreY = part.y
+			elseif string.find(part.name, "_Face%a+_Tick%d+$") ~= nil then
+				ticks += 1
+				assert(
+					isRgb(part.color, 26, 27, 30),
+					`clock tick "{part.name}" is not black (26, 27, 30)`
+				)
+				assert(part.collide == false, `clock tick "{part.name}" collides`)
+				-- A tick lies ON the dial: inside its radius in the face plane, outside the hub. The
+				-- face plane is XY on the ±Z faces and ZY on the ±X ones, so the in-plane axes follow
+				-- whichever horizontal offset is the smaller one.
+				local dx = part.x - stage.x
+				local dy = part.y - stage.y
+				local dz = part.z - stage.z
+				local radius = if math.abs(dx) > math.abs(dz)
+					then math.sqrt(dy * dy + dz * dz)
+					else math.sqrt(dy * dy + dx * dx)
+				assert(
+					radius <= dialDiameter / 2,
+					`clock tick "{part.name}" sits {radius} studs out, past the {dialDiameter / 2}-stud dial`
+				)
+				assert(
+					radius >= 1.5,
+					`clock tick "{part.name}" is {radius} studs out, inside the hub`
+				)
+				assert(
+					math.max(part.sx, part.sy, part.sz) >= 0.9,
+					`clock tick "{part.name}" is a dot, not a tick`
 				)
 			elseif
 				string.find(part.name, "_Face%a+_Hour$") ~= nil
@@ -1302,12 +1776,23 @@ return function(t, m)
 		assert(rings == 4, `{rings} clock rings, expected one per face`)
 		assert(dials == 4, `{dials} clock dials, expected one per face`)
 		assert(hands == 8, `{hands} clock hands, expected an hour + a minute per face`)
+		assert(ticks == 16, `{ticks} clock ticks, expected four per face`)
 		assert(handRotated == hands, "a clock hand is not rotated in its face plane")
 		assert(
 			ringDiameter > dialDiameter,
 			"the black ring is not wider than the white dial it surrounds"
 		)
-		assert(top >= 44, `the clock tower tops out at {top} studs, expected >= 44`)
+		-- ROUND-04: the dial has to clear every roofline in the city (ambience tops out at 24) and sit
+		-- above the quadrant towers' 44..48-stud bodies, or the aerial reads a pale patch on brick.
+		assert(top >= 60, `the clock tower tops out at {top} studs, expected >= 60`)
+		assert(
+			dialCentreY - dialDiameter / 2 > 24,
+			`the clock dial's bottom edge is at {dialCentreY - dialDiameter / 2}, in the roofline`
+		)
+		assert(
+			dialCentreY > 48,
+			`the clock dial is centred at y {dialCentreY}, under the 48-stud landmark band`
+		)
 		assert(shaft ~= nil, "the clock tower has no shaft")
 		local tower = shaft :: PartSpec
 		assert(tower.sx <= 4, `the clock tower shaft is {tower.sx} wide, expected a slender tower`)
@@ -1507,6 +1992,342 @@ return function(t, m)
 		assert((materials["Sand"] or 0) >= 4, "the shoreline has too few pale sand rims")
 		assert((materials["Ground"] or 0) >= 4, "the shoreline has too few wet clay rims")
 	end)
+
+	t:test("aerial frame: the round-03b critic pose and its 70 deg frustum, re-derived", function()
+		-- design/rounds/round-03b/ROUND.md: the aerial is captured from (636,420,508) looking at
+		-- (336,0,208). This test re-derives the frustum from the exported pose before the ridge test
+		-- leans on it — a broken aerialView would "prove" anything.
+		local eye = WorldGenPlan.AERIAL_EYE
+		local target = WorldGenPlan.AERIAL_TARGET
+		assert(eye ~= nil and target ~= nil, "the aerial pose is not exported")
+		assert(eye.x == 636 and eye.y == 420 and eye.z == 508, "the aerial eye moved")
+		assert(target.x == 336 and target.y == 0 and target.z == 208, "the aerial target moved")
+		assert(
+			WorldGenPlan.AERIAL_FOV_DEGREES == 70,
+			"the aerial FOV is not Roblox's default 70-degree vertical field of view"
+		)
+
+		local atTarget = WorldGenPlan.aerialView(target.x, target.y, target.z)
+		assert(atTarget.inFrame, "the aerial target is not in its own frame")
+		assert(math.abs(atTarget.horizontal) < 1e-6, "the target is off the camera axis sideways")
+		assert(math.abs(atTarget.vertical) < 1e-6, "the target is off the camera axis vertically")
+		local range =
+			math.sqrt((target.x - eye.x) ^ 2 + (target.y - eye.y) ^ 2 + (target.z - eye.z) ^ 2)
+		assert(range > 590 and range < 600, `the eye-to-target range re-derives as {range}`)
+
+		-- The axis is 44.7 deg below horizontal and the half-FOV is 35, so the frame's TOP edge is
+		-- still 9.7 deg below the horizon: every pixel of the frame is ground. That is exactly why
+		-- the ridge had to be moved INTO this volume instead of staying out at 1,200-1,600.
+		local axisDegrees = math.deg(math.asin(420 / range))
+		assert(
+			axisDegrees > 44 and axisDegrees < 45,
+			`the camera axis is {axisDegrees} deg below horizontal, expected ~44.7`
+		)
+		assert(
+			axisDegrees - 35 > 0,
+			"the aerial frame would catch the horizon — the frustum maths is wrong"
+		)
+
+		-- Behind the camera, straight up, and well to the side are all out of frame.
+		assert(
+			not WorldGenPlan.aerialView(eye.x + 60, eye.y + 84, eye.z + 60).inFrame,
+			"a point behind the camera reports as in frame"
+		)
+		assert(
+			WorldGenPlan.aerialView(eye.x + 60, eye.y + 84, eye.z + 60).along < 0,
+			"a point behind the camera has a positive depth"
+		)
+		assert(
+			not WorldGenPlan.aerialView(eye.x, eye.y + 500, eye.z).inFrame,
+			"a point straight above the camera reports as in frame"
+		)
+		assert(not WorldGenPlan.aerialView(560, 0, 700).inFrame, "a side point is in frame")
+
+		-- The basis has to be HANDED the way the docs say: a point above the axis is +up and a point
+		-- to the camera's right is +right. A mirrored basis would pass every inFrame assertion above
+		-- (the frustum is symmetric) while lying about where things sit in the shot.
+		local above = WorldGenPlan.aerialView(target.x, target.y + 200, target.z)
+		assert(above.vertical > 1, `a point above the axis reads {above.vertical} deg up`)
+		-- forward x worldUp for this pose is (0.7071, 0, -0.7071): the camera's right.
+		local rightPoint =
+			WorldGenPlan.aerialView(target.x + 0.7071 * 120, target.y, target.z - 0.7071 * 120)
+		assert(rightPoint.horizontal > 1, `the camera's right reads {rightPoint.horizontal} deg`)
+
+		-- The city centre and the OldTown clock tower are both in the frame: the aerial is a shot of
+		-- THIS city, and the clock has to be in it for the dial fix to be verifiable from the pose.
+		assert(WorldGenPlan.aerialView(280, 1, 208).inFrame, "the city centre is out of frame")
+	end)
+
+	t:test("aerial ridge: 24 near hills, every corner inside the aerial frame", function()
+		-- Round-03b's biggest gap: "the horizon ring is not in any frame". The near ridge sits at
+		-- 700-900 studs from the city centre — BEYOND the X>560 / Z>416 city edges and INSIDE the
+		-- critic's frustum — so the aerial camera cannot miss it.
+		local ridge = tagged("AerialRidge")
+		assert(
+			#ridge == plan.meta.aerialRidgeCount,
+			`{#ridge} ridge parts, meta says {plan.meta.aerialRidgeCount}`
+		)
+		assert(#ridge >= 24 and #ridge <= 40, `{#ridge} ridge parts, expected 24..40`)
+
+		-- The frame is split into thirds horizontally; the ridge has to reach all three, or it
+		-- frames one corner of the shot instead of the horizon.
+		local bandWidth = 17.1 -- 51.22 deg half-FOV / 3
+		local bands: { [number]: number } = {}
+		local near, far = math.huge, 0
+		for _, part in ridge do
+			assert(part.collide == false, `ridge part "{part.name}" collides`)
+			assert(
+				#part.tags == 1 and hasTag(part, "AerialRidge"),
+				`"{part.name}" carries extra tags`
+			)
+			-- 30..80 studs of ridge standing on the ground plane.
+			assert(
+				part.sy >= 30 and part.sy <= 80,
+				`ridge part "{part.name}" is {part.sy} studs tall, expected 30..80`
+			)
+			assert(
+				math.abs(part.y - part.sy / 2) < 1e-9,
+				`ridge part "{part.name}" does not stand on the ground plane`
+			)
+			-- Dark park green, never a bright block.
+			assert(
+				part.color.g > part.color.r and part.color.g > part.color.b,
+				`ridge part "{part.name}" is not green`
+			)
+			assert(
+				part.color.g <= 130,
+				`ridge part "{part.name}" is too bright for a distant ridge`
+			)
+			assert(
+				part.material == "Grass" or part.material == "LeafyGrass",
+				`ridge part "{part.name}" is {part.material}`
+			)
+
+			-- 700..900 studs from the city centre: outside the built city and close enough to read.
+			local dx, dz = part.x - 280, part.z - 208
+			local radius = math.sqrt(dx * dx + dz * dz)
+			assert(
+				radius >= 700 - 1 and radius <= 900 + 1,
+				`ridge part "{part.name}" is {radius} studs out, expected 700..900`
+			)
+			near = math.min(near, radius)
+			far = math.max(far, radius)
+
+			-- EVERY corner of the mass — not just its centre — is inside the aerial frustum, with
+			-- the mass's own tangential yaw applied.
+			local radians = math.rad(part.ry or 0)
+			local cos, sin = math.cos(radians), math.sin(radians)
+			-- Beyond the city's own footprint (x 0..560, z 0..416) — the ticket's "beyond the X>560 /
+			-- Z>416 city edges": the whole mass, not just its centre.
+			local halfX = (part.sx * math.abs(cos) + part.sz * math.abs(sin)) / 2
+			local halfZ = (part.sx * math.abs(sin) + part.sz * math.abs(cos)) / 2
+			assert(
+				part.x - halfX > 560
+					or part.x + halfX < 0
+					or part.z - halfZ > 416
+					or part.z + halfZ < 0,
+				`ridge part "{part.name}" stands inside the city footprint`
+			)
+			for _, dy in { -part.sy / 2, 0, part.sy / 2 } do
+				for _, sx in { -1, 1 } do
+					for _, sz in { -1, 1 } do
+						local lx, lz = sx * part.sx / 2, sz * part.sz / 2
+						local wx = lx * cos + lz * sin
+						local wz = -lx * sin + lz * cos
+						local view = WorldGenPlan.aerialView(part.x + wx, part.y + dy, part.z + wz)
+						assert(
+							view.inFrame,
+							`ridge part "{part.name}" has a corner {math.floor(view.horizontal)} deg sideways and {math.floor(
+								view.vertical
+							)} deg up, outside the aerial frame`
+						)
+					end
+				end
+			end
+
+			local centreView = WorldGenPlan.aerialView(part.x, part.y, part.z)
+			local band = math.min(math.floor(math.abs(centreView.horizontal) / bandWidth), 2)
+			bands[band] = (bands[band] or 0) + 1
+		end
+		assert(near >= 699, `the nearest ridge mass is {near} studs out`)
+		assert(far <= 901, `the farthest ridge mass is {far} studs out`)
+		for band = 0, 2 do
+			assert(
+				(bands[band] or 0) >= 5,
+				`horizontal third {band} of the aerial frame holds only {bands[band] or 0} ridge masses`
+			)
+		end
+	end)
+
+	t:test("ground: a 3,400-stud apron under the city and tonal field patches", function()
+		-- Round-03b: the city "sits on a featureless teal plane ... unmistakably a floating diorama".
+		-- A ring alone cannot fix that — the void is BETWEEN the city and the ring.
+		local terrain = tagged("Terrain")
+		assert(
+			#terrain == plan.meta.terrainCount,
+			`{#terrain} terrain parts, meta says {plan.meta.terrainCount}`
+		)
+		local apron: PartSpec? = nil
+		for _, part in terrain do
+			if part.name == "TerrainApron" then
+				apron = part
+			end
+		end
+		assert(apron ~= nil, "no ground apron under the city")
+		local ground = apron :: PartSpec
+		assert(ground.sx == ground.sz, "the ground apron is not square")
+		assert(
+			ground.sx / 2 >= 1600,
+			`the apron reaches {ground.sx / 2} studs, never as far as the 1,600-stud far ring`
+		)
+		local top = ground.y + ground.sy / 2
+		-- Three centimetres under the 0.75 road surface: no z-fighting, and flush with the canal's
+		-- own 0.75 water surface (so the water is not a raised teal wall in the field).
+		assert(math.abs(top - 0.72) < 1e-9, `the ground apron's top is at {top}, expected 0.72`)
+		assert(top < 0.75 - 1e-6, "the ground apron would z-fight the streets")
+		assert(
+			ground.collide ~= false,
+			"the ground apron does not collide — players fall through"
+		)
+		assert(ground.material == "Ground", `the apron is {ground.material}`)
+		assert(
+			ground.color.g > ground.color.r and ground.color.b < ground.color.g,
+			"the ground apron is not a muted field green"
+		)
+
+		-- Field patches break the flat expanse up: two or more tones, all in the 600..740-stud ring.
+		local patches = 0
+		local tones: { [string]: boolean } = {}
+		local canalWest, canalEast = 566, 618
+		for _, part in terrain do
+			if string.find(part.name, "^FieldPatch_") ~= nil then
+				patches += 1
+				assert(part.collide == false, `field patch "{part.name}" collides`)
+				local dx, dz = part.x - 280, part.z - 208
+				local radius = math.sqrt(dx * dx + dz * dz)
+				assert(
+					radius >= 600 - 1 and radius <= 740 + 1,
+					`field patch "{part.name}" is {radius} studs out, expected 600..740`
+				)
+				assert(
+					part.x + part.sx / 2 < canalWest or part.x - part.sx / 2 > canalEast,
+					`field patch "{part.name}" is laid across the canal`
+				)
+				assert(
+					math.abs((part.y + part.sy / 2) - (0.72 + 0.01 + 0.4)) < 1e-9,
+					`field patch "{part.name}" does not sit on the apron`
+				)
+				assert(
+					part.y - part.sy / 2 > 0.72,
+					`field patch "{part.name}" shares a plane with the apron`
+				)
+				tones[WorldGenPlan.aerialTone(part.color).key] = true
+			end
+		end
+		assert(patches >= 8, `{patches} field patches, expected 8..12`)
+		assert(countOf(tones) >= 2, "the field is one flat tone again")
+	end)
+
+	t:test(
+		"edges: the outer road ring ends on a promenade and the canal runs past the city",
+		function()
+			-- "Roads dead-end into void" (round-03b aspect table): the outer road ring (V_0 / H_0 / H_6)
+			-- ended its asphalt against nothing. Three promenades close the west, north and south edges,
+			-- one band just outside each outer road strip.
+			local edges = tagged("CityEdge")
+			assert(#edges == plan.meta.cityEdgeCount, `{#edges} city-edge parts`)
+			assert(#edges == 3, `{#edges} city-edge parts, expected 3`)
+			local west, north, south = false, false, false
+			for _, part in edges do
+				assert(part.collide == false, `city edge "{part.name}" collides`)
+				assert(
+					isRgb(part.color, 176, 172, 164),
+					`city edge "{part.name}" is not quay stone`
+				)
+				-- 1.15 studs: 0.4 above the 0.75 street, kerb height.
+				assert(part.sy == 1.15, `city edge "{part.name}" is {part.sy} tall, expected 1.15`)
+				if string.find(part.name, "West$") ~= nil then
+					west = true
+					-- Just outside the V_0 strip (x -16..0): a 6-stud band at x -22..-16.
+					assert(part.sx == 6, `the west promenade is {part.sx} wide`)
+					assert(
+						math.abs(part.x + part.sx / 2 + 16) < 1e-6,
+						`the west promenade's inner edge is at {part.x + part.sx / 2}, expected -16`
+					)
+					assert(
+						part.z - part.sz / 2 <= -16 and part.z + part.sz / 2 >= 432,
+						"the west promenade does not reach both corners"
+					)
+				elseif string.find(part.name, "North$") ~= nil then
+					north = true
+					assert(part.sz == 6, `the north promenade is {part.sz} deep`)
+					assert(
+						math.abs(part.z + part.sz / 2 + 16) < 1e-6,
+						`the north promenade's inner edge is at {part.z + part.sz / 2}, expected -16`
+					)
+					-- Runs from the west rim to the canal bank, and covers every north road mouth.
+					assert(
+						math.abs(part.x - part.sx / 2 + 16) < 1e-6
+							and math.abs(part.x + part.sx / 2 - 576) < 1e-6,
+						`the north promenade runs x {part.x - part.sx / 2} to {part.x + part.sx / 2}`
+					)
+				elseif string.find(part.name, "South$") ~= nil then
+					south = true
+					assert(part.sz == 6, `the south promenade is {part.sz} deep`)
+					assert(
+						math.abs(part.z - part.sz / 2 - 432) < 1e-6,
+						`the south promenade starts at {part.z - part.sz / 2}, expected 432`
+					)
+				end
+			end
+			assert(west and north and south, "a city edge has no promenade")
+
+			-- The canal now runs past both city ends, with a stone quay on each bank.
+			local canal = findByTag("Canal")
+			assert(canal ~= nil, "no canal")
+			local water = canal :: PartSpec
+			assert(
+				water.z - water.sz / 2 <= -308 + 1,
+				`the canal starts at z {water.z - water.sz / 2}, expected 300 studs past the north edge`
+			)
+			assert(
+				water.z + water.sz / 2 >= 544 - 1,
+				`the canal ends at z {water.z + water.sz / 2}, expected 120 studs past the south edge`
+			)
+			local waterTop = water.y + water.sy / 2
+
+			local quays = tagged("CanalQuay")
+			assert(#quays == plan.meta.canalQuayCount, `{#quays} canal quays`)
+			assert(#quays == 4, `{#quays} canal quays, expected 2 banks x 2 ends`)
+			local banks: { [number]: number } = {}
+			for _, quay in quays do
+				assert(quay.collide == false, `canal quay "{quay.name}" collides`)
+				assert(quay.material == "Concrete", `canal quay "{quay.name}" is {quay.material}`)
+				-- Proud of the water, rooted in it: a wall, not a floating plank.
+				assert(
+					quay.y + quay.sy / 2 > waterTop,
+					`canal quay "{quay.name}" does not stand above the ${waterTop}-stud water`
+				)
+				assert(
+					quay.y - quay.sy / 2 < waterTop,
+					`canal quay "{quay.name}" floats over the water`
+				)
+				-- On a bank: the canal's west edge (576) or its east edge (608).
+				local bank = if quay.x < 592 then 576 else 608
+				banks[bank] = (banks[bank] or 0) + 1
+				assert(
+					math.abs(quay.x - bank) <= 6,
+					`canal quay "{quay.name}" at x {quay.x} is not on a bank`
+				)
+				-- Outside the city's own run (-8..424): the extension only.
+				assert(
+					quay.z + quay.sz / 2 <= -8 + 1 or quay.z - quay.sz / 2 >= 424 - 1,
+					`canal quay "{quay.name}" runs through the city's docks`
+				)
+			end
+			assert((banks[576] or 0) == 2 and (banks[608] or 0) == 2, "a canal bank has no quay")
+		end
+	)
 
 	t:test("a broken, lying or absent kit source degrades to the seeded box", function()
 		-- nil / throwing / garbage parts all fall back; the composition never changes.
@@ -2093,9 +2914,14 @@ return function(t, m)
 				and firstMeta.roofSlateCount == secondMeta.roofSlateCount
 				and firstMeta.roofShingleCount == secondMeta.roofShingleCount
 				and firstMeta.roofTarCount == secondMeta.roofTarCount
+				and firstMeta.roofCopperCount == secondMeta.roofCopperCount
 				and firstMeta.roofYawCount == secondMeta.roofYawCount
 				and firstMeta.horizonCount == secondMeta.horizonCount
 				and firstMeta.shorelineCount == secondMeta.shorelineCount
+				and firstMeta.aerialRidgeCount == secondMeta.aerialRidgeCount
+				and firstMeta.terrainCount == secondMeta.terrainCount
+				and firstMeta.cityEdgeCount == secondMeta.cityEdgeCount
+				and firstMeta.canalQuayCount == secondMeta.canalQuayCount
 				and firstMeta.total == secondMeta.total,
 			"meta differs between calls"
 		)

@@ -29,8 +29,16 @@
 -- STUDIO: OrderedDataStore writes need API services, which Studio normally has off. Every store
 -- call is pcall'd; the first failure prints ONE warning and the boards continue to be served from
 -- memory, with `studioPreview = true` so the plaza walls and the panel print the STUDIO PREVIEW
--- tag instead of pretending. A settlement, profile load or board read can never be lost to a
--- disabled DataStore.
+-- tag instead of pretending (round-04: the flag is true whenever the STORE IS DOWN, not only when
+-- sample rows had to be substituted - round-03b: "the boot log promises a banner no pixel shows").
+-- A settlement, profile load or board read can never be lost to a disabled DataStore.
+--
+-- READABLE SURFACE (round-04 decision, round-03b C16 gap 3): the 3D plaza walls carry the HEADER and
+-- a six-row read, and the client panel (src/client/ui/LeaderboardPanel.luau) is declared the
+-- readable surface for row text: 18 px rows on a cream card inside the CityMap screen, versus a
+-- SurfaceGui read from 20+ studs. The wall row font is deliberately NOT inflated - six rows at
+-- ~0.58 studs of glyph height is what a 16x6 wall can carry, and a bigger font would cut the row
+-- budget the wall depends on (`LeaderboardLogic.WALL_ROWS`).
 --
 -- READ PATH: `Net.remote("LeaderboardSync")` fires one snapshot per player on join and on every
 -- write (top-25 rows x2, the viewer's rank even when he is outside the cut). No per-frame traffic:
@@ -393,13 +401,26 @@ end
 
 --- Build a snapshot for one viewer from ONE profile pass. `entries` is passed in so a publish reuses
 --- it for every viewer (one profile read per write, not one per player).
+---
+--- STUDIO PREVIEW, honestly (round-03b: "the boot log promises a banner the panel never renders").
+--- `LeaderboardLogic.snapshotFrom` only marks `studioPreview` when it had to substitute SAMPLE rows,
+--- so a Studio session with real in-memory rows (OrderedDataStore refused: API access off) shipped
+--- `studioPreview = false` and every renderer hid its tag over boards that are NOT the global ones.
+--- Store-down now means preview, rows real or not: the panel's existing `StudioTag` and the plaza
+--- wall's corner tag are the consumers and neither needed a change.
 local function snapshotFrom(entries: { Entry }, day: number, localUserId: number?): Snapshot
-	return LeaderboardLogic.snapshotFrom(entries, {
+	local snapshot = LeaderboardLogic.snapshotFrom(entries, {
 		day = day,
 		revision = revision,
 		localUserId = localUserId,
 		studioPreview = RunService:IsStudio(),
 	})
+	if RunService:IsStudio() and storeState == false and not snapshot.studioPreview then
+		local tagged = table.clone(snapshot)
+		tagged.studioPreview = true
+		return tagged
+	end
+	return snapshot
 end
 
 local function buildSnapshot(localUserId: number?): Snapshot

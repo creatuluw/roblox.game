@@ -52,6 +52,9 @@ local Workspace = game:GetService("Workspace")
 local Game = ReplicatedStorage:WaitForChild("Game")
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local LeaderboardLogic = require(Game:WaitForChild("LeaderboardLogic"))
+-- The two font families (single source of truth for every server-side surface) and the caps +
+-- tracking signage helper, so the plaza reads in the same type as the street plates.
+local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
 
 -- ---------------------------------------------------------------------------------------------
 -- §7 palette. Only role colours: nothing here is an invented brand colour.
@@ -62,6 +65,19 @@ local SLATE = Color3.fromRGB(74, 85, 104) -- #4A5568
 local BRICK = Color3.fromRGB(181, 72, 47) -- #B5482F
 local PARK_GREEN = Color3.fromRGB(90, 143, 76) -- #5A8F4C
 local ASPHALT = Color3.fromRGB(58, 63, 70) -- #3A3F46 (lamp glass by day)
+
+-- ── BOARD TYPOGRAPHY (round-04) ───────────────────────────────────────────────────────────────
+-- BuilderSans for every word, RobotoMono for every figure (rank + value), so the two columns line up
+-- to the digit from 25 studs away. Families come from WorldGenPlan.SIGNAGE_FONTS — the same two
+-- strings the HUD, the panels and the street plates use.
+local SANS_FAMILY = WorldGenPlan.SIGNAGE_FONTS.sans
+local MONO_FAMILY = WorldGenPlan.SIGNAGE_FONTS.mono
+local BOARD_ROW_FONT = Font.new(SANS_FAMILY, Enum.FontWeight.Medium)
+local BOARD_HEADER_FONT = Font.new(SANS_FAMILY, Enum.FontWeight.Bold)
+local BOARD_NUMBER_FONT = Font.new(MONO_FAMILY, Enum.FontWeight.Bold)
+local BOARD_NUMBER_FONT_MEDIUM = Font.new(MONO_FAMILY, Enum.FontWeight.SemiBold)
+-- Sign plates (ADVISOR, PLAZA MAYOR): one fat line of caps, filling the plate.
+local SIGN_FONT = Font.new(SANS_FAMILY, Enum.FontWeight.Bold)
 
 -- ---------------------------------------------------------------------------------------------
 -- Names, tags and probes (§7 world tag list).
@@ -98,8 +114,12 @@ local SPAWN_LIFT = 0.05 -- the spawn plate sits this far proud of the cream so i
 -- plaza sits on the centre crossing), so the outer ring lives on the four park diagonals.
 -- ---------------------------------------------------------------------------------------------
 local WALL_SPOT = 25 -- (±25, ∓25): the V of leaderboard walls on the north park grass
+-- ROUND-04: the boards grew 16x6 -> 16x8.5 studs. The round-03b critic could not transcribe a single
+-- row from the street; at 6 studs the six-row list got 0.58 studs per row (a ~0.35-stud cap), which
+-- is texture, not text. 8.5 studs gives 0.82 per row (~0.49-stud cap) and the extra height costs two
+-- trim parts, not a bigger footprint, so the wall still stands clear of the park furniture.
 local WALL_WIDTH = 16
-local WALL_HEIGHT = 6
+local WALL_HEIGHT = 8.5
 local WALL_DEPTH = 0.8
 local WALL_LIFT = 2.2 -- legs this tall; the body floats as a billboard
 local AUCTION_SPOT_X = 13.2 -- on the pad, east edge
@@ -136,7 +156,9 @@ local GLOBE_LIGHT_BRIGHTNESS = 1.8
 local GLOBE_LIGHT_RANGE = 26
 
 -- Board faces: 40 px per stud keeps a 16x6 wall at 640x240 px, which is enough for a top-25 list.
-local BOARD_PIXELS_PER_STUD = 40
+-- 72 px/stud on a 16 x 8.5-stud board = 1152 x 612 px: the resolution a six-row board needs before
+-- typography even matters (was 40, i.e. 640 x 240 px for the whole wall).
+local BOARD_PIXELS_PER_STUD = 72
 local BOARD_INK = SLATE
 local BOARD_WELL_ALPHA = 0.08 -- empty wells read as panels, not as holes
 
@@ -342,12 +364,14 @@ local function makeLabel(
 	label.BackgroundTransparency = 1
 	label.Position = position
 	label.Size = size
-	label.Font = Enum.Font.GothamBold
+	label.FontFace = SIGN_FONT
 	label.TextColor3 = CREAM
-	label.Text = text
+	-- Caps and one line, filling the plate: a plaza sign is a sign, not a sentence.
+	label.Text = string.upper(text)
 	label.TextScaled = true
-	label.TextWrapped = true
+	label.TextWrapped = false
 	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Parent = parent
 	return label
 end
@@ -433,8 +457,45 @@ local function buildLeaderboardWall(
 	makePanel(surface, "Panel3", UDim2.fromScale(0.04, 0.90), UDim2.fromScale(0.92, 0.10))
 	-- The title is a sibling of the three panels, not a child of Panel1: the panels are the M2 slot and
 	-- stay empty, so the board reader can plant its own text without fighting ours.
-	makeLabel(surface, "Title", title, UDim2.fromScale(0.06, 0.10), UDim2.fromScale(0.88, 0.10))
+	makeLabel(surface, "Title", title, UDim2.fromScale(0.06, 0.08), UDim2.fromScale(0.88, 0.14))
 	return model
+end
+
+--- The live auction board in one line, read from AuctionSystem (never invented here). Missing module
+--- is an honest "unavailable", not a fake zero.
+local function auctionBoardSummary(): string
+	local sibling = script.Parent:FindFirstChild("AuctionSystem")
+	if sibling == nil or not sibling:IsA("ModuleScript") then
+		return "AuctionSystem unavailable"
+	end
+	local loaded, module = pcall(require, sibling :: ModuleScript)
+	if not loaded or type(module) ~= "table" then
+		return "AuctionSystem unavailable"
+	end
+	local snapshot = (module :: { [string]: unknown }).snapshot
+	if type(snapshot) ~= "function" then
+		return "AuctionSystem has no snapshot()"
+	end
+	local ok, payload = pcall(snapshot :: () -> unknown)
+	if not ok or type(payload) ~= "table" then
+		return "AuctionSystem snapshot failed"
+	end
+	local board = payload :: {
+		auctions: { { id: string, blockId: string, highBid: number?, listPrice: number } },
+		leasedBlocks: number,
+	}
+	local live = #board.auctions
+	if live == 0 then
+		return `0 live auctions, {board.leasedBlocks} block lease(s)`
+	end
+	local parts: { string } = {}
+	for _, entry in board.auctions do
+		local high = if entry.highBid ~= nil
+			then tostring(entry.highBid)
+			else `floor {entry.listPrice}`
+		table.insert(parts, `{entry.id} {entry.blockId} {high}`)
+	end
+	return `{live} live auction(s): {table.concat(parts, "; ")}; {board.leasedBlocks} lease(s)`
 end
 
 --- The auction board: 10x7 cream board, brass trim, brass legs, SurfaceGui scaffold (title band plus
@@ -504,8 +565,8 @@ local function buildAuctionBoard(parent: Instance, x: number, z: number, groundY
 		surface,
 		"Title",
 		"AUCTION BOARD",
-		UDim2.fromScale(0.06, 0.09),
-		UDim2.fromScale(0.88, 0.08)
+		UDim2.fromScale(0.05, 0.07),
+		UDim2.fromScale(0.9, 0.14)
 	)
 	for row = 1, 5 do
 		local top = (row - 1) / 5
@@ -518,6 +579,35 @@ local function buildAuctionBoard(parent: Instance, x: number, z: number, groundY
 		frame.BackgroundTransparency = 0.55
 		frame.BorderSizePixel = 1
 	end
+
+	-- ── the board's DOCKABLE ENTRY (round-04) ──────────────────────────────────────────────────
+	-- Round-03b C13: "the plaza AUCTION BOARD is a static prop - wire a ProximityPrompt on it".
+	-- The prompt is the board's own affordance (E / pad X, 12 studs, always visible): triggering it
+	-- prints the LIVE board straight from AuctionSystem.snapshot() and stamps the model, so a playtest
+	-- can prove the board is reachable without a client auction panel existing yet.
+	-- The client panel itself is a later feature: firing a remote with no OnClientEvent consumer is
+	-- exactly the round-02 warning flood, so this prompt prints + stamps and fires nothing.
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ViewAuctions"
+	prompt.ActionText = "View Auctions"
+	prompt.ObjectText = "AUCTION BOARD"
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 12
+	prompt.RequiresLineOfSight = false
+	prompt.Enabled = true
+	prompt.Parent = body
+
+	prompt.Triggered:Connect(function(player: Player)
+		local openCount = (model:GetAttribute("openCount") :: number?) or 0
+		openCount += 1
+		model:SetAttribute("openCount", openCount)
+		model:SetAttribute("lastOpenedBy", player.Name)
+		local summary = auctionBoardSummary()
+		model:SetAttribute("auctionSummary", summary)
+		print(`[PlazaSystem] auction board opened by {player.Name} ({openCount}x) - {summary}`)
+	end)
 end
 
 --- The advisor kiosk: cream counter, brass counter top, two brass posts, slate canopy and a brass
@@ -573,7 +663,13 @@ local function buildAdvisorStand(parent: Instance, x: number, z: number, groundY
 		parent = model,
 	})
 	local surface = makeBoardSurface(board)
-	makeLabel(surface, "SignText", "ADVISOR", UDim2.fromScale(0.05, 0.1), UDim2.fromScale(0.9, 0.8))
+	makeLabel(
+		surface,
+		"SignText",
+		"ADVISOR",
+		UDim2.fromScale(0.04, 0.06),
+		UDim2.fromScale(0.92, 0.88)
+	)
 end
 
 --- The brass frame around the slate spawn inlay, so the spawn reads as a plaza medallion instead of
@@ -630,8 +726,8 @@ local function buildNameplate(parent: Instance, centreX: number, z: number, grou
 		surface,
 		"PlateText",
 		"PLAZA MAYOR",
-		UDim2.fromScale(0.05, 0.14),
-		UDim2.fromScale(0.9, 0.72)
+		UDim2.fromScale(0.04, 0.05),
+		UDim2.fromScale(0.92, 0.9)
 	)
 end
 
@@ -856,8 +952,6 @@ end
 -- containers inside the panels; the wall's own parts are never touched.
 -- ---------------------------------------------------------------------------------------------
 
-local BOARD_ROW_FONT = Enum.Font.GothamMedium
-local BOARD_HEADER_FONT = Enum.Font.GothamBold
 local BOARD_ROW_ALPHA = 0.25 -- the local player's band, translucent so the text stays readable
 local BOARD_POLL_SECONDS = 5
 local BOARD_CONTENT = "BoardContent"
@@ -939,7 +1033,7 @@ local function boardText(
 	size: UDim2,
 	position: UDim2,
 	colour: Color3,
-	font: Enum.Font
+	font: Font
 ): TextLabel
 	local label = Instance.new("TextLabel")
 	label.Name = name
@@ -947,7 +1041,7 @@ local function boardText(
 	label.BorderSizePixel = 0
 	label.Text = text
 	label.TextColor3 = colour
-	label.Font = font
+	label.FontFace = font
 	label.TextScaled = true
 	label.TextWrapped = false
 	label.TextXAlignment = Enum.TextXAlignment.Left
@@ -970,8 +1064,10 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 
 	local title = surface:FindFirstChild("Title")
 	if title ~= nil and title:IsA("TextLabel") then
-		title.Text = view.header
-		title.Font = BOARD_HEADER_FONT
+		-- Tracked caps on the header band ("B U S I N E S S   C O U N T"): the board is read from the
+		-- plaza pad, and tracking is what makes a header legible at that distance.
+		title.Text = WorldGenPlan.signageText(view.header)
+		title.FontFace = BOARD_HEADER_FONT
 	end
 
 	local list = surface:FindFirstChild("Panel2")
@@ -1001,7 +1097,7 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(0.1, 1),
 			UDim2.fromScale(0, 0),
 			if row.isLocal then SLATE else BRASS,
-			BOARD_ROW_FONT
+			BOARD_NUMBER_FONT_MEDIUM
 		)
 		boardText(
 			band,
@@ -1019,7 +1115,7 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(0.26, 1),
 			UDim2.fromScale(0.74, 0),
 			ink,
-			BOARD_HEADER_FONT
+			BOARD_NUMBER_FONT
 		)
 		value.TextXAlignment = Enum.TextXAlignment.Right
 	end

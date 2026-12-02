@@ -640,7 +640,7 @@ return function(t, m)
 					if spot.routeSet == "avenue" then
 						avenueCars += 1
 						assert(
-							spot.routeIndex >= 1 and spot.routeIndex <= 2,
+							spot.routeIndex >= 1 and spot.routeIndex <= 4,
 							"avenue loop index out of range"
 						)
 						assert(
@@ -663,24 +663,35 @@ return function(t, m)
 
 			assert(cars == 120, `{cars} cars, expected 120`)
 			assert(buses == 6, `{buses} buses, expected 6`)
-			-- The refs' traffic concentrates on the big streets: >= 60% of cars run the
-			-- avenue loops (park ring + perimeter), the rest the quiet block circuits.
+			-- The refs' traffic concentrates on the big streets: >= 60% of cars run the avenue loops
+			-- (park ring, perimeter, business row, old-town lane), the rest the block circuits.
+			-- Round-03b judged the business-row and old-town frames at 0-2 cars, so the avenue share
+			-- went up (0.6 -> 0.7) while the two new loops took that traffic THERE.
 			assert(avenueCars >= 72, `{avenueCars} avenue cars, expected >= 72 (60% of 120)`)
+			assert(avenueCars < cars, "every car on an avenue loop would leave the blocks empty")
 			local loopCount = 0
 			for _ in busLoops do
 				loopCount += 1
 			end
 			assert(loopCount == 3, `buses cover {loopCount} loops, expected all 3`)
 
-			-- No stacked traffic: every vehicle on a circuit starts somewhere else.
-			for routeIndex, group in groupByRoute(spots) do
+			-- No stacked traffic: every vehicle on a circuit starts somewhere else. Avenue loop 3 and
+			-- block circuit 3 are different roads, so the key carries the route SET too.
+			local byRouteSet: { [string]: { VehicleSpot } } = {}
+			for _, spot in spots do
+				local key = `{spot.routeSet}:{spot.routeIndex}`
+				local group = byRouteSet[key]
+				if group == nil then
+					group = {}
+					byRouteSet[key] = group
+				end
+				table.insert(group, spot)
+			end
+			for routeKey, group in byRouteSet do
 				local seen: { [string]: boolean } = {}
 				for _, spot in group do
 					local key = `{spot.kind}:{math.floor(spot.startT * 1000 + 0.5)}`
-					assert(
-						not seen[key],
-						`route {routeIndex} stacks two vehicles at T {spot.startT}`
-					)
+					assert(not seen[key], `route {routeKey} stacks two vehicles at T {spot.startT}`)
 					seen[key] = true
 				end
 			end
@@ -1010,5 +1021,442 @@ return function(t, m)
 			end
 		end
 		assert(differs, "two seeds produced the same pause schedule")
+	end)
+
+	-- ── round-04: street density and night clustering ────────────────────────────────────────
+	-- Round-03b ranked A5 city life at 7/10: avenue-a read 13-15 people / 7-9 cars, but the
+	-- business-row frame read 1 person / 0 cars and the old-town lane 1-2 people / 2 cars, and the
+	-- 96 night citizens did not read at all. The three tests below pin the fix:
+	--   1) traffic runs THROUGH the two judged streets,
+	--   2) each canonical pose expects >= 6 people and >= 4 cars in frame (the critic's bar),
+	--   3) the night crowd clusters on the lit rings instead of scattering over 48 dark ones.
+
+	-- The demand fixture is the round-03b live playtest state: 3 bakeries on B21, a grocer on B22,
+	-- a bakery on B11 and a cinema on B33 (all owned), plus three of the world plan's NPC ambience
+	-- shops. Rings are row-major: ring(row, col) = (row - 1) * 8 + col.
+	local function ring(row: number, col: number): number
+		return (row - 1) * 8 + col
+	end
+
+	local FIXTURE = {
+		parks = { ring(3, 4), ring(3, 5), ring(4, 4), ring(4, 5) },
+		businesses = {
+			ring(1, 1),
+			ring(2, 1),
+			ring(2, 1),
+			ring(2, 1),
+			ring(2, 2),
+			ring(3, 3),
+		},
+		owned = { ring(1, 1), ring(2, 1), ring(2, 2), ring(3, 3) },
+		ambience = { ring(6, 4), ring(6, 5), ring(2, 8) },
+	}
+
+	t:test("avenue traffic runs through the business-row and old-town streets", function()
+		local loops = LifePlan.avenueCarRoutes()
+		assert(#loops == 4, `{#loops} avenue loops, expected 4`)
+		assert(
+			LifePlan.AVENUE_SHARE >= 0.6,
+			`avenue share is {LifePlan.AVENUE_SHARE}, expected >= 0.6`
+		)
+
+		local byName: { [string]: Route } = {}
+		for _, route in loops do
+			assert(byName[route.name] == nil, `avenue loop "{route.name}" is duplicated`)
+			byName[route.name] = route
+			assert(route.tag == "Road", `"{route.name}" is tagged {route.tag}`)
+			assert(#route.points == 4, `"{route.name}" has {#route.points} points, expected 4`)
+			for _, point in route.points do
+				assert(isRoadLine(point.x), `"{route.name}" x {point.x} is off the road grid`)
+				assert(isRoadLine(point.z), `"{route.name}" z {point.z} is off the road grid`)
+			end
+			-- A loop that is not a rectangle cannot be a block-road circuit.
+			assert(route.length > 0, `"{route.name}" has no length`)
+		end
+
+		local market = byName["Car_Ave_MarketSt"]
+		local oldTown = byName["Car_Ave_OldTownLane"]
+		assert(market ~= nil, "the business-row circuit Car_Ave_MarketSt is missing")
+		assert(oldTown ~= nil, "the old-town circuit Car_Ave_OldTownLane is missing")
+		assert(byName["Car_Ave_ParkRing"] ~= nil, "the park-ring circuit is missing")
+
+		-- Both new circuits run along the z = 136 street (the street both judged poses look down):
+		-- Market Street on its north side (blocks 2,2-3,3 as the interior), Old Town Lane on its
+		-- south side (blocks 2,1-2,2 as the interior).
+		for _, loop in { market :: Route, oldTown :: Route } do
+			local onStreet = 0
+			for index = 1, #loop.points do
+				local from = loop.points[index]
+				local to = loop.points[index % #loop.points + 1]
+				if near(from.z, 136) and near(to.z, 136) then
+					onStreet += math.abs(to.x - from.x)
+				end
+			end
+			assert(
+				onStreet >= 72,
+				`"{loop.name}" only runs {onStreet} studs along the z = 136 street`
+			)
+		end
+
+		-- Sharing the street is fine; sharing a LANE is not (two cosmetic cars would drive through
+		-- each other). Market Street's right-hand lane is eastbound at z = 139, Old Town's is
+		-- westbound at z = 133: one street, two directions, no overlap.
+		local function streetLaneZ(route: Route): number?
+			local lane = LifePlan.insetRing(route, 3)
+			for index = 1, #lane.points do
+				local from = lane.points[index]
+				local to = lane.points[index % #lane.points + 1]
+				if math.abs(from.z - 139) < 8 and math.abs(to.z - from.z) < EPSILON then
+					return from.z
+				end
+			end
+			return nil
+		end
+		local marketLaneZ = streetLaneZ(market :: Route)
+		local oldLaneZ = streetLaneZ(oldTown :: Route)
+		assert(marketLaneZ == 139, `the business-row lane runs at z {marketLaneZ}, expected 139`)
+		assert(oldLaneZ == 133, `the old-town lane runs at z {oldLaneZ}, expected 133`)
+		assert(oldLaneZ ~= marketLaneZ, "the two judged streets share one driving lane")
+
+		-- The old-town lane circuit has to reach WEST of the business row into old-town proper, and
+		-- the two together have to cover the whole judged stretch (x -8 .. 208).
+		local function spanX(route: Route): (number, number)
+			local low, high = math.huge, -math.huge
+			for _, point in route.points do
+				low = math.min(low, point.x)
+				high = math.max(high, point.x)
+			end
+			return low, high
+		end
+		local marketLow, marketHigh = spanX(market :: Route)
+		local oldLow, oldHigh = spanX(oldTown :: Route)
+		assert(oldLow <= 0, `the old-town circuit starts at x {oldLow}, expected <= 0`)
+		assert(near(oldHigh, 136), `the old-town circuit ends at x {oldHigh}, expected 136`)
+		assert(near(marketLow, 64), `the business-row circuit starts at x {marketLow}, expected 64`)
+		assert(
+			near(marketHigh, 208),
+			`the business-row circuit ends at x {marketHigh}, expected 208`
+		)
+
+		-- And their lane rings stay on the asphalt, like every other circuit.
+		for _, loop in loops do
+			local lane = LifePlan.insetRing(loop, 3)
+			assert(lane.length > 0, `lane ring for "{loop.name}" has no length`)
+			for _, point in lane.points do
+				local offX = math.abs(
+					(point.x + 8) / blockPitch - math.floor((point.x + 8) / blockPitch + 0.5)
+				) * blockPitch
+				local offZ = math.abs(
+					(point.z + 8) / blockPitch - math.floor((point.z + 8) / blockPitch + 0.5)
+				) * blockPitch
+				assert(
+					math.min(offX, offZ) <= 8,
+					`lane ring "{lane.name}" left the road corridor at ({point.x}, {point.z})`
+				)
+			end
+		end
+	end)
+
+	t:test("pose frames: a 70-degree wedge narrowed by the street walls", function()
+		local poses = LifePlan.POSES
+		assert(#poses == 3, `{#poses} poses, expected 3`)
+		local names: { [string]: boolean } = {}
+		for _, pose in poses do
+			assert(not names[pose.name], `pose "{pose.name}" is duplicated`)
+			names[pose.name] = true
+			assert(pose.farStuds > pose.nearStuds, `pose "{pose.name}" has an empty frame`)
+			assert(
+				pose.halfFovDegrees > 0 and pose.halfFovDegrees < 90,
+				`pose "{pose.name}" has a field of view of {pose.halfFovDegrees}`
+			)
+		end
+		assert(names["avenue"] == true, "the avenue pose is missing")
+		assert(names["business-row"] == true, "the business-row pose is missing")
+		assert(names["old-town-lane"] == true, "the old-town-lane pose is missing")
+
+		-- The old-town lane looks straight east down the z = 136 street.
+		local lane = poses[3]
+		assert(near(lane.eye.z, lane.target.z), "the old-town lane is not a straight street shot")
+		local frame = LifePlan.poseFrame(lane)
+		assert(near(frame.fx, 1) and near(frame.fz, 0), "the old-town lane does not look east")
+		assert(near(frame.rx, 0) and near(frame.rz, 1), "the frame's right axis is not +z")
+		assert(frame.eyeX == lane.eye.x and frame.eyeZ == lane.eye.z, "the frame lost its eye")
+
+		-- In frame: straight ahead on the street. Out of frame: behind, too far, or 60 studs off
+		-- the street (a block interior — the round-03b count could not see those either).
+		assert(LifePlan.inPoseFrame(lane, lane.eye.x + 40, 136), "the street ahead is not in frame")
+		assert(not LifePlan.inPoseFrame(lane, lane.eye.x - 40, 136), "the frame reaches behind")
+		assert(
+			not LifePlan.inPoseFrame(lane, lane.eye.x + 40, 136 + 60),
+			"the frame is not narrowed by the street walls"
+		)
+		assert(
+			not LifePlan.inPoseFrame(lane, lane.eye.x + lane.farStuds + 10, 136),
+			"the frame reaches past its far plane"
+		)
+		-- The field of view still rules the near field (16 studs at 10 studs ahead would be 116°).
+		local nearWidth = LifePlan.frameHalfWidth(lane, 10)
+		local midWidth = LifePlan.frameHalfWidth(lane, 40)
+		local farWidth = LifePlan.frameHalfWidth(lane, 120)
+		assert(nearWidth < 8, `the near field is {nearWidth} studs wide, expected the FOV to win`)
+		assert(
+			midWidth > nearWidth and farWidth > midWidth,
+			"the corridor does not open with depth"
+		)
+		assert(farWidth <= 16 + 0.25 * 120 + 1e-6, `the corridor is {farWidth} studs wide at 120`)
+
+		-- Street level: a road centre is 0, a curb is 9, a block interior is 40+, and beyond 22
+		-- studs a point is not counted as visible street life.
+		assert(near(LifePlan.studsToRoad(136, 136), 0), "a road centre is not 0 studs from a road")
+		assert(near(LifePlan.studsToRoad(145, 100), 9), "a curb is not 9 studs from its road")
+		assert(LifePlan.onStreet(145, 100), "a curb is not street level")
+		assert(not LifePlan.onStreet(100, 40), "a block interior counts as street level")
+		assert(LifePlan.onStreet(100, 40, 0) == false, "a zero corridor must still mean zero")
+
+		-- A share is a fraction, and a ring outside the street contributes nothing.
+		local nearRing = LifePlan.routeFrameShare(pedRoutes[9], lane) -- block (2, 1), on the street
+		local behindRing = LifePlan.routeFrameShare(pedRoutes[1], lane) -- block (1, 1), 80 studs north
+		assert(nearRing > 0 and nearRing <= 1, `near ring share {nearRing} is not a fraction`)
+		assert(behindRing < nearRing, "a ring off the street shares as much as the near curb")
+		assert(behindRing == 0, `a ring behind the camera shares {behindRing}`)
+
+		-- Corridor 0 disables the street-level filter: the whole wedge counts, so the share of the
+		-- near ring can only grow (this is the knob that makes the model's optimism inspectable).
+		local wide = LifePlan.routeFrameShare(pedRoutes[9], lane, nil, 0)
+		assert(wide >= nearRing, "disabling the street filter shrank a share")
+	end)
+
+	t:test("each canonical pose expects >= 6 people and >= 4 cars in frame", function()
+		local day = LifePlan.poseReport({ phase = "day", facts = FIXTURE })
+		assert(#day == 3, `{#day} pose rows, expected 3`)
+
+		for _, row in day do
+			assert(
+				row.peds >= 6,
+				`pose "{row.name}" expects {row.peds} people, the round-03b bar is 6`
+			)
+			assert(
+				row.cars >= 4,
+				`pose "{row.name}" expects {row.cars} cars, the round-03b bar is 4`
+			)
+			-- The counts have to come from street the camera can actually see.
+			assert(row.pedStuds >= 200, `pose "{row.name}" only sees {row.pedStuds} studs of curb`)
+			assert(row.carStuds >= 200, `pose "{row.name}" only sees {row.carStuds} studs of lane`)
+		end
+
+		-- Both halves of the routing put traffic on the judged streets, and neither depends on the
+		-- other: with EVERY car on the avenue loops (share 1) the business-row and old-town frames
+		-- still read, and with every car back on the block rings (share 0) they read too. That is the
+		-- round-03b gap — those two frames read 0 and 2 cars when the avenue loops were only the park
+		-- ring plus the perimeter.
+		local loopsOnly = LifePlan.poseReport({
+			phase = "day",
+			facts = FIXTURE,
+			avenueShare = 1,
+		})
+		local ringsOnly = LifePlan.poseReport({
+			phase = "day",
+			facts = FIXTURE,
+			avenueShare = 0,
+		})
+		for index, row in day do
+			assert(loopsOnly[index].name == row.name, "the pose report changed order")
+			assert(ringsOnly[index].name == row.name, "the pose report changed order")
+			if row.name ~= "avenue" then
+				assert(
+					loopsOnly[index].cars >= 6,
+					`avenue-only routing leaves "{row.name}" with {loopsOnly[index].cars} cars`
+				)
+				assert(
+					ringsOnly[index].cars >= 6,
+					`ring-only routing leaves "{row.name}" with {ringsOnly[index].cars} cars`
+				)
+			end
+		end
+
+		-- A city with no businesses and no ownership still reads alive by day (a fresh server).
+		for _, row in LifePlan.poseReport({ phase = "day" }) do
+			assert(row.peds >= 3, `a demand-free city leaves "{row.name}" with {row.peds} people`)
+		end
+
+		-- Night is a third of the crowd: quieter, but every pose still reads (clustered, see the
+		-- next test), never an empty street.
+		for _, row in LifePlan.poseReport({ phase = "night", facts = FIXTURE }) do
+			assert(row.peds >= 4, `night pose "{row.name}" expects {row.peds} people`)
+			assert(row.cars >= 2, `night pose "{row.name}" expects {row.cars} cars`)
+		end
+
+		-- Determinism: the density report is a pure function of (plan, seed, phase, facts).
+		local again = LifePlan.poseReport({ phase = "day", facts = FIXTURE })
+		for index, row in day do
+			assert(row.peds == again[index].peds, `pose "{row.name}" peds are not reproducible`)
+			assert(row.cars == again[index].cars, `pose "{row.name}" cars are not reproducible`)
+		end
+	end)
+
+	t:test("night clusters the crowd on the lit rings instead of scattering it", function()
+		local dayWeights = LifePlan.demandWeights(FIXTURE, "day")
+		local nightWeights = LifePlan.demandWeights(FIXTURE, "night")
+
+		assert(#dayWeights.weights == 48, "the day weight table is not per ring")
+		assert(#nightWeights.weights == 48, "the night weight table is not per ring")
+		assert(nightWeights.total < dayWeights.total, "night weighs as much demand as day")
+		-- 4 park rings + 4 owned-business rings (B11 and B21/B22/B33 collapse to 4 rings).
+		assert(#nightWeights.lit == 8, `{#nightWeights.lit} lit rings, expected 8`)
+
+		local dayLit: { [number]: boolean } = {}
+		for _, index in dayWeights.lit do
+			dayLit[index] = true
+		end
+		local nightLit: { [number]: boolean } = {}
+		for _, index in nightWeights.lit do
+			nightLit[index] = true
+		end
+
+		-- Ambience shops are lit by day and dark after hours, so they must not be on the night list.
+		for _, index in FIXTURE.ambience do
+			assert(nightLit[index] ~= true, `ambience ring {index} is counted as lit at night`)
+			assert(dayLit[index] == true, `ambience ring {index} is not lit by day`)
+			assert(
+				dayWeights.weights[index] > dayWeights.weights[7],
+				"an ambience ring carries no more demand than an empty one by day"
+			)
+		end
+
+		local peak = 320 + 6 * 5
+		local dayCounts =
+			LifePlan.expectedCounts(LifePlan.peoplePool(peak, "day"), dayWeights.weights)
+		local nightCounts =
+			LifePlan.expectedCounts(LifePlan.peoplePool(peak, "night"), nightWeights.weights)
+
+		type Summary = {
+			lit: number,
+			dark: number,
+			busyRings: number,
+			max: number,
+			darkMax: number,
+		}
+		local function summarise(counts: { number }, litOf: { [number]: boolean }): Summary
+			local summary: Summary = { lit = 0, dark = 0, busyRings = 0, max = 0, darkMax = 0 }
+			for index, value in counts do
+				if litOf[index] == true then
+					summary.lit += value
+					summary.max = math.max(summary.max, value)
+				else
+					summary.dark += value
+					summary.darkMax = math.max(summary.darkMax, value)
+				end
+				if value >= 0.5 then
+					summary.busyRings += 1
+				end
+			end
+			return summary
+		end
+
+		local daySummary = summarise(dayCounts, dayLit)
+		local nightSummary = summarise(nightCounts, nightLit)
+
+		-- Day spreads the crowd: every one of the 48 rings carries walkers.
+		assert(daySummary.busyRings >= 40, `only {daySummary.busyRings} rings carry walkers by day`)
+		-- Night clusters: most rings go quiet, a handful carry the whole crowd.
+		assert(
+			nightSummary.busyRings <= 16,
+			`{nightSummary.busyRings} rings still carry night walkers, expected <= 16`
+		)
+		assert(
+			nightSummary.busyRings < daySummary.busyRings / 2,
+			"night is as spread out as the daytime crowd"
+		)
+
+		-- >= 75% of the night crowd stands on the lit rings (the rest are the odd late straggler).
+		local litShare = nightSummary.lit / (nightSummary.lit + nightSummary.dark)
+		assert(litShare >= 0.75, `only {litShare * 100}% of the night crowd is on lit rings`)
+		local dayLitShare = daySummary.lit / (daySummary.lit + daySummary.dark)
+		assert(
+			nightSummary.lit / (nightSummary.lit + nightSummary.dark) > dayLitShare,
+			"night is no more clustered than day"
+		)
+
+		-- A lit ring is a visible cluster (a dozen walkers under the shop windows), a dark ring is
+		-- nearly empty: >= 6x the crowd on the same length of curb.
+		assert(nightSummary.max >= 12, `the busiest night ring carries only {nightSummary.max}`)
+		assert(
+			nightSummary.darkMax > 0 and nightSummary.max / nightSummary.darkMax >= 6,
+			`a lit ring carries only {nightSummary.max / nightSummary.darkMax}x a dark one`
+		)
+		-- And day/night of the same ring: a dark ring loses most of its crowd, a lit one keeps it.
+		local busiest = 0
+		for index, value in nightCounts do
+			if value == nightSummary.max then
+				busiest = index
+			end
+		end
+		assert(
+			nightCounts[busiest] > 0 and dayCounts[busiest] > nightCounts[busiest],
+			"the busiest night ring is not quieter than by day"
+		)
+		assert(
+			nightCounts[busiest] / math.max(dayCounts[busiest], 1) >= 0.3,
+			"the busiest night ring lost more than the phase cut should"
+		)
+
+		-- Guards: nil facts, junk indices, a per-ring shop stack cap, and odd phases.
+		local bare = LifePlan.demandWeights()
+		assert(#bare.lit == 0, "an empty fact set lit something")
+		for _, weight in bare.weights do
+			assert(weight == bare.weights[1], "an empty fact set is not uniform")
+		end
+		assert(math.abs(bare.total - 48) < 1e-9, `an empty day total is {bare.total}`)
+
+		local junk = LifePlan.demandWeights({
+			parks = { 0, 999, -3 },
+			businesses = { 1.7, 48, 48.9 },
+		}, "day")
+		assert(#junk.weights == 48, "junk indices changed the weight table")
+		assert(#junk.lit == 2, `junk facts lit {#junk.lit} rings, expected 2 (1 and 48)`)
+		assert(junk.lit[1] == 1 and junk.lit[2] == 48, "the floor of a valid index was dropped")
+		for _, weight in junk.weights do
+			assert(weight >= 1, "a junk fact reduced a ring's weight")
+		end
+
+		-- Ten businesses on one ring stack up to the cap, not without a limit: the ring is worth the
+		-- same as a 3-shop ring (the cap) and more than a 1-shop ring.
+		local function shopRingWeight(count: number): number
+			local list: { number } = table.create(count, ring(2, 2))
+			return LifePlan.demandWeights({ businesses = list }, "day").weights[ring(2, 2)]
+		end
+		assert(
+			shopRingWeight(10) == shopRingWeight(3),
+			"the shop stack is not capped at three shops"
+		)
+		assert(
+			shopRingWeight(10) > shopRingWeight(1),
+			"three shops on one ring add no more demand than one"
+		)
+
+		-- No ring may carry more walkers than its 2-stud sidewalk can hold side by side (~6 studs of
+		-- curb per citizen). Without this the 3-shop block measured 58 walkers, one every 3.7 studs.
+		for index, value in dayCounts do
+			assert(
+				value * 6 <= 216 + 1,
+				`ring {index} carries {value} walkers, more than 216 studs of curb can hold`
+			)
+		end
+
+		assert(#LifePlan.demandWeights(FIXTURE, "closed").lit == #nightWeights.lit, "closed hours")
+		assert(
+			LifePlan.demandWeights(FIXTURE, "nonsense").total == dayWeights.total,
+			"an unknown phase is not the day spread"
+		)
+
+		-- expectedCounts is the float sibling of allocate: it always sums to the total.
+		local sum = 0
+		for _, value in nightCounts do
+			sum += value
+		end
+		assert(
+			math.abs(sum - LifePlan.peoplePool(peak, "night")) < 1e-6,
+			`night expectation sums to {sum}`
+		)
 	end)
 end

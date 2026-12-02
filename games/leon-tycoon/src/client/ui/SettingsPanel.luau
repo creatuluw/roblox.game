@@ -47,6 +47,15 @@ local space = Theme.Space
 local radius = Theme.Radius
 local TAP = Theme.Touch
 
+-- ── TYPOGRAPHY (round-04) ────────────────────────────────────────────────────────────────────────
+-- BuilderSans for every word, RobotoMono for every readout (the mix percentages and the camera's
+-- stud/pitch figures), so a value swapping 55% -> 56% does not shift the whole row sideways.
+local fonts = Theme.fonts
+local FONT_LABEL = fonts.sans(Enum.FontWeight.Medium)
+local FONT_HEADING = fonts.sans(Enum.FontWeight.SemiBold)
+local FONT_STRONG = fonts.sans(Enum.FontWeight.Bold)
+local FONT_NUMBER = fonts.mono(Enum.FontWeight.SemiBold)
+
 local SCREEN_PADDING = 16
 local HEADER_H = 88
 local LABEL_H = 22
@@ -262,7 +271,7 @@ local function makeLabel(
 	label.Text = value
 	label.TextSize = textSize
 	label.TextColor3 = colour
-	label.Font = Enum.Font.GothamMedium
+	label.FontFace = FONT_LABEL
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Size = UDim2.new(1, 0, 0, height)
@@ -284,7 +293,7 @@ local function makeButton(
 	button.Name = name
 	button.Text = value
 	button.TextSize = text.body
-	button.Font = Enum.Font.GothamBold
+	button.FontFace = FONT_STRONG
 	button.TextColor3 = textColour or colours.ink
 	button.BackgroundColor3 = background
 	button.BorderSizePixel = 0
@@ -313,7 +322,7 @@ local function makeSection(parent: Instance, name: string, order: number, headin
 	stack(section, "Rows", space.sm)
 
 	local title = makeLabel(section, "Heading", heading, text.chip, colours.slate, 0, 20)
-	title.Font = Enum.Font.GothamBold
+	title.FontFace = FONT_HEADING
 	return section
 end
 
@@ -345,7 +354,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	entry.Name = "SettingsButton"
 	entry.Text = "Settings"
 	entry.TextSize = text.chip
-	entry.Font = Enum.Font.GothamBold
+	entry.FontFace = FONT_HEADING
 	entry.TextColor3 = colours.cream
 	entry.BackgroundColor3 = colours.slate
 	entry.BorderSizePixel = 0
@@ -401,7 +410,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	titleLabel.BackgroundTransparency = 1
 	titleLabel.Text = "Settings"
 	titleLabel.TextSize = text.heading
-	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.FontFace = FONT_STRONG
 	titleLabel.TextColor3 = colours.ink
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	titleLabel.Position = UDim2.fromOffset(SCREEN_PADDING, 8)
@@ -414,7 +423,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	subtitleLabel.BackgroundTransparency = 1
 	subtitleLabel.Text = "Sound mix and camera"
 	subtitleLabel.TextSize = text.chip
-	subtitleLabel.Font = Enum.Font.GothamMedium
+	subtitleLabel.FontFace = FONT_LABEL
 	subtitleLabel.TextColor3 = colours.slate
 	subtitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	subtitleLabel.Position = UDim2.fromOffset(SCREEN_PADDING, 42)
@@ -426,7 +435,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	closeButton.Name = "Close"
 	closeButton.Text = "X"
 	closeButton.TextSize = text.body
-	closeButton.Font = Enum.Font.GothamBold
+	closeButton.FontFace = FONT_STRONG
 	closeButton.TextColor3 = colours.cream
 	closeButton.BackgroundColor3 = colours.brick
 	closeButton.BorderSizePixel = 0
@@ -474,12 +483,12 @@ function SettingsPanel.build(deps: Deps): PanelApi
 		row.Parent = mixSection
 
 		local label = makeLabel(row, "Name", name, text.body, colours.ink, 0, LABEL_H)
-		label.Font = Enum.Font.GothamBold
+		label.FontFace = FONT_HEADING
 		label.Size = UDim2.new(0.5, 0, 0, LABEL_H)
 		label.Position = UDim2.fromOffset(0, 0)
 
 		local valueLabel = makeLabel(row, "Value", "0%", text.body, colours.ink, 0, LABEL_H)
-		valueLabel.Font = Enum.Font.GothamBold
+		valueLabel.FontFace = FONT_NUMBER
 		valueLabel.TextXAlignment = Enum.TextXAlignment.Right
 		valueLabel.AnchorPoint = Vector2.new(1, 0)
 		valueLabel.Position = UDim2.fromScale(1, 0)
@@ -590,7 +599,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	mixNote.TextWrapped = true
 
 	local resetMixButton = makeButton(mixFooter, "ResetMix", "Reset", colours.cream, 0, TAP)
-	resetMixButton.Font = Enum.Font.GothamBold
+	resetMixButton.FontFace = FONT_STRONG
 	resetMixButton.AnchorPoint = Vector2.new(1, 0)
 	resetMixButton.Position = UDim2.fromScale(1, 0)
 	resetMixButton.Size = UDim2.fromOffset(100, TAP)
@@ -609,7 +618,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 
 	local cameraLabel =
 		makeLabel(cameraRow, "Camera", "orbit camera", text.body, colours.ink, 0, TAP)
-	cameraLabel.Font = Enum.Font.GothamBold
+	cameraLabel.FontFace = FONT_NUMBER
 	cameraLabel.Size = UDim2.new(1, -108, 1, 0)
 
 	local cameraDetail = makeLabel(
@@ -627,7 +636,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	local resetCameraButton: TextButton? = nil
 	if deps.onResetCamera ~= nil then
 		local button = makeButton(cameraRow, "ResetCamera", "Reset", colours.cream, 0, TAP)
-		button.Font = Enum.Font.GothamBold
+		button.FontFace = FONT_STRONG
 		button.AnchorPoint = Vector2.new(1, 0)
 		button.Position = UDim2.fromScale(1, 0)
 		button.Size = UDim2.fromOffset(100, TAP)

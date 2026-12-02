@@ -88,6 +88,56 @@ return function(t, m)
 		end
 	end)
 
+	-- ── Theme typography (round-04, one-swap fonts) ─────────────────────────────────────────────
+
+	t:test(
+		"theme fonts are two swap-point families: BuilderSans for words, RobotoMono for numbers",
+		function()
+			local fonts = Theme.fonts
+			assert(type(fonts) == "table", "Theme.fonts is missing - the UI has no type system")
+			assert(type(fonts.FAMILIES) == "table", "Theme.fonts.FAMILIES is missing")
+			-- The ONE-SWAP contract: swapping in real Inter later is editing these two strings.
+			assert(
+				string.find(fonts.FAMILIES.sans, "fonts/families/") ~= nil,
+				`sans family is not a bundled font family: {fonts.FAMILIES.sans}`
+			)
+			assert(
+				string.find(fonts.FAMILIES.mono, "fonts/families/") ~= nil,
+				`mono family is not a bundled font family: {fonts.FAMILIES.mono}`
+			)
+			assert(
+				string.find(fonts.FAMILIES.sans, "BuilderSans") ~= nil,
+				`the sans face is {fonts.FAMILIES.sans}, expected BuilderSans (interim Inter)`
+			)
+			assert(
+				string.find(fonts.FAMILIES.mono, "RobotoMono") ~= nil,
+				`the mono face is {fonts.FAMILIES.mono}, expected RobotoMono (all numbers)`
+			)
+			assert(fonts.FAMILIES.sans ~= fonts.FAMILIES.mono, "sans and mono are the same family")
+			-- Load-time purity: the makers are closures, so this module loads headless (no Font.new at
+			-- load). The spec must never call them - Lune has no Font datatype.
+			assert(type(fonts.sans) == "function", "fonts.sans is not callable")
+			assert(type(fonts.mono) == "function", "fonts.mono is not callable")
+		end
+	)
+
+	t:test("client theme and server signage name the SAME two families", function()
+		-- Theme is loaded headless (it cannot require Game modules), so the two constants live in
+		-- two files. This test is the guard: a swap that lands in one place and not the other fails
+		-- here instead of shipping a HUD in BuilderSans and street plates in something else.
+		local WorldGenPlan = m["game/WorldGenPlan"]
+		local signage = WorldGenPlan.SIGNAGE_FONTS
+		assert(signage ~= nil, "WorldGenPlan.SIGNAGE_FONTS is missing")
+		assert(
+			signage.sans == Theme.fonts.FAMILIES.sans,
+			`signage sans ({signage.sans}) != theme sans ({Theme.fonts.FAMILIES.sans})`
+		)
+		assert(
+			signage.mono == Theme.fonts.FAMILIES.mono,
+			`signage mono ({signage.mono}) != theme mono ({Theme.fonts.FAMILIES.mono})`
+		)
+	end)
+
 	-- ── Hud.clock (round-00 HUD bugs) ──────────────────────────────────────────────────────────
 
 	t:test("clock face is text-only ASCII for every phase", function()

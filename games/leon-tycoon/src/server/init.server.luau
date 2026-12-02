@@ -17,6 +17,8 @@ local ORDER = {
 	"CityLife",
 	"LightingSystem",
 	"PlazaSystem",
+	"AuctionSystem",
+	"LeaderboardSystem",
 	"AnalyticsSystem",
 	"AudioSystem",
 }

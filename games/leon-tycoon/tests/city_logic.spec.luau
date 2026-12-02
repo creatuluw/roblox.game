@@ -613,4 +613,251 @@ return function(t, m)
 		assert(CityLogic.blockOfSlab("B34:S25") == "B34", "blockOfSlab did not return B34")
 		assert(CityLogic.blockOfSlab("nonsense") == nil, "blockOfSlab accepted garbage")
 	end)
+
+	-- ── round-04: the un-owned world tint (the <= 0.35 saturation contract) ──────────────────────
+
+	--- Every district tint a world surface can wear: the outline/star tint of the 5 districts, the
+	--- street-level kerb band, the in-block lot-line edge colour, and the park green.
+	local function districtTints(): { { label: string, rgb: { r: number, g: number, b: number } } }
+		local list: { { label: string, rgb: { r: number, g: number, b: number } } } = {}
+		for _, id in CityLogic.districtOrder() do
+			local theme = CityLogic.districtTheme(id)
+			assert(theme ~= nil, `district "{id}" has no theme`)
+			table.insert(list, { label = `{id} outline`, rgb = CityLogic.districtOutlineColor(id) })
+			table.insert(list, { label = `{id} kerb`, rgb = CityLogic.districtKerbColor(id) })
+			table.insert(list, { label = `{id} lot line`, rgb = theme.edgeColor })
+		end
+		table.insert(list, { label = "park green", rgb = CityLogic.PALETTE.parkGreen })
+		return list
+	end
+
+	--- The 8 owner colours, reached through 8 consecutive userIds (the palette's index walks one slot
+	--- per consecutive id, asserted above).
+	local function ownerTints(): { { label: string, rgb: { r: number, g: number, b: number } } }
+		local list: { { label: string, rgb: { r: number, g: number, b: number } } } = {}
+		for userId = 1000, 1000 + CityLogic.ownerColorCount() - 1 do
+			table.insert(list, { label = `owner {userId}`, rgb = CityLogic.ownerColor(userId) })
+		end
+		return list
+	end
+
+	t:test("un-owned surfaces are muted to <= 0.35 saturation, brightness preserved", function()
+		-- round-03b critic: the un-owned carpets measured 0.47-0.70 saturation against a <= 0.35
+		-- target. The tint is a real blend towards the grey of its own luminance, so both halves of
+		-- the claim are checked here: chroma down, brightness unchanged.
+		for _, case in districtTints() do
+			local before = case.rgb
+			local after = CityLogic.unownedWorldTint(before)
+			checkRgb(after, `unownedWorldTint({case.label})`)
+			local s = CityLogic.saturation(after)
+			assert(s <= 0.35, `{case.label} muted to saturation {s}, above the 0.35 target`)
+			-- Brightness is preserved: the district still sits at its own value in the street, it
+			-- just stops carrying chroma.
+			local shift = math.abs(CityLogic.luminance(after) - CityLogic.luminance(before))
+			assert(shift <= 2, `{case.label} luminance moved {shift} while muting (expected <= 2)`)
+			-- No overshoot: a tint that HAD chroma keeps as much as the target allows, so the
+			-- districts stay distinguishable instead of collapsing to the same grey.
+			if CityLogic.saturation(before) > 0.35 then
+				assert(
+					s >= 0.30,
+					`{case.label} muted all the way to {s} instead of stopping at the 0.35 target`
+				)
+			end
+			-- Idempotent: a second pass (every repaint, every reconcile) cannot wash it out further.
+			assert(
+				sameRgb(after, CityLogic.unownedWorldTint(after)),
+				`unownedWorldTint({case.label}) is not idempotent`
+			)
+		end
+
+		-- Muting an owner colour is not the paint rule, but the function has to stay total: it is
+		-- total, monotone in saturation, and never returns an out-of-range channel.
+		for _, case in ownerTints() do
+			local after = CityLogic.unownedWorldTint(case.rgb)
+			checkRgb(after, `unownedWorldTint({case.label})`)
+			assert(
+				CityLogic.saturation(after) <= 0.35,
+				`{case.label} muted to {CityLogic.saturation(after)}, above 0.35`
+			)
+			assert(
+				CityLogic.saturation(after) < CityLogic.saturation(case.rgb),
+				`{case.label} was not muted at all`
+			)
+		end
+	end)
+
+	t:test("the composited un-owned carpet reads <= 0.35 over the asphalt road", function()
+		-- The critic measured the colour a PLAYER SEES, and the carpet strips are 25% transparent
+		-- (WorldGenPlan CARPET_TRANSPARENCY): 75% tint over the road. The floor has to hold on the
+		-- composite, not on the Part.Color property. Owned strips are checked the other way round:
+		-- an owner colour has to survive the same 25% and still shout.
+		local asphalt = CityLogic.PALETTE.asphalt
+		for _, case in districtTints() do
+			local muted = CityLogic.composite(CityLogic.unownedWorldTint(case.rgb), asphalt, 0.75)
+			checkRgb(muted, `{case.label} carpet`)
+			local s = CityLogic.saturation(muted)
+			assert(s <= 0.35, `{case.label} carpet composites to saturation {s}, above 0.35`)
+		end
+		for _, case in ownerTints() do
+			local owned = CityLogic.composite(case.rgb, asphalt, 0.75)
+			local s = CityLogic.saturation(owned)
+			assert(
+				s >= 0.5,
+				`{case.label} carpet composites to only {s} saturation — ownership faded`
+			)
+		end
+		-- The two ends are separated, which is the whole point: on the same asphalt an empty road
+		-- and a bought one must not measure the same chroma.
+		local empty = CityLogic.saturation(
+			CityLogic.composite(CityLogic.unownedWorldTint(CityLogic.PALETTE.brass), asphalt, 0.75)
+		)
+		local bought =
+			CityLogic.saturation(CityLogic.composite(CityLogic.ownerColor(1000), asphalt, 0.75))
+		assert(
+			bought - empty >= 0.2,
+			`owned vs empty carpet differ by only {bought - empty} saturation`
+		)
+	end)
+
+	t:test("the map legend and the outline plates keep the saturated tints", function()
+		-- Requirement of the round-02/03 fix: the WORLD mutes un-owned land, the MAP (and the aerial
+		-- outline plates) keep the vivid district read. The muting must therefore live in a separate
+		-- function, never inside the accessors the map and the plates call.
+		for _, id in CityLogic.districtOrder() do
+			local edge = CityLogic.districtOutlineColor(id)
+			checkRgb(edge, `{id} legend tint`)
+			assert(
+				CityLogic.saturation(edge) >= 0.4,
+				`{id} legend tint is {CityLogic.saturation(edge)}, no longer saturated`
+			)
+		end
+		for row = 1, CityLogic.BLOCKS_H do
+			for col = 1, CityLogic.BLOCKS_W do
+				local plate = CityLogic.blockOutlineColor(row, col)
+				assert(
+					CityLogic.saturation(plate) >= 0.4,
+					`plate ({row}, {col}) is {CityLogic.saturation(plate)}, no longer saturated`
+				)
+			end
+		end
+		for _, case in ownerTints() do
+			local s = CityLogic.saturation(case.rgb)
+			assert(s >= 0.68, `{case.label} is only {s} saturation — the ownership palette faded`)
+			-- The hex the map legend prints is derived from the untouched colour, so it must still
+			-- be the palette's own value: muting may never reach the accessor behind it.
+			assert(
+				CityLogic.saturation(CityLogic.ownerColor(1000)) >= 0.68,
+				"ownerColor returns a muted colour"
+			)
+		end
+	end)
+
+	t:test("live tallies count the city from one ownership map", function()
+		-- Round-04: the map header printed "1 yours - 1 business" over four owned blocks because the
+		-- counts came from a client cache. The payload's tallies are computed from the registry, and
+		-- this is the pure arithmetic behind them.
+		local empty = CityLogic.cityTallies({}, 7, {})
+		assert(empty.total == 48, `total is {empty.total}, expected 48`)
+		assert(
+			empty.owned == 0 and empty.yours == 0 and empty.rivals == 0,
+			"an empty city is owned"
+		)
+		assert(empty.parks == 4, `parks is {empty.parks}, expected the 2x2 park = 4 blocks`)
+		assert(empty.forSale == 44, `forSale is {empty.forSale}, expected 48 - 4 park blocks`)
+		assert(empty.businesses == 0, "an empty city has businesses")
+
+		local owners = { B11 = 7, B12 = 7, B13 = 9, B21 = 9 }
+		local tallies =
+			CityLogic.cityTallies(owners, 7, { "B11:S11", "B11:S12", "B13:S21", "B99:S11", "junk" })
+		assert(tallies.owned == 4, `owned is {tallies.owned}, expected 4`)
+		assert(tallies.yours == 2, `yours is {tallies.yours}, expected 2 (B11, B12)`)
+		assert(tallies.rivals == 2, `rivals is {tallies.rivals}, expected 2 (B13, B21)`)
+		assert(tallies.forSale == 40, `forSale is {tallies.forSale}, expected 48 - 4 - 4`)
+		assert(
+			tallies.businesses == 2,
+			`businesses is {tallies.businesses}, expected 2 blocks (B11, B13), junk ids skipped`
+		)
+
+		-- Malformed block ids never inflate the counts (a QA typo must not create a block).
+		local junkOwners = CityLogic.cityTallies({ nonsense = 1, B99 = 1, [""] = 1 }, 1, nil)
+		assert(junkOwners.owned == 0, `owned is {junkOwners.owned} from junk block ids`)
+		assert(junkOwners.forSale == 44, `forSale is {junkOwners.forSale} from junk block ids`)
+
+		-- No local userId: nobody is "you", everyone else is still a rival.
+		local anon = CityLogic.cityTallies(owners, nil, nil)
+		assert(anon.yours == 0, `yours is {anon.yours} without a local player`)
+		assert(anon.rivals == 4, `rivals is {anon.rivals} without a local player`)
+
+		-- A registry that somehow holds park land cannot produce a negative "for sale".
+		local parkOwned = CityLogic.cityTallies({ B34 = 1 }, 1, {})
+		assert(parkOwned.owned == 1, `owned is {parkOwned.owned}, expected the park block`)
+		assert(parkOwned.forSale == 43, `forSale is {parkOwned.forSale}, expected 48 - 1 - 4`)
+	end)
+
+	t:test("carpet street names are sized for a >= 1.5-stud cap height", function()
+		-- Round-03b: street names on the carpets still could not be transcribed from the street. The
+		-- renderer owns the FONT (WorldGenPlan.SIGNAGE_FONTS); the SIZE is contract here, and
+		-- CitySystem enforces it at runtime by clamping each label's text size to this window.
+		local spec = CityLogic.CARPET_NAME
+		assert(
+			spec.capHeightStuds >= 1.5,
+			`cap height contract is {spec.capHeightStuds}, below 1.5`
+		)
+		assert(spec.capRatio > 0 and spec.capRatio < 1, `capRatio is {spec.capRatio}`)
+		assert(
+			spec.bandStuds == 2.5,
+			`band is {spec.bandStuds} studs, expected the 2.5-stud carpet strip width`
+		)
+		assert(
+			spec.minPixelsPerStud == 72,
+			`floor is at {spec.minPixelsPerStud} px/stud, expected 72`
+		)
+		assert(spec.inkFill > 0 and spec.inkFill <= 1, `inkFill is {spec.inkFill}`)
+
+		-- The derived floor is the number the renderer must draw at.
+		assert(
+			spec.minFontPixels
+				== CityLogic.signageFontPixels(spec.capHeightStuds, spec.minPixelsPerStud),
+			"minFontPixels disagrees with the cap-height formula"
+		)
+		assert(spec.minFontPixels >= 150, `floor is {spec.minFontPixels} px, expected >= 150`)
+		local capAtFloor = CityLogic.signageCapHeightStuds(
+			spec.minFontPixels,
+			spec.minPixelsPerStud,
+			spec.capRatio
+		)
+		assert(capAtFloor >= 1.5, `caps at the floor font measure {capAtFloor} studs, below 1.5`)
+		assert(
+			capAtFloor <= 1.55,
+			`caps at the floor font measure {capAtFloor} studs — overshooting`
+		)
+
+		-- The window has to FIT: a floor above the ink box would clip the name instead of reading it.
+		local minPixels, maxPixels =
+			CityLogic.carpetNameFontPixels(spec.minPixelsPerStud, spec.bandStuds)
+		assert(minPixels == spec.minFontPixels, `carpetNameFontPixels min is {minPixels}`)
+		assert(
+			maxPixels >= minPixels,
+			`font window is empty: min {minPixels} > max {maxPixels} on a {spec.bandStuds}-stud band`
+		)
+		local boxPixels = math.floor(spec.bandStuds * spec.minPixelsPerStud * spec.inkFill + 0.5)
+		assert(maxPixels == boxPixels, `max is {maxPixels}, expected the {boxPixels}-px ink box`)
+
+		-- A narrower band clamps instead of producing an impossible window (never a crash, never a
+		-- negative max) — the strips are 2.5 studs, but a future kerb label may not be.
+		local narrowMin, narrowMax = CityLogic.carpetNameFontPixels(spec.minPixelsPerStud, 1)
+		assert(narrowMin == narrowMax, `narrow band gave min {narrowMin} / max {narrowMax}`)
+		assert(narrowMax > 0, "a narrow band produced a zero text size")
+
+		-- The formula is proportional in the face's resolution (a lower-res face needs less px for
+		-- the same physical cap height) and round-trips through both directions.
+		local halfRes = CityLogic.signageFontPixels(spec.capHeightStuds, spec.minPixelsPerStud / 2)
+		assert(halfRes * 2 >= spec.minFontPixels, "the font floor does not scale with px/stud")
+		local roundTrip = CityLogic.signageCapHeightStuds(CityLogic.signageFontPixels(1.8, 96), 96)
+		assert(roundTrip >= 1.8 and roundTrip < 1.9, `1.8-stud caps round-tripped to {roundTrip}`)
+		assert(
+			not pcall(CityLogic.signageCapHeightStuds, 100, 0),
+			"a zero px/stud face was accepted"
+		)
+	end)
 end

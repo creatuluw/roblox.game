@@ -51,6 +51,15 @@ local space = Theme.Space
 local radius = Theme.Radius
 local TAP = Theme.Touch
 
+-- ── TYPOGRAPHY (round-04) ────────────────────────────────────────────────────────────────────────
+-- BuilderSans for names/captions/legends, RobotoMono for slab prices and the ★/price figures in the
+-- detail card — a map is a table of numbers, so its numbers get the fixed-width face.
+local fonts = Theme.fonts
+local FONT_LABEL = fonts.sans(Enum.FontWeight.Medium)
+local FONT_HEADING = fonts.sans(Enum.FontWeight.SemiBold)
+local FONT_STRONG = fonts.sans(Enum.FontWeight.Bold)
+local FONT_NUMBER = fonts.mono(Enum.FontWeight.SemiBold)
+
 -- ── Layout ──────────────────────────────────────────────────────────────────────────────────
 
 local HEADER_H = 76
@@ -109,6 +118,10 @@ export type MapApi = {
 	refresh: () -> (),
 	-- Select one block (nil clears the selection) — QA / hud entry points.
 	select: (blockId: string?) -> (),
+	-- QA evidence hook (round-04): select a block through the SAME paint the click path uses and
+	-- return the detail-card text + header subtitle now on screen, so a reviewer without a mouse can
+	-- judge "block detail on click". Returns the placeholder text for an unknown block.
+	qaSelect: (blockId: string) -> string,
 }
 
 type Tile = {
@@ -175,7 +188,7 @@ local function label(
 	element.Text = contents
 	element.TextSize = size
 	element.TextColor3 = colour
-	element.Font = Enum.Font.GothamMedium
+	element.FontFace = FONT_LABEL
 	element.TextXAlignment = Enum.TextXAlignment.Left
 	element.TextYAlignment = Enum.TextYAlignment.Center
 	element.ZIndex = zAbove(parent)
@@ -194,7 +207,7 @@ local function button(
 	tap.Name = name
 	tap.Text = contents
 	tap.TextSize = text.body
-	tap.Font = Enum.Font.GothamBold
+	tap.FontFace = FONT_STRONG
 	tap.TextColor3 = colours.ink
 	tap.BackgroundColor3 = background
 	tap.BorderSizePixel = 0
@@ -485,11 +498,12 @@ function CityMap.build(deps: Deps): MapApi
 	local HEADER_TEXT_INSET = TAP + space.xl * 2 + BOARDS_CHIP_W + space.sm
 
 	local title = label(header, "Title", "City Map", text.heading, colours.ink)
-	title.Font = Enum.Font.GothamBold
+	title.FontFace = FONT_HEADING
 	title.Position = UDim2.fromOffset(space.xl, space.sm)
 	title.Size = UDim2.new(1, -HEADER_TEXT_INSET, 0, 28)
 
 	local subtitle = label(header, "Subtitle", "", text.chip, colours.slate)
+	subtitle.FontFace = FONT_NUMBER
 	subtitle.Position = UDim2.fromOffset(space.xl, 38)
 	subtitle.Size = UDim2.new(1, -HEADER_TEXT_INSET, 0, 22)
 	subtitle.TextTruncate = Enum.TextTruncate.AtEnd
@@ -617,11 +631,12 @@ function CityMap.build(deps: Deps): MapApi
 	swatchDot.Visible = false
 
 	local detailTitle = label(detail, "Title", "", text.body, colours.ink)
-	detailTitle.Font = Enum.Font.GothamBold
+	detailTitle.FontFace = FONT_STRONG
 	detailTitle.Position = UDim2.fromOffset(space.lg + 44 + space.md, space.md)
 	detailTitle.Size = UDim2.new(1, -(space.lg * 2 + 44 + space.md), 0, 26)
 
 	local detailMeta = label(detail, "Meta", "", text.chip, colours.ink)
+	detailMeta.FontFace = FONT_NUMBER
 	detailMeta.Position = UDim2.fromOffset(space.lg + 44 + space.md, space.md + 26)
 	detailMeta.Size = UDim2.new(1, -(space.lg * 2 + 44 + space.md), 0, 22)
 	detailMeta.TextTruncate = Enum.TextTruncate.AtEnd
@@ -659,11 +674,12 @@ function CityMap.build(deps: Deps): MapApi
 	outline(legend, colours.slate, 1)
 
 	local keyTitle = label(legend, "KeyTitle", "KEY", text.chip, colours.ink)
-	keyTitle.Font = Enum.Font.GothamBold
+	keyTitle.FontFace = FONT_HEADING
 	keyTitle.Position = UDim2.fromOffset(space.md, 2)
 	keyTitle.Size = UDim2.fromOffset(40, KEY_TITLE_H - 2)
 
 	local keyCaption = label(legend, "Caption", "", text.chip, colours.slate)
+	keyCaption.FontFace = FONT_NUMBER
 	keyCaption.Position = UDim2.fromOffset(space.md + 40, 2)
 	keyCaption.Size = UDim2.new(1, -(space.md * 2 + 40), 0, KEY_TITLE_H - 2)
 	keyCaption.TextXAlignment = Enum.TextXAlignment.Right
@@ -696,6 +712,7 @@ function CityMap.build(deps: Deps): MapApi
 		rowText.TextTruncate = Enum.TextTruncate.AtEnd
 
 		local priceText = label(row, "Price", "", text.chip, colours.slate)
+		priceText.FontFace = FONT_NUMBER
 		priceText.Position = UDim2.new(1, -KEY_PRICE_W, 0, 0)
 		priceText.Size = UDim2.fromOffset(KEY_PRICE_W, KEY_ROW_H)
 		priceText.TextXAlignment = Enum.TextXAlignment.Right
@@ -978,6 +995,14 @@ function CityMap.build(deps: Deps): MapApi
 
 	function api.select(blockId: string?): ()
 		selectBlock(blockId)
+	end
+
+	--- One line of everything the map now says about a block: the detail card's three lines plus
+	--- the header counts, read back from the LiveText the paint just wrote (never recomputed here,
+	--- so the QA string cannot disagree with the pixels).
+	function api.qaSelect(blockId: string): string
+		selectBlock(blockId)
+		return `{detailTitle.Text} | {detailMeta.Text} | {detailStatus.Text} | header: {subtitle.Text}`
 	end
 
 	paint()

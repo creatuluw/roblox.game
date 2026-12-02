@@ -49,6 +49,17 @@ local space = Theme.Space
 local radius = Theme.Radius
 local TAP = Theme.Touch
 
+-- ── TYPOGRAPHY (round-04) ────────────────────────────────────────────────────────────────────────
+-- One font decision per ROLE, taken here so no call site names a family or weight. BuilderSans for
+-- every word; RobotoMono (fixed-width digits) for every amount, so ledger columns line up and the
+-- price readout does not jitter while a slider drags. Swapping in real Inter later = Theme.fonts.
+local fonts = Theme.fonts
+local FONT_LABEL = fonts.sans(Enum.FontWeight.Medium)
+local FONT_HEADING = fonts.sans(Enum.FontWeight.SemiBold)
+local FONT_STRONG = fonts.sans(Enum.FontWeight.Bold)
+local FONT_NUMBER = fonts.mono(Enum.FontWeight.SemiBold)
+local FONT_NUMBER_STRONG = fonts.mono(Enum.FontWeight.Bold)
+
 local SCREEN_PADDING = 16
 local HEADER_HEIGHT = 88
 local ROW_HEIGHT = TAP
@@ -184,7 +195,7 @@ local function makeLabel(
 	label.Text = value
 	label.TextSize = textSize
 	label.TextColor3 = colour
-	label.Font = Enum.Font.GothamMedium
+	label.FontFace = FONT_LABEL
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Size = UDim2.new(1, 0, 0, height)
@@ -206,7 +217,7 @@ local function makeButton(
 	button.Name = name
 	button.Text = value
 	button.TextSize = text.body
-	button.Font = Enum.Font.GothamBold
+	button.FontFace = FONT_STRONG
 	button.TextColor3 = textColour or colours.ink
 	button.BackgroundColor3 = background
 	button.BorderSizePixel = 0
@@ -235,7 +246,7 @@ local function makeSection(parent: Instance, name: string, order: number, headin
 	stack(section, "Rows", space.sm)
 
 	local title = makeLabel(section, "Heading", heading, text.chip, colours.slate, 0, 20)
-	title.Font = Enum.Font.GothamBold
+	title.FontFace = FONT_HEADING
 	return section
 end
 
@@ -300,7 +311,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 	titleLabel.BackgroundTransparency = 1
 	titleLabel.Text = "Business"
 	titleLabel.TextSize = text.heading
-	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.FontFace = FONT_STRONG
 	titleLabel.TextColor3 = colours.ink
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	titleLabel.Position = UDim2.fromOffset(SCREEN_PADDING, 8)
@@ -314,7 +325,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 	subtitleLabel.BackgroundTransparency = 1
 	subtitleLabel.Text = "no business synced yet"
 	subtitleLabel.TextSize = text.chip
-	subtitleLabel.Font = Enum.Font.GothamMedium
+	subtitleLabel.FontFace = FONT_LABEL
 	subtitleLabel.TextColor3 = colours.slate
 	subtitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	subtitleLabel.TextWrapped = false
@@ -328,7 +339,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 	closeButton.Name = "Close"
 	closeButton.Text = "X"
 	closeButton.TextSize = text.body
-	closeButton.Font = Enum.Font.GothamBold
+	closeButton.FontFace = FONT_STRONG
 	closeButton.TextColor3 = colours.cream
 	closeButton.BackgroundColor3 = colours.brick
 	closeButton.BorderSizePixel = 0
@@ -369,10 +380,11 @@ function ManagePanel.build(deps: Deps): PanelApi
 
 	local priceLabel =
 		makeLabel(priceSection, "Price", "Price --", text.heading, colours.ink, 1, 30)
-	priceLabel.Font = Enum.Font.GothamBold
+	priceLabel.FontFace = FONT_NUMBER_STRONG
 
 	local bandLabel =
 		makeLabel(priceSection, "Band", "suggested price", text.chip, colours.slate, 2, 22)
+	bandLabel.FontFace = FONT_LABEL
 
 	local estimateLabel = makeLabel(
 		priceSection,
@@ -385,6 +397,8 @@ function ManagePanel.build(deps: Deps): PanelApi
 	)
 	estimateLabel.TextWrapped = true
 	estimateLabel.TextYAlignment = Enum.TextYAlignment.Top
+	-- "est. day ~ 300 at full stock": a figure line, so mono like the ledger.
+	estimateLabel.FontFace = FONT_NUMBER
 
 	-- Slider: a 56 px tall hit area, a visible 22 px track, a brass suggested-price tick and a
 	-- thumb that follows the multiplier. Drag moves the view only; the request fires on release.
@@ -495,7 +509,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 	-- ══ Staff ═══════════════════════════════════════════════════════════════════════════════════
 	local staffSection = makeSection(body, "StaffSection", 3, "STAFF")
 	local staffLabel = makeLabel(staffSection, "Staff", "Staff --", text.body, colours.ink, 1, 26)
-	staffLabel.Font = Enum.Font.GothamBold
+	staffLabel.FontFace = FONT_NUMBER_STRONG
 	local staffDetail = makeLabel(staffSection, "StaffDetail", "", text.chip, colours.slate, 2, 40)
 	staffDetail.TextWrapped = true
 	staffDetail.TextYAlignment = Enum.TextYAlignment.Top
@@ -524,7 +538,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 	local qualitySection = makeSection(body, "QualitySection", 5, "QUALITY")
 	local qualityLabel =
 		makeLabel(qualitySection, "Quality", "Quality --", text.body, colours.ink, 1, 26)
-	qualityLabel.Font = Enum.Font.GothamBold
+	qualityLabel.FontFace = FONT_HEADING
 	local qualityDetail =
 		makeLabel(qualitySection, "QualityDetail", "", text.chip, colours.slate, 2, 40)
 	qualityDetail.TextWrapped = true
@@ -777,12 +791,15 @@ function ManagePanel.build(deps: Deps): PanelApi
 
 		local head = makeRow(ledgerBox, "Head", 1, 20)
 		local dayHead = makeLabel(head, "Day", "day", text.chip, colours.slate, 1, 20)
+		dayHead.FontFace = FONT_LABEL
 		dayHead.Position = UDim2.fromOffset(26, 0)
 		dayHead.Size = UDim2.fromOffset(84, 20)
 		local revenueHead = makeLabel(head, "Revenue", "revenue", text.chip, colours.slate, 2, 20)
+		revenueHead.FontFace = FONT_LABEL
 		revenueHead.Position = UDim2.fromOffset(114, 0)
 		revenueHead.Size = UDim2.fromOffset(88, 20)
 		local netHead = makeLabel(head, "Net", "net", text.chip, colours.slate, 3, 20)
+		netHead.FontFace = FONT_LABEL
 		netHead.AnchorPoint = Vector2.new(1, 0)
 		netHead.Position = UDim2.fromScale(1, 0)
 		netHead.Size = UDim2.fromOffset(120, 20)
@@ -799,13 +816,15 @@ function ManagePanel.build(deps: Deps): PanelApi
 				elseif model.positive then colours.park
 				else colours.brick
 			local glyph = makeLabel(row, "Glyph", model.glyph, text.chip, tint, 1, 30)
-			glyph.Font = Enum.Font.GothamBold
+			glyph.FontFace = FONT_STRONG
 			glyph.Size = UDim2.fromOffset(22, 30)
 			local day = makeLabel(row, "Day", model.dayText, text.chip, colours.slate, 2, 30)
+			day.FontFace = FONT_NUMBER
 			day.Position = UDim2.fromOffset(26, 0)
 			day.Size = UDim2.fromOffset(84, 30)
 			local revenue =
 				makeLabel(row, "Revenue", model.revenueText, text.chip, colours.slate, 3, 30)
+			revenue.FontFace = FONT_NUMBER
 			revenue.Position = UDim2.fromOffset(114, 0)
 			revenue.Size = UDim2.fromOffset(88, 30)
 			local net = makeLabel(row, "Net", model.netText, text.chip, tint, 4, 30)
@@ -813,7 +832,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 			net.Position = UDim2.fromScale(1, 0)
 			net.Size = UDim2.fromOffset(120, 30)
 			net.TextXAlignment = Enum.TextXAlignment.Right
-			net.Font = Enum.Font.GothamBold
+			net.FontFace = FONT_NUMBER_STRONG
 
 			-- An unknown day is a muted skeleton row, not an error and not a claim.
 			if model.placeholder then

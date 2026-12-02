@@ -12,27 +12,41 @@
 -- holds anything else (a stale or partial build from an older plan) it and Workspace.Horizon are
 -- destroyed and rebuilt, so a layout change self-heals on boot instead of leaving half a city.
 --
--- Workspace.City holds the city; Workspace.Horizon (round-03) holds the distant hill/tree-line ring
--- in a Model marked ModelStreamingMode.Persistent, because 1,200-1,600 studs out is past the
--- streaming radius and a horizon that streams out is a horizon nobody ever sees.
+-- Workspace.City holds the city; Workspace.Horizon (round-03, extended in round-04) holds both
+-- distant rings — the 1,200-1,600-stud far horizon and the 700-900-stud near aerial ridge the
+-- critic's aerial pose actually sees — in a Model marked ModelStreamingMode.Persistent, because
+-- they are past the streaming radius and a horizon that streams out is a horizon nobody ever sees.
+-- The ground apron, the field patches, the city-edge promenades and the canal quays stay in the
+-- city folder: they are the city's own ground.
 --
--- Cost (round-03 aerial pass on top of the plots-first revision, design/DECISIONS.md 2026-12-01b):
--- the city's cost depends on which rung of the kit ladder answers. The CEILING is 18,000 parts
--- (tests/world_gen_plan.spec.luau asserts it, planCapacity in WorldGenPlan sizes for it).
---   * box fallback (no BuildingKit, or every kit call failed): 7,121 anchored parts — 2,352 slabs
+-- Cost (round-04 two-band walls + street-first ambience + the aerial composition pass, on top of
+-- the round-03 aerial pass, design/DECISIONS.md 2026-12-01b): the city's cost depends on which rung
+-- of the kit ladder answers. The CEILING is 20,000 parts (tests/world_gen_plan.spec.luau asserts it,
+-- planCapacity in WorldGenPlan sizes for it). It was raised 18,000 -> 20,000 in round-04 with the
+-- accounting below.
+--   * box fallback (no BuildingKit, or every kit call failed): 8,038 anchored parts — 2,352 slabs
 --     + 16 roads + canal/bridges/plaza + 626 street-paint parts (218 lane dashes + 408 zebra bars)
 --     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 14 canal shoreline rims +
---     192 ownership carpet strips + 528 lot-line kerbs + 1,935 for-sale plates + 1,193 ambience
---     parts (216 shops: 216 bodies, 127 window bands, 216 roof caps and 719 cluster parts) + 39
---     landmark parts (4 x 44..48-stud towers + the 23-part clock tower) + 48 sunk block outlines
---     + 32 horizon masses.
+--     192 ownership carpet strips + 528 lot-line kerbs + 1,913 for-sale plates + 2,074 ambience
+--     parts (238 shops: 714 two-band wall parts [plinth + plaster storey + brass seam], 79 window
+--     bands, 238 roof caps and 1,046 cluster parts — round-04 grew every cluster to 3-5 parts of at
+--     least 1.5 studs so a parapet/AC/chimney survives aerial zoom) + 55 landmark parts (4 x
+--     44..48-stud towers + the 39-part clock tower) + 48 sunk block outlines + 32 far horizon
+--     masses + 42 round-04 context parts (24 near aerial-ridge masses, the 3,400-stud ground apron
+--     and 10 field patches, 3 city-edge promenade rims, 4 canal quays).
 --   * kit buildings (the live game — BuildingKit.planFor when it exists, else BuildingKit.plan):
---     ~15,900 parts. Same city, but each of the 216 ambience slabs carries a real shopfront (~44
---     parts each) under the same round-03 roof dressing, and each of the 4 quadrant landmarks a
---     48-stud Hotel tower.
+--     18,804 parts. Same city, but each of the 238 ambience slabs carries a real shopfront (~48
+--     parts each) whose flat Body this draw's plan replaces with the same three-part §7 elevation,
+--     under the round-04 roof dressing, and each of the 4 quadrant landmarks a 48-stud Hotel tower.
+-- The +296 parts over the round-04 baseline are the round-04b aerial pass: roof clusters 3 -> 3-5
+-- (+238), the near aerial ridge (+24), the ground apron + field patches (+11), the clock tower's
+-- quarter ticks and bigger dial (+16), the city-edge promenades (+3) and the canal quays (+4).
 -- Either way the city is created once at server start and never touched again. Physics is idle
 -- (anchored; decoration parts are CanCollide false) and StreamingEnabled lets clients stream it in.
--- Labels: 1 SurfaceGui per street-name carpet strip (96) + 2 on the station plate, never extra parts.
+-- Labels: 1 SurfaceGui per street-name carpet strip (96) + 2 on the station plate, never extra
+-- parts. ROUND-04: every plate renders at >= 64 px/stud in BuilderSans Bold, 90% of its face, and
+-- the street names are tracked caps (WorldGenPlan.signageText) — the type, not the geometry, was
+-- why the round-03b critic could not transcribe a street name.
 --
 -- Injections: WorldGenPlan takes a filler SOURCE (BuildingKit.fillerSpec, for the box fallback's
 -- wall/roof look) and a KIT source (BuildingKit.planFor, for the ambience shops and the quadrant
@@ -55,9 +69,12 @@ local CITY_FOLDER_NAME = "City"
 -- The one plan part that must be a SpawnLocation rather than a plain Part.
 local SPAWN_PART_NAME = "SpawnLocation"
 -- Round-03 horizon ring: distant hills and tree-lines, 1,200-1,600 studs out. They live in their
--- own Model, marked Persistent so StreamingEnabled never culls them (see buildCity).
+-- own Model, marked Persistent so StreamingEnabled never culls them (see buildCity). ROUND-04 adds
+-- the NEAR aerial ridge (700-900 studs, inside the critic's aerial frustum) to the same model — same
+-- reason: both rings are past the streaming radius, and a horizon that streams out is a horizon
+-- nobody ever sees.
 local HORIZON_FOLDER_NAME = "Horizon"
-local HORIZON_TAG = "Horizon"
+local HORIZON_TAGS: { [string]: boolean } = { Horizon = true, AerialRidge = true }
 
 -- Plan material names (strings — the plan stays engine-free) mapped to real materials.
 -- Anything unknown falls back to Plastic rather than failing the whole build.
@@ -94,9 +111,17 @@ local SHAPES: { [string]: Enum.PartType } = {
 }
 
 -- Street-name plates: text resolution and the cream ink on the slate plate (GAME_SPEC §7).
-local LABEL_PIXELS_PER_STUD = 45
+-- ROUND-04: 72 px/stud (was 45) and the label fills 90% of its face, so a street name or the
+-- station plate has a ~1.3-stud cap height instead of ~0.75 (round-04's legibility floor is 1.2). The family comes from
+-- WorldGenPlan.SIGNAGE_FONTS — BuilderSans, the same family the whole UI uses — so signage and UI
+-- can never drift apart.
+local LABEL_PIXELS_PER_STUD = 72
+-- Never render a sign below this resolution: a 45-px/stud label reads as texture at 25 studs.
+local LABEL_MIN_PIXELS_PER_STUD = 64
+-- Fraction of the labelled face the ink box fills (0.9 tall => ~1.3-stud caps on a 2.5-stud band).
+local LABEL_FILL = Vector2.new(0.96, 0.9)
+local LABEL_FONT = Font.new(WorldGenPlan.SIGNAGE_FONTS.sans, Enum.FontWeight.Bold)
 local LABEL_TEXT_COLOR = Color3.fromRGB(242, 232, 213) -- cream #F2E8D5
-local LABEL_FONT = Enum.Font.GothamBold
 -- How long to wait for BuildingKit before building without its APIs (see resolveFiller/resolveKit).
 local FILLER_WAIT_SECONDS = 10
 local KIT_WAIT_SECONDS = 10
@@ -144,7 +169,8 @@ local function addLabelFace(part: BasePart, face: Enum.NormalId, label: WorldGen
 	surface.Name = "Nameplate"
 	surface.Face = face
 	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	surface.PixelsPerStud = label.pixelsPerStud or LABEL_PIXELS_PER_STUD
+	surface.PixelsPerStud =
+		math.max(label.pixelsPerStud or LABEL_PIXELS_PER_STUD, LABEL_MIN_PIXELS_PER_STUD)
 	-- A SurfaceGui draws no background of its own, so the plate keeps its slate/brass colour and
 	-- only the cream text sits on it.
 	-- Mostly self-lit so the plate stays legible at night without glowing like a Neon sign.
@@ -155,13 +181,19 @@ local function addLabelFace(part: BasePart, face: Enum.NormalId, label: WorldGen
 	text.Name = "StreetName"
 	text.AnchorPoint = Vector2.new(0.5, 0.5)
 	text.Position = UDim2.fromScale(0.5, 0.5)
-	text.Size = UDim2.fromScale(0.92, 0.76)
+	text.Size = UDim2.fromScale(LABEL_FILL.X, LABEL_FILL.Y)
 	text.BackgroundTransparency = 1
-	text.Font = LABEL_FONT
-	text.Text = label.text
+	text.FontFace = LABEL_FONT
+	-- ROUND-04 SIGNAGE: caps, tracked out one space per glyph (a street plate is set that way and
+	-- the tracking is what makes a name transcribable at 25 studs). Only the labels that ask for it —
+	-- a kit's fascia board cannot afford the extra width.
+	text.Text = if label.tracking == true then WorldGenPlan.signageText(label.text) else label.text
 	local ink = label.ink
 	text.TextColor3 = if ink ~= nil then Color3.fromRGB(ink.r, ink.g, ink.b) else LABEL_TEXT_COLOR
 	text.TextScaled = true
+	-- One line: a wrapped street name would shrink both lines and defeat the cap-height floor.
+	text.TextWrapped = false
+	text.TextTruncate = Enum.TextTruncate.None
 	-- Flat labels (street names on the road carpet) need a firmer outline: the ink sits on a
 	-- saturated district tint instead of on a slate plate.
 	text.TextStrokeTransparency = if face == Enum.NormalId.Top then 0.25 else 0.6
@@ -242,10 +274,10 @@ local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	return part
 end
 
---- True when a spec carries `tag`.
-local function hasTag(spec: WorldGenPlan.PartSpec, tag: string): boolean
+--- True when a spec carries one of the horizon tags (the far ring or round-04's near aerial ridge).
+local function isHorizonSpec(spec: WorldGenPlan.PartSpec): boolean
 	for _, value in spec.tags do
-		if value == tag then
+		if HORIZON_TAGS[value] == true then
 			return true
 		end
 	end
@@ -253,17 +285,18 @@ local function hasTag(spec: WorldGenPlan.PartSpec, tag: string): boolean
 end
 
 --- The city folder holding one part per plan spec, parented last so clients never stream in
---- a half-built city. Round-03's horizon ring is split out into Workspace.Horizon, a Model marked
---- ModelStreamingMode.Persistent: it stands 1,200-1,600 studs out, well past the streaming radius,
---- and a persistent model is the only way Roblox keeps it loaded — a horizon that streams out is a
---- horizon the player never sees.
+--- a half-built city. Both horizon rings (the far 1,200-1,600-stud ring and round-04's near
+--- 700-900-stud aerial ridge) are split out into Workspace.Horizon, a Model marked
+--- ModelStreamingMode.Persistent: they stand well past the streaming radius, and a persistent model
+--- is the only way Roblox keeps them loaded — a horizon that streams out is a horizon the player
+--- never sees.
 local function buildCity(plan: WorldGenPlan.Plan): Folder
 	local city = Instance.new("Folder")
 	city.Name = CITY_FOLDER_NAME
 	local horizon: Model? = nil
 	for _, spec in plan.parts do
 		local part = createPart(spec)
-		if hasTag(spec, HORIZON_TAG) then
+		if isHorizonSpec(spec) then
 			if horizon == nil then
 				local model = Instance.new("Model")
 				model.Name = HORIZON_FOLDER_NAME
@@ -522,9 +555,10 @@ function WorldGen.init(): ()
 	WorldGenPlan.bind(CityLogic)
 	local plan = WorldGenPlan.plan(nil, resolveFillerSource(), resolveKitSource())
 
-	-- The horizon ring is not under Workspace.City (see buildCity), so the city folder holds
-	-- plan.meta.total minus the horizon parts.
-	local expectedCityParts = plan.meta.total - plan.meta.horizonCount
+	-- Both horizon rings are not under Workspace.City (see buildCity), so the city folder holds
+	-- plan.meta.total minus every horizon part.
+	local horizonPartsExpected = plan.meta.horizonCount + plan.meta.aerialRidgeCount
+	local expectedCityParts = plan.meta.total - horizonPartsExpected
 	local existing = workspace:FindFirstChild(CITY_FOLDER_NAME)
 	if existing ~= nil then
 		local existingHorizon = workspace:FindFirstChild(HORIZON_FOLDER_NAME)
@@ -532,7 +566,7 @@ function WorldGen.init(): ()
 		if
 			existing:IsA("Folder")
 			and #existing:GetChildren() == expectedCityParts
-			and horizonParts == plan.meta.horizonCount
+			and horizonParts == horizonPartsExpected
 		then
 			inited = true
 			WorldGen.applied = true

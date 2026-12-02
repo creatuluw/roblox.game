@@ -19,6 +19,57 @@
 --    demand pass read one contract; the caller owns the cash and the stored `campaignUntil`.
 --    Expiry is a pure comparison against the settlement clock, never a scheduled task, so a
 --    replayed offline day sees exactly the campaign state that day had (ADR-002).
+--
+-- ── Price elasticity (round-04 #5, unblocks LTY-11 streak reset / LTY-12 declining) ───────────
+-- ROUND-03B CRITIC FINDING (a real economy bug, not presentation): "demand shows ZERO price
+-- elasticity: price x1.5 -> revenue exactly x1.5, units UNCHANGED." The old tail of this module read
+--
+--     units = floor(min(capacity, captured) * declining)
+--
+-- so a shop whose capacity BINDS — i.e. every staffed shop standing in a district pool — sold the
+-- same number of units at every price and its revenue simply followed the price tag. A max-price day
+-- could therefore never lose money, which meant ADR-007's loss-day streak reset and the declining
+-- state had no live lever at all: LTY-11/12 were only reachable through a QA command.
+--
+-- The fix is one multiplier between "demand the shop could serve" and "units it actually moves":
+--
+--     units = floor( clamp( min(capacity, captured) * (refPrice / price)^e, 0, capacity )
+--                    * decliningFactor )
+--     price = suggestedPrice * priceMult   (the R4 band, BusinessLogic: 0.5 .. 1.5)
+--     => (refPrice / price)^e = priceMult^-e
+--
+--   e = PRICE_ELASTICITY[commodity], pinned at 1.2 .. 1.5 per commodity family below. Reference
+--   price is the archetype's `suggestedPrice`, so pricing AT the nudge is exactly a no-op
+--   (priceMult = 1 -> response = 1 -> units, revenue and the whole §3 ledger are bit-identical to
+--   the pre-fix arithmetic). Reference is expressed as the multiplier, never as absolute money, so a
+--   balance pass on suggestedPrice never silently re-tunes elasticity.
+--
+-- What each side of the reference does, and why:
+--   * ABOVE the reference price: fewer units, strictly. The clamp does not help (the product is
+--     below capacity), so revenue grows slower than the price tag — at x1.5 the capacity-bound
+--     Bakery sells 36 units instead of 60 and earns 270 instead of 300, i.e. the critic's "revenue
+--     exactly x1.5" is now "revenue x0.90". Revenue PEAKS at the suggested price.
+--   * BELOW the reference price: more units, and the diminishing return is the [0, capacity] clamp
+--     (a shop already selling at capacity cannot sell the same citizen twice, so a discount only
+--     moves money, never volume). That is why revenue on a capacity-bound shop falls on BOTH sides
+--     of the reference — the peak is the suggested price, which is what "the nudge is the right
+--     nudge" has to mean in the arithmetic.
+--   * A shop that cannot fill its capacity (thin pool, bad location) still gains units when it
+--     discounts — the store-choice affinity below does that today and did it before this change —
+--     and the elasticity is applied ON TOP, so its revenue falls harder when it over-prices.
+--
+-- Live loss day (the ADR-007 path, and the recipe for the next QA pass): the lever exists exactly
+-- where revenue is not already clamped by capacity, so a max-price loss needs ONE of:
+--   (a) a capture BELOW the shop's capacity — a thin district pool, a low-demand commodity, heavy
+--       same-commodity competition, or a spot far from the district centre;
+--   (b) fixed costs that dominate — every staff slot filled on a shop that cannot fill them
+--       (wages + utilities do not fall when the volume does; stock does);
+--   (c) a shop already in the declining state (`decliningFactor` < 1 compounds with the price).
+-- A Bakery with a 2.5x markup at full capacity still earns MORE at +50% (unit margin beats the
+-- volume it loses) — that is correct micro-economics, not a missing lever, and it is why the §3
+-- fixture stays +100 at the suggested price. The machinery needs no new code path: settle a day at
+-- suggested price (profit, streak 1), raise the price to x1.5, settle again (revenue down 30-60%,
+-- fixed wages unchanged -> loss day -> streak 0 -> ADR-007 decline on the third loss day).
 
 local MarketLogic = {}
 
@@ -47,6 +98,11 @@ export type CaptureResult = {
 	revenue: number,
 	capacity: number,
 	capturedDemand: number,
+	-- price actually charged per unit today (suggestedPrice * priceMult, 1e-3), so a panel or a
+	-- settlement can cross-check the revenue line without re-deriving the multiplier chain.
+	unitPrice: number,
+	-- elasticity exponent applied to that commodity family (PRICE_ELASTICITY), for diagnostics.
+	elasticity: number,
 }
 
 MarketLogic.CONSTANTS = {
@@ -78,6 +134,25 @@ MarketLogic.CONSTANTS = {
 	CAMPAIGN_COST_PER_STAR = 100,
 	PREFERRED_STARS = { low = 1, mid = 3, high = 5 } :: { [string]: number },
 	PRESTIGE_SIGMA = 1.5,
+	-- Price elasticity per commodity family (round-04 #5): units ∝ (suggestedPrice/price)^e. Staples
+	-- (bread, papers, a bed for the night) are inelastic — a citizen buys them anyway; discretionary
+	-- trades (clothes, books, a night out) lose volume fastest when a shop over-prices. Range 1.2..1.5
+	-- is the deliverable's pinned band; every family is > 1, so revenue always falls above the
+	-- reference price instead of following it.
+	PRICE_ELASTICITY = {
+		food = 1.2,
+		papers = 1.2,
+		lodging = 1.2,
+		snacks = 1.3,
+		meals = 1.35,
+		drinks = 1.45,
+		entertainment = 1.45,
+		clothing = 1.5,
+		books = 1.5,
+	} :: { [string]: number },
+	-- Unknown / future commodity (content added ahead of this table): mid-band, never 1 (a zero
+	-- elasticity would silently restore the bug this feature removes).
+	PRICE_ELASTICITY_DEFAULT = 1.3,
 }
 
 local BANDS = { "low", "mid", "high" }
@@ -212,6 +287,85 @@ end
 
 local function affinityFor(priceMult: number): number
 	return math.clamp(1.25 - 0.5 * priceMult, 0, 1)
+end
+
+-- ── Price elasticity (round-04 #5) ───────────────────────────────────────────────────────────
+-- Two channels, one contract: `affinityFor` is STORE CHOICE (which counter a citizen walks up to at
+-- a given price — it shapes the pooled capture share), `priceResponse` is PHYSICAL DEMAND (how many
+-- units leave that counter). Both are pure, both are quantized to 1e-3, and both read a single input
+-- (`priceMult`), so an offline replay (ADR-002) reproduces them exactly.
+
+--- Elasticity exponent pinned to a commodity family (1.2 .. 1.5).
+function MarketLogic.elasticityFor(commodity: string): number
+	return MarketLogic.CONSTANTS.PRICE_ELASTICITY[commodity]
+		or MarketLogic.CONSTANTS.PRICE_ELASTICITY_DEFAULT
+end
+
+--- A price multiplier as the rest of this module may use it. The R4 band is 0.5 .. 1.5
+--- (BusinessLogic.clampPriceMult), so anything NaN, zero or negative is a corrupted save rather than a
+--- price: it heals to 1 (the suggested price) instead of producing an infinite unit count or a
+--- negative revenue line. Healing in ONE place keeps the capture weight and the elasticity response
+--- on the same number.
+function MarketLogic.safePriceMult(priceMult: number): number
+	if priceMult ~= priceMult then
+		return 1
+	end
+	if priceMult <= 0 then
+		return 1
+	end
+	return priceMult
+end
+
+--- The demand response to a price tag: `(refPrice / price)^e` = `priceMult^-e`. 1 at the suggested
+--- price (so the reference case is a no-op), > 1 below it, < 1 above it. Quantized to 1e-3 like
+--- every other float in this module. A junk multiplier (NaN, 0, negative — a corrupted save or a
+--- hand-written fixture) heals to "no response" instead of producing an infinite or negative unit
+--- count.
+function MarketLogic.priceResponse(priceMult: number, commodity: string): number
+	local safe = MarketLogic.safePriceMult(priceMult)
+	return quantize(safe ^ -MarketLogic.elasticityFor(commodity))
+end
+
+export type UnitParams = {
+	-- demand the shop could actually serve today: min(capacity, pooled capture), already
+	-- declining-adjusted by the caller's quality/competition terms
+	available: number,
+	-- R14 service capacity (stockCap x staffing); the hard ceiling on units
+	capacity: number,
+	-- commodity family, picks the elasticity exponent
+	commodity: string,
+	-- chosen price / suggested price (the R4 band, 0.5 .. 1.5)
+	priceMult: number,
+	-- R6 decline multiplier (default 1), applied last so a declining shop serves fewer of the units
+	-- it could otherwise move
+	decliningFactor: number?,
+}
+
+--- Units a shop sells in one day (R4 price x R14 capacity x R6 decline). This is the ONE place the
+--- price tag reaches physical demand, so the fight against "revenue is just price x constant" lives
+--- in one expression:
+---
+---   units = floor( clamp(available * priceMult^-e, 0, capacity) * declining )
+---
+--- Clamping after the response is what bounds a discount: a shop at capacity cannot sell the same
+--- citizen twice, so pricing below the reference buys revenue-free volume instead of free money.
+function MarketLogic.unitsSold(params: UnitParams): number
+	local capacity = if params.capacity > 0 then params.capacity else 0
+	local available = if params.available == params.available
+		then math.max(0, params.available)
+		else 0
+	local served = math.clamp(
+		available * MarketLogic.priceResponse(params.priceMult, params.commodity),
+		0,
+		capacity
+	)
+	local declining = params.decliningFactor or 1
+	local safeDeclining = if declining == declining
+			and declining >= 0
+			and declining <= 1
+		then declining
+		else 1
+	return math.floor(served * safeDeclining)
 end
 
 -- ── Campaigns (R12 / ADR-016 / LTY-17) ───────────────────────────────────────────────────────
@@ -444,7 +598,7 @@ function MarketLogic.captureFor(
 				local totalStrength = 0
 				for i, biz in businesses do
 					if biz.commodity == commodity and servesWindow(biz.window, poolWindow) then
-						local affinity = affinityFor(biz.priceMult)
+						local affinity = affinityFor(MarketLogic.safePriceMult(biz.priceMult))
 						local campaign = campaignMultiplier(biz, nowUnix)
 						local s = affinity
 							* (1 + biz.qualityBonus)
@@ -468,13 +622,26 @@ function MarketLogic.captureFor(
 
 	local results: { [number]: CaptureResult } = {}
 	for i, biz in businesses do
-		local declining = biz.decliningFactor or 1
-		local units = math.floor(math.min(capacity[i], captured[i]) * declining)
+		-- Price elasticity (round-04 #5): the capture above answers "which counter does the citizen
+		-- choose", this answers "how much does it buy there". At priceMult = 1 the response is 1 and
+		-- the line below is bit-identical to the pre-fix arithmetic (the §3 fixture pins that).
+		-- A NaN multiplier is a corrupted save, not a price: it heals to the suggested price here so
+		-- one bad record cannot poison a whole city's revenue line (the capture weight heals too).
+		local priceMult = MarketLogic.safePriceMult(biz.priceMult)
+		local units = MarketLogic.unitsSold({
+			available = math.min(capacity[i], captured[i]),
+			capacity = capacity[i],
+			commodity = biz.commodity,
+			priceMult = priceMult,
+			decliningFactor = biz.decliningFactor,
+		})
 		results[i] = {
 			unitsSold = units,
-			revenue = quantize(units * biz.suggestedPrice * biz.priceMult),
+			revenue = quantize(units * biz.suggestedPrice * priceMult),
 			capacity = capacity[i],
 			capturedDemand = captured[i],
+			unitPrice = quantize(biz.suggestedPrice * priceMult),
+			elasticity = MarketLogic.elasticityFor(biz.commodity),
 		}
 	end
 	return results

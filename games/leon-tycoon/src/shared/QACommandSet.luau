@@ -10,10 +10,13 @@
 -- same help text without duplicating it.
 --
 -- Conventions:
---   * canonical names are dotted families: `Cash.grant`, `Clock.set`, `Slab.grant`, ...
+--   * canonical names are dotted families: `Cash.grant`, `Clock.set`, `Slab.grant`, `Auction.bid`, ...
 --   * every pre-V7 command name (`setCash`, `getCash`, `setPermits`, `forceSettlement`,
 --     `setTimeOffset`) survives as an ALIAS of its canonical command, so old QA scripts keep
 --     working; an alias also accepts its old argument name (see `ArgSpec.aliases`).
+--   * round-04 added the evidence families the round-03b critic could not drive: `Auction.*`
+--     (start/bid/settle), `Input.fire`, `Map.select`, `Permits.walk`, `QA.hardening`, `Asset.scan`.
+--     Their ARGUMENT contracts live here; the client-side execution is the relay in QACommands.
 --   * nothing here touches the engine: no game:GetService, no require, no RNG, no clock read.
 --     QACommands.luau is the thin engine shell that maps each canonical name onto a system call.
 
@@ -24,6 +27,8 @@ export type ArgKind =
 	| "blockId"
 	| "archetypeId"
 	| "soundGroup"
+	| "inputAction"
+	| "auctionId"
 	| "string"
 
 export type ArgSpec = {
@@ -71,6 +76,31 @@ local ARCHETYPE_ID_MAX = 24
 local SLAB_PATTERN = "^B%d%d?:S%d%d?$"
 local BLOCK_PATTERN = "^B%d%d?$"
 local ARCHETYPE_PATTERN = "^[%w]+$"
+-- Auction ids are `A<nextId>` (CityStoreLogic.startAuction); three digits is the cap the store's
+-- own `nextId` can reach inside one session, and the length bound keeps a hostile string out of
+-- the QA surface before the server ever looks at the board.
+local AUCTION_ID_PATTERN = "^A%d%d?%d?$"
+
+-- The §8 input-map actions a QA run may fire without an OS keyboard (round-03b critic: the
+-- keyboard tool is dead, so "M/O/Esc cannot be judged" was a tool limit, not a binding bug).
+-- This is the NAME contract with src/client/input/InputMap.luau — a typo is refused here instead
+-- of silently firing nothing on the client.
+local INPUT_ACTIONS: { string } = { "map", "manage", "settings", "back" }
+local INPUT_ACTION_SET: { [string]: true } = {}
+for _, name in INPUT_ACTIONS do
+	INPUT_ACTION_SET[name] = true
+end
+
+-- The asset whose consumer nobody could find (round-01..round-03b: `rbxassetid://203785492 failed
+-- due to: Asset type does not match requested type`, 3x at client boot, script_grep found nothing).
+-- One number, owned here, so the client boot scan and the `Asset.scan` QA command cannot drift.
+local ASSET_SCAN_ID = 203785492
+
+-- The rate-limiter window every `Net.limiter` uses (src/shared/Net.luau, WINDOW_SECONDS). Mirrored
+-- here so the QA log can print the window it is actually measured against, and so a spec pins it:
+-- 6/min is a SLIDING 60 s window, not a calendar-minute bucket (the round-03b "+7s/+12s refused"
+-- confusion was a reader expecting a reset at :00).
+local LIMITER_WINDOW_SECONDS = 60
 
 -- The four audio mix groups. AudioSystem.NAMES owns the instances and VOLUMES the levels; this is
 -- the NAME contract the QA surface accepts, so a typo is refused by the argument parser instead of
@@ -91,6 +121,9 @@ QACommandSet.MAX_TIME_OFFSET = MAX_TIME_OFFSET
 QACommandSet.MAX_ADVANCE_MINUTES = MAX_ADVANCE_MINUTES
 QACommandSet.MAX_SIMULATE_HOURS = MAX_SIMULATE_HOURS
 QACommandSet.SOUND_GROUPS = SOUND_GROUPS
+QACommandSet.INPUT_ACTIONS = INPUT_ACTIONS
+QACommandSet.ASSET_SCAN_ID = ASSET_SCAN_ID
+QACommandSet.LIMITER_WINDOW_SECONDS = LIMITER_WINDOW_SECONDS
 
 -- ── clock stamp ────────────────────────────────────────────────────────────────────────────────
 
@@ -323,6 +356,86 @@ local COMMANDS: { CommandSpec } = {
 		aliases = {},
 		example = 'Audio.setVolume { group = "Music", volume = 0.2 }',
 	},
+	-- ── round-04: auction evidence (the round-03b critic could not drive the flow at all) ────────
+	{
+		name = "Auction.start",
+		summary = "Open a block-lease auction through the REAL AuctionStartRequest path "
+			.. "(premium land -> lease, anything else -> force), then optionally place the opening bid.",
+		args = {
+			id("blockId", "blockId", 'grid block, e.g. "B31"'),
+			optionalWhole(
+				"floor",
+				"opening bid to place after the auction opens (>= the server's list price)",
+				1,
+				MAX_CASH
+			),
+		},
+		aliases = {},
+		example = 'Auction.start { blockId = "B31", floor = 1000 }',
+	},
+	{
+		name = "Auction.bid",
+		summary = "Bid on a live auction through the REAL AuctionBidRequest path and print the "
+			.. "escrow movement (cash before -> after, held amount).",
+		args = {
+			id("auctionId", "auctionId", 'auction id from Auction.start, e.g. "A1"'),
+			whole("amount", "integer cash bid", 1, MAX_CASH),
+		},
+		aliases = {},
+		example = 'Auction.bid { auctionId = "A1", amount = 1000 }',
+	},
+	{
+		name = "Auction.settle",
+		summary = "Fast-forward the clock past one auction's window and settle it through "
+			.. "AuctionSystem.settleDue (winner -> lease, printed).",
+		args = { id("auctionId", "auctionId", 'auction id, e.g. "A1"') },
+		aliases = {},
+		example = 'Auction.settle { auctionId = "A1" }',
+	},
+	-- ── round-04: paths the OS keyboard/mouse tools cannot reach ────────────────────────────────
+	{
+		name = "Input.fire",
+		summary = "Fire one §8 input action through the client's own InputMap binding (map / "
+			.. "manage / settings / back) — the keyboard-free path to every panel.",
+		args = {
+			id("inputAction", "action", "input action: " .. table.concat(INPUT_ACTIONS, ", ")),
+		},
+		aliases = {},
+		example = 'Input.fire { action = "back" }',
+	},
+	{
+		name = "Map.select",
+		summary = "Select a block in CityMap and print the rendered detail card text (the click "
+			.. "path, without a mouse).",
+		args = { id("blockId", "blockId", 'grid block, e.g. "B12"') },
+		aliases = {},
+		example = 'Map.select { blockId = "B12" }',
+	},
+	-- ── round-04: permit walk + hardening + the lost asset scan ─────────────────────────────────
+	{
+		name = "Permits.walk",
+		summary = "From a FRESH profile, walk the permit chain 1 -> 2 -> ... -> Hotel unlock, "
+			.. "printing each gate result (refused at streak 0, then profitable-complete).",
+		args = {},
+		aliases = {},
+		example = "Permits.walk {}",
+	},
+	{
+		name = "QA.hardening",
+		summary = "Print the LTY-22 hardening report: hostile-validator fuzz (checked/refused), "
+			.. "the 60-call limiter burst with its honest sliding window, and the guard counters.",
+		args = {},
+		aliases = {},
+		example = "QA.hardening {}",
+	},
+	{
+		name = "Asset.scan",
+		summary = "Scan the DataModel for the consumer of the asset-error id and print the instance "
+			.. "name, or 'no consumer in DataModel' — the boot line, on demand.",
+		args = {},
+		aliases = {},
+		example = "Asset.scan {}",
+	},
 }
 
 -- name (canonical or alias) -> spec, and alias -> canonical name.
@@ -385,6 +498,19 @@ local function isFinite(value: number): boolean
 	return value == value and value ~= math.huge and value ~= -math.huge
 end
 
+--- `value` when it is a finite number, `fallback` otherwise. Used by the reporting helpers so a
+--- NaN/±inf probe can never print "nan/nan in a sliding nan s window".
+local function finiteNumber(value: number?, fallback: number): number
+	if type(value) ~= "number" then
+		return fallback
+	end
+	local numeric = value :: number
+	if not isFinite(numeric) then
+		return fallback
+	end
+	return numeric
+end
+
 --- Validate one raw argument value against its spec: `(value, nil)` or `(nil, reason)`.
 function QACommandSet.checkArg(spec: ArgSpec, value: unknown): (ArgValue?, string?)
 	if spec.kind == "number" or spec.kind == "int" then
@@ -415,6 +541,16 @@ function QACommandSet.checkArg(spec: ArgSpec, value: unknown): (ArgValue?, strin
 	elseif spec.kind == "soundGroup" then
 		if type(value) ~= "string" or not SOUND_GROUP_SET[value :: string] then
 			return nil, `is not a mix group ({table.concat(SOUND_GROUPS, ", ")})`
+		end
+		return value :: string, nil
+	elseif spec.kind == "inputAction" then
+		if type(value) ~= "string" or not INPUT_ACTION_SET[value :: string] then
+			return nil, `is not an input action ({table.concat(INPUT_ACTIONS, ", ")})`
+		end
+		return value :: string, nil
+	elseif spec.kind == "auctionId" then
+		if type(value) ~= "string" or string.match(value :: string, AUCTION_ID_PATTERN) == nil then
+			return nil, 'is not an auction id like "A1"'
 		end
 		return value :: string, nil
 	elseif spec.kind == "archetypeId" then
@@ -450,6 +586,25 @@ function QACommandSet.rawArg(raw: { [string]: unknown }, spec: ArgSpec): unknown
 		end
 	end
 	return nil
+end
+
+--- One honest, greppable line about a rate limiter's window. Round-03b: "the limiter rejects at
+--- +7 s and +12 s despite 6 per minute" — the budget IS 6/min, but the window SLIDES: a slot frees
+--- when the OLDEST allowed call is `LIMITER_WINDOW_SECONDS` old, not on a calendar-minute boundary.
+--- `budget` is the caller's per-minute capacity, `used` how many calls sit inside the window right
+--- now (the refused one included), `oldestAgeSeconds` how long ago the oldest of them fired (nil =
+--- unknown, which reports a full window instead of inventing a number).
+function QACommandSet.limiterStamp(budget: number, used: number, oldestAgeSeconds: number?): string
+	local cap = math.max(1, math.floor(finiteNumber(budget, 1)))
+	local usedClamped = math.clamp(math.floor(finiteNumber(used, 0)), 0, cap)
+	local free = cap - usedClamped
+	if free > 0 then
+		local noun = if free == 1 then "slot" else "slots"
+		return `limiter {usedClamped}/{cap} in a sliding {LIMITER_WINDOW_SECONDS}s window - {free} {noun} free`
+	end
+	local age = math.max(0, finiteNumber(oldestAgeSeconds, 0))
+	local wait = math.max(1, math.ceil(LIMITER_WINDOW_SECONDS - age))
+	return `limiter {usedClamped}/{cap} in a sliding {LIMITER_WINDOW_SECONDS}s window - full, next slot frees in {wait}s`
 end
 
 --- Validate a whole args table. `(parsed, nil)` on success, `(nil, message)` on the first

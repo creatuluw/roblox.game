@@ -421,4 +421,380 @@ return function(t, m)
 		)
 		assert(corrupt.cash == 0, `NaN cash healed to {corrupt.cash}`)
 	end)
+
+	-- ── round-04 #5: price elasticity (unblocks LTY-11 streak reset / LTY-12 declining) ─────
+	-- ROUND-03B CRITIC FINDING (a real economy bug, not presentation): "demand shows ZERO price
+	-- elasticity: price x1.5 -> revenue exactly x1.5, units UNCHANGED." A capacity-bound shop sold
+	-- the same units at every price, so a max-price day could never lose money and ADR-007's streak
+	-- reset / declining state had no live lever. These cases pin the fix end to end: the pure
+	-- response curve, the capacity clamp, and a genuine loss day through the real settlement.
+
+	local Settlement = m["game/SettlementLogic"]
+
+	--- One shop's money terms, so each elasticity case reads as a shop rather than a wall of fields.
+	type ShopMoney = {
+		commodity: string,
+		window: string,
+		suggestedPrice: number,
+		priceMult: number,
+		staff: number,
+		staffSlots: number,
+		stockCap: number,
+		wholesale: number,
+		wagePerStaff: number,
+		utilityPerDay: number,
+		stars: number,
+	}
+
+	--- Run one day through the SAME pure pipeline the server runs (pooled capture -> §5 ledger),
+	--- with the neutral economics pair so these numbers isolate the price lever alone.
+	local function settleShop(
+		money: ShopMoney,
+		population: number,
+		streak: number,
+		decliningDays: number
+	)
+		local captured = Market.captureFor({
+			{
+				index = 1,
+				commodity = money.commodity,
+				window = money.window,
+				suggestedPrice = money.suggestedPrice,
+				priceMult = money.priceMult,
+				qualityBonus = 0,
+				staff = money.staff,
+				staffSlots = money.staffSlots,
+				stockCap = money.stockCap,
+				blockRow = 1,
+				blockCol = 1,
+				stars = money.stars,
+				decliningFactor = Settlement.decliningFactor(decliningDays),
+			},
+		}, { OldTown = population }, MIXES, CENTERS)[1]
+
+		local result = Settlement.settleBusiness({
+			day = 1,
+			revenue = captured.revenue,
+			effectivePrice = money.suggestedPrice * money.priceMult,
+			unitsSold = captured.unitsSold,
+			stockUnits = math.min(captured.unitsSold, money.stockCap),
+			stockCap = money.stockCap,
+			wholesale = money.wholesale,
+			staff = money.staff,
+			wagePerStaff = money.wagePerStaff,
+			utilityPerDay = money.utilityPerDay,
+			upgrades = { supplier = 0, utilities = 0, training = 0 },
+			manager = false,
+			districtStars = money.stars,
+			streak = streak,
+			decliningDays = decliningDays,
+		})
+		return captured, result
+	end
+
+	t:test("round-04 #5: elasticity is pinned per commodity family (1.2..1.5)", function()
+		local expected = {
+			food = 1.2,
+			papers = 1.2,
+			lodging = 1.2,
+			snacks = 1.3,
+			meals = 1.35,
+			drinks = 1.45,
+			entertainment = 1.45,
+			clothing = 1.5,
+			books = 1.5,
+		}
+		for commodity, want in expected do
+			local got = Market.elasticityFor(commodity)
+			assert(got == want, `{commodity} elasticity {got}, expected {want}`)
+			assert(
+				got >= 1.2 and got <= 1.5,
+				`{commodity} elasticity {got} is outside the pinned 1.2..1.5 band`
+			)
+			-- At the suggested price the response is exactly 1, i.e. the reference case is a no-op.
+			assert(Market.priceResponse(1, commodity) == 1, `{commodity} responds at the ref price`)
+		end
+		assert(
+			Market.CONSTANTS.PRICE_ELASTICITY_DEFAULT == 1.3,
+			`default elasticity {Market.CONSTANTS.PRICE_ELASTICITY_DEFAULT}`
+		)
+		assert(Market.elasticityFor("commodity-from-the-future") == 1.3, "unknown family")
+		-- An unknown family must never fall back to 1: that would silently restore the bug.
+		for commodity, exponent in expected do
+			assert(exponent > 1, `{commodity} elasticity {exponent} is not elastic`)
+		end
+	end)
+
+	t:test("round-04 #5: price x1.5 sells fewer units and earns less than x1.5", function()
+		local base =
+			Market.captureFor({ bakery(1, 1, 2, 1.0) }, { OldTown = 1000 }, MIXES, CENTERS)[1]
+		local dear =
+			Market.captureFor({ bakery(1, 1, 2, 1.5) }, { OldTown = 1000 }, MIXES, CENTERS)[1]
+
+		assert(base.unitsSold == 60 and base.revenue == 300, `base {base.unitsSold}/{base.revenue}`)
+		-- 60 x 1.5^-1.2 (food) = 36.93 -> 36 units; the critic's fixture used to sell 60 either way.
+		assert(dear.unitsSold == 36, `max-price units {dear.unitsSold}, expected 36`)
+		assert(dear.revenue == 270, `max-price revenue {dear.revenue}, expected 270`)
+		assert(dear.unitsSold < base.unitsSold, "units must FALL as the price rises")
+		assert(dear.revenue < base.revenue * 1.5, "revenue still scales linearly with price")
+		assert(dear.revenue < base.revenue, "a max-price day out-earned the suggested price")
+		assert(
+			math.abs(dear.revenue / base.revenue - 0.9) < 1e-9,
+			`max-price revenue ratio {dear.revenue / base.revenue}, expected 0.9`
+		)
+		assert(dear.unitPrice == 7.5, `unit price {dear.unitPrice}`)
+		assert(dear.elasticity == 1.2, `food elasticity {dear.elasticity}`)
+	end)
+
+	t:test("round-04 #5: the revenue curve peaks at the suggested price", function()
+		local sweep = { 0.5, 0.75, 1.0, 1.25, 1.5 }
+		local revenue: { [number]: number } = {}
+		local units: { [number]: number } = {}
+		local best = -1
+		local bestAt = 0
+		for _, priceMult in sweep do
+			local r = Market.captureFor(
+				{ bakery(1, 1, 2, priceMult) },
+				{ OldTown = 1000 },
+				MIXES,
+				CENTERS
+			)[1]
+			revenue[priceMult] = r.revenue
+			units[priceMult] = r.unitsSold
+			assert(r.unitsSold <= r.capacity, `{r.unitsSold} units above capacity {r.capacity}`)
+			if r.revenue > best then
+				best = r.revenue
+				bestAt = priceMult
+			end
+		end
+
+		-- Pinned sweep for a capacity-bound Bakery (300 at the nudge = the §3 fixture).
+		assert(revenue[0.5] == 150, `pm 0.5 revenue {revenue[0.5]}, expected 150`)
+		assert(revenue[0.75] == 225, `pm 0.75 revenue {revenue[0.75]}, expected 225`)
+		assert(revenue[1.0] == 300, `pm 1.0 revenue {revenue[1.0]}, expected 300`)
+		assert(revenue[1.25] == 281.25, `pm 1.25 revenue {revenue[1.25]}, expected 281.25`)
+		assert(revenue[1.5] == 270, `pm 1.5 revenue {revenue[1.5]}, expected 270`)
+		assert(bestAt == 1.0, `peak at {bestAt}, expected the suggested price`)
+		-- Revenue falls on BOTH sides, so "charge the maximum" and "charge the minimum" are both
+		-- worse than the nudge: the price band has a real interior optimum instead of a corner.
+		assert(revenue[0.5] < revenue[1.0] and revenue[1.5] < revenue[1.0], "peak is not interior")
+		-- ... and a discount at capacity buys no volume (the clamp), only a smaller margin.
+		assert(units[0.5] == 60 and units[1.0] == 60, `{units[0.5]} / {units[1.0]} units`)
+	end)
+
+	t:test("round-04 #5: a discount buys volume only up to capacity", function()
+		-- A shop that cannot fill its stock responds to a discount (books, e = 1.5)...
+		local quiet = Market.unitsSold({
+			available = 20,
+			capacity = 60,
+			commodity = "books",
+			priceMult = 1,
+		})
+		local discounted = Market.unitsSold({
+			available = 20,
+			capacity = 60,
+			commodity = "books",
+			priceMult = 0.5,
+		})
+		assert(quiet == 20, `suggested-price units {quiet}, expected 20`)
+		assert(discounted == 56, `discounted units {discounted}, expected 56 (20 x 2.828)`)
+
+		-- ... but the return diminishes into the capacity ceiling, never past it.
+		for _, priceMult in { 0.5, 0.6, 0.75 } do
+			local unitsSold = Market.unitsSold({
+				available = 500,
+				capacity = 36,
+				commodity = "clothing",
+				priceMult = priceMult,
+			})
+			assert(unitsSold == 36, `pm {priceMult} sold {unitsSold} of 36 seats`)
+		end
+	end)
+
+	t:test("round-04 #5: a junk price multiplier heals to no response, never NaN units", function()
+		for _, junk in { 0 / 0, 0, -1, -math.huge } do
+			local response = Market.priceResponse(junk, "books")
+			assert(response == 1, `junk multiplier {tostring(junk)} gave a {response} response`)
+			local unitsSold = Market.unitsSold({
+				available = 20,
+				capacity = 60,
+				commodity = "books",
+				priceMult = junk,
+			})
+			assert(unitsSold == 20, `junk multiplier {tostring(junk)} sold {unitsSold} units`)
+		end
+
+		-- Through the whole capture pass: a corrupted record cannot poison the revenue line.
+		local corrupt = bakery(1, 1, 2, 1.0)
+		corrupt.priceMult = 0 / 0
+		local r = Market.captureFor({ corrupt }, { OldTown = 1000 }, MIXES, CENTERS)[1]
+		assert(r.revenue == 300, `NaN multiplier earned {r.revenue}, expected the 300 baseline`)
+	end)
+
+	t:test(
+		"round-04 #5: a thin high-cost shop posts a real loss day at max price (ADR-007)",
+		function()
+			-- A staffed Theatre whose evening pool it cannot fill (80 citizens -> 40 entertainment units):
+			-- the live shape of a shop that is NOT capacity-bound, which is where over-pricing hurts.
+			local theatre: ShopMoney = {
+				commodity = "entertainment",
+				window = "night",
+				suggestedPrice = 18,
+				priceMult = 1,
+				staff = 3,
+				staffSlots = 3,
+				stockCap = 60,
+				wholesale = 6,
+				wagePerStaff = 25,
+				utilityPerDay = 25,
+				stars = 2,
+			}
+
+			local refCaptured, ref = settleShop(theatre, 80, 0, 0)
+			assert(refCaptured.unitsSold == 13, `ref units {refCaptured.unitsSold}, expected 13`)
+			assert(refCaptured.revenue == 234, `ref revenue {refCaptured.revenue}, expected 234`)
+			assert(ref.net == 32.6, `ref net {ref.net}, expected +32.6 (a profitable day)`)
+			assert(ref.streak == 1, `ref streak {ref.streak}`)
+
+			-- Same shop, same day, price x1.5: the demand it cannot serve evaporates and the fixed wage
+			-- bill does not, so the day genuinely loses money (was: revenue x1.5, net +66).
+			theatre.priceMult = 1.5
+			local dearCaptured, dear = settleShop(theatre, 80, ref.streak, ref.decliningDays)
+			assert(
+				dearCaptured.unitsSold == 5,
+				`max-price units {dearCaptured.unitsSold}, expected 5`
+			)
+			assert(dear.revenue == 135, `max-price revenue {dear.revenue}, expected 135`)
+			assert(
+				dear.revenue < ref.revenue * 1.5,
+				`revenue still linear in price ({dear.revenue})`
+			)
+			assert(dear.net == -8.5, `max-price net {dear.net}, expected -8.5 (a loss day)`)
+			assert(dear.streak == 0, `streak {dear.streak}: ADR-007 must reset it on a loss day`)
+			assert(dear.decliningDays == 1, `decliningDays {dear.decliningDays}`)
+
+			-- LTY-11's gate reads exactly that streak: the reset refuses the next permit slot.
+			local BusinessLogic = m["game/BusinessLogic"]
+			local claim = BusinessLogic.claimPermit({ permits = 1, slot = 2, streak = dear.streak })
+			assert(claim.ok == false, "a loss day still unlocked the next permit slot")
+			assert(
+				claim.reason == "chain",
+				`claim reason {tostring(claim.reason)}, expected "chain"`
+			)
+			assert(
+				BusinessLogic.streakChip(dear.streak).positive == false,
+				"the HUD chip reads positive after a loss day"
+			)
+
+			-- Three such days enter the declining state (LTY-12) with no QA command involved.
+			local decliningDays = 0
+			for day = 1, 3 do
+				local _, result = settleShop(theatre, 80, 0, decliningDays)
+				assert(result.net < 0, `decline day {day} net {result.net}`)
+				decliningDays = result.decliningDays
+				assert(decliningDays == day, `decliningDays after day {day} is {decliningDays}`)
+			end
+			assert(Settlement.isDeclining(decliningDays) == true, "three loss days did not decline")
+		end
+	)
+
+	t:test(
+		"round-04 #5: the §3 healthy Bakery day is bit-identical at the suggested price",
+		function()
+			local captured, result = settleShop({
+				commodity = "food",
+				window = "day",
+				suggestedPrice = 5,
+				priceMult = 1,
+				staff = 2,
+				staffSlots = 2,
+				stockCap = 60,
+				wholesale = 2,
+				wagePerStaff = 20,
+				utilityPerDay = 10,
+				stars = 2,
+			}, 1000, 0, 0)
+
+			assert(captured.unitsSold == 60, `units {captured.unitsSold}`)
+			assert(captured.revenue == 300, `revenue {captured.revenue}`)
+			assert(captured.unitPrice == 5 and captured.elasticity == 1.2, "diagnostics")
+			assert(
+				captured.capturedDemand > 300 and captured.capturedDemand < 450,
+				`captured {captured.capturedDemand}`
+			)
+			-- GAME_SPEC §3: revenue 300 - stock 120 - wages 40 - utilities 10 - rent 30 = +100.
+			assert(result.stock == 120, `stock {result.stock}`)
+			assert(result.wages == 40, `wages {result.wages}`)
+			assert(result.utilities == 10, `utilities {result.utilities}`)
+			assert(result.rent == 30, `rent {result.rent}`)
+			assert(result.net == 100, `net {result.net}`)
+			assert(
+				result.streak == 1 and result.declining == false,
+				"a healthy day must not decline"
+			)
+		end
+	)
+
+	t:test("round-04 #5: elasticity is deterministic and quantized to 1e-3", function()
+		local cases = { { 1.5, "food" }, { 0.75, "books" }, { 1.25, "clothing" }, { 1.5, "bogus" } }
+		for _, case in cases do
+			local first = Market.priceResponse(case[1], case[2])
+			local second = Market.priceResponse(case[1], case[2])
+			assert(first == second, `{case[2]} response is not reproducible`)
+			assert(
+				math.abs(first * 1000 - math.floor(first * 1000 + 0.5)) < 1e-9,
+				`{case[2]} response {first} is not 1e-3 quantized`
+			)
+		end
+		assert(Market.priceResponse(1.5, "food") == 0.615, "food @1.5")
+		assert(Market.priceResponse(0.5, "clothing") == 2.828, "clothing @0.5")
+
+		local shops = {
+			bakery(1, 1, 2, 1.0),
+			{
+				index = 2,
+				commodity = "books",
+				window = "day",
+				suggestedPrice = 12,
+				priceMult = 1.5,
+				qualityBonus = 0,
+				staff = 1,
+				staffSlots = 1,
+				stockCap = 30,
+				blockRow = 1,
+				blockCol = 2,
+				stars = 2,
+			},
+			{
+				index = 3,
+				commodity = "clothing",
+				window = "day",
+				suggestedPrice = 20,
+				priceMult = 0.75,
+				qualityBonus = 0.25,
+				staff = 2,
+				staffSlots = 2,
+				stockCap = 25,
+				blockRow = 1,
+				blockCol = 4,
+				stars = 2,
+			},
+		}
+		local one = Market.captureFor(shops, { OldTown = 1000 }, MIXES, CENTERS)
+		local two = Market.captureFor(shops, { OldTown = 1000 }, MIXES, CENTERS)
+		for i = 1, 3 do
+			assert(one[i].unitsSold == two[i].unitsSold, `shop {i} units diverged`)
+			assert(one[i].revenue == two[i].revenue, `shop {i} revenue diverged`)
+			assert(one[i].capturedDemand == two[i].capturedDemand, `shop {i} capture diverged`)
+			assert(one[i].unitPrice == two[i].unitPrice, `shop {i} unit price diverged`)
+			assert(one[i].elasticity == two[i].elasticity, `shop {i} elasticity diverged`)
+		end
+		-- The over-priced book shop sells less than the same shop at the nudge; the discounted
+		-- clothes shop is clamped by its 25-unit stock, so it cannot sell its way to free money.
+		assert(one[2].unitsSold < 30, `over-priced books sold {one[2].unitsSold} of 30`)
+		assert(
+			one[3].unitsSold == 25,
+			`discounted clothes sold {one[3].unitsSold}, expected the 25 cap`
+		)
+	end)
 end

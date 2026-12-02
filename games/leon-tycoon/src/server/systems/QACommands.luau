@@ -33,6 +33,21 @@
 --   Analytics.custom {event,value?}     fire one §12 custom event
 --   Audio.state {}                     live SoundGroup volumes + targets + parents (CORE-11 check)
 --   Audio.setVolume {group,volume}      move one mix group (the settings-slider path)
+--   Auction.start {blockId,floor?}      open a lease/force auction through the REAL remote path
+--   Auction.bid {auctionId,amount}      bid through the REAL remote path, escrow printed
+--   Auction.settle {auctionId}          close the window (clock jump) + settleDue, lease printed
+--   Input.fire {action}                 fire one §8 input action via the client's own InputMap
+--   Map.select {blockId}                select a block in CityMap, print the detail card text
+--   Permits.walk {}                     fresh profile, permits 1 -> Hotel unlock, every gate print
+--   QA.hardening {}                     LTY-22 report: validators + burst + limiter window + guards
+--   Asset.scan {}                       scan the DataModel for the asset-error id's consumer
+--
+-- CLIENT RELAY (round-04): Input.fire, Map.select, Asset.scan, Auction.start and Auction.bid run on
+-- the CLIENT (this file creates the Studio-only RemoteEvent `QAClientCommand`; init.client.luau
+-- listens). Two hard reasons: InputMap/CityMap live client-side, and a server may not call
+-- `FireServer` on its own remotes - the auction flow must be a real client request or it is not the
+-- real flow. The command returns immediately; the CLIENT prints `[QA] ...` with what it saw, and the
+-- server command waits (up to 3 s) for the observable effect before it reports.
 --
 -- Clock state: `QACommands.state.timeOffset` (seconds, ±30 days) is read by EVERY clock consumer
 -- — SettlementSystem (settlement grid + catch-up) and LightingSystem (sun/day-night) both add it
@@ -99,9 +114,56 @@ type ParsedArgs = QACommandSet.ParsedArgs
 type Handler = (player: Player, parsed: ParsedArgs) -> Response
 type ModuleTable = { [string]: unknown }
 
+--- One live auction as AuctionSystem.snapshot() publishes it (CityStoreLogic.AuctionBoardEntry).
+export type AuctionEntry = {
+	id: string,
+	blockId: string,
+	kind: string,
+	initiator: number,
+	listPrice: number,
+	minBid: number,
+	highBid: number?,
+	highBidder: number?,
+	endsAt: number,
+	bids: number,
+}
+
+--- What `AuctionSystem.snapshot()` answers (the AuctionSync payload).
+export type AuctionBoard = {
+	auctions: { AuctionEntry },
+	leases: { [string]: number },
+	leasedBlocks: number,
+	treasury: number,
+	now: number,
+}
+
+--- The LTY-22 hardening report, typed so a caller can read its fields without casting.
+export type HardeningReport = {
+	-- the hostile-payload zoo: how many values were fired, how many the narrowest guard refused
+	validators: { checked: number, refused: number },
+	-- a 60-call burst against a fresh 6/min limiter
+	burst: { calls: number, allowed: number, budgetPerMinute: number, windowSeconds: number },
+	-- the printed, honest description of that window (QACommandSet.limiterStamp)
+	window: { budgetPerMinute: number, used: number, windowSeconds: number, message: string },
+	-- Net.guard failure counters for the six management remotes
+	guards: { [string]: { failures: number, suppressed: number } },
+}
+
 local state: QAState = { timeOffset = 0 }
 local inited = false
 local calls = Net.limiter(MAX_QA_CALLS_PER_MINUTE)
+-- Reporting mirror of `calls`: Net.limiter owns the decision (it is production code) but keeps its
+-- timestamps in a closure, so QACommands keeps its own list of the SAME calls to print an honest
+-- window state (round-03b: "refused at +7 s and +12 s despite 6/min" - the window slides, it does
+-- not reset at :00). Both lists see exactly one insert per allowed call and prune at 60 s.
+local callStamps: { number } = {}
+-- Studio-only client relay (round-04). A server may not FireServer on its own remotes and cannot
+-- drive InputMap/CityMap, so the QA surface sends ONE RemoteEvent back to the invoking client; the
+-- client runs the real path and prints what it saw. Created in init() and nil everywhere else.
+local clientRelay: RemoteEvent? = nil
+-- How long a QA command waits for a real remote round-trip (the client fires, the system answers).
+local RELAY_WAIT_SECONDS = 3
+local RELAY_POLL_SECONDS = 0.05
 
 local function fail(message: string): Response
 	return { ok = false, result = message }
@@ -148,6 +210,64 @@ local function requireData(player: Player): ProfileData?
 		warn(`[QACommands] {player.Name} has no loaded profile yet`)
 	end
 	return data
+end
+
+-- ── the client relay (round-04) ─────────────────────────────────────────────────────────────────
+
+--- Send one client-side QA action to the player who invoked the command. Returns false when the
+--- relay does not exist (a live server, or a client that has not loaded the listener yet).
+---
+--- Why a relay and not a direct call: InputMap and CityMap live on the CLIENT, and a server may not
+--- `FireServer` on its own remotes (`FireServer` is client-only), so the real paths for input, map
+--- selection, the auction remote and the asset scan are only reachable from the client. The client
+--- (init.client.luau) runs the action and prints the result, so the playtest log carries the
+--- evidence rather than a server-side imitation of it.
+local function dispatchToClient(player: Player, action: string, args: Args): boolean
+	local relay = clientRelay
+	if relay == nil then
+		return false
+	end
+	relay:FireClient(player, action, args)
+	return true
+end
+
+--- Poll `probe` until it answers non-nil or `seconds` elapse (then one last read). A relay action is
+--- asynchronous by construction; a QA command may yield its RemoteFunction, it may not lie.
+local function waitFor<T>(seconds: number, probe: () -> T?): T?
+	local deadline = os.clock() + seconds
+	while os.clock() < deadline do
+		local value = probe()
+		if value ~= nil then
+			return value
+		end
+		task.wait(RELAY_POLL_SECONDS)
+	end
+	return probe()
+end
+
+--- Drop the reporting stamps that left the sliding window (same rule Net.limiter applies).
+local function pruneCallStamps(now: number): ()
+	while #callStamps > 0 and now - callStamps[1] >= QACommandSet.LIMITER_WINDOW_SECONDS do
+		table.remove(callStamps, 1)
+	end
+end
+
+--- The current QA surface window state: calls used inside the sliding minute, and how long ago the
+--- oldest of them fired (nil while the window is empty).
+local function callWindow(): { used: number, oldestAge: number? }
+	pruneCallStamps(os.clock())
+	local now = os.clock()
+	local oldest = if #callStamps > 0 then now - callStamps[1] else nil
+	return { used = #callStamps, oldestAge = oldest }
+end
+
+--- One greppable line describing the QA surface's own limiter, printed with every refusal.
+local function printCallWindow(prefix: string): ()
+	local window = callWindow()
+	print(
+		`[QA] {prefix} - `
+			.. QACommandSet.limiterStamp(MAX_QA_CALLS_PER_MINUTE, window.used, window.oldestAge)
+	)
 end
 
 -- ── clock ────────────────────────────────────────────────────────────────────────────────────
@@ -715,6 +835,386 @@ local function audioSetVolume(_player: Player, parsed: ParsedArgs): Response
 	return ok({ group = group, volume = result })
 end
 
+-- ── auction helpers ────────────────────────────────────────────────────────────────────────────
+
+--- The live auction board straight from AuctionSystem (the same table AuctionSync carries), or nil
+--- when the system is not loaded. Read-only: QA never mutates auction state directly, it drives the
+--- real remote path and then READS the result here.
+local function auctionBoard(): AuctionBoard?
+	local ran, result = callSibling("AuctionSystem", "snapshot")
+	if not ran or type(result) ~= "table" then
+		return nil
+	end
+	return result :: AuctionBoard
+end
+
+--- The live auction with that id (nil when it is closed, settled or never existed).
+local function findAuction(auctionId: string): AuctionEntry?
+	local board = auctionBoard()
+	if board == nil then
+		return nil
+	end
+	for _, entry in board.auctions do
+		if entry.id == auctionId then
+			return entry
+		end
+	end
+	return nil
+end
+
+--- The open auction on one block, if any.
+local function openAuctionOn(blockId: string): AuctionEntry?
+	local board = auctionBoard()
+	if board == nil then
+		return nil
+	end
+	for _, entry in board.auctions do
+		if entry.blockId == blockId then
+			return entry
+		end
+	end
+	return nil
+end
+
+--- One board row as a log line: `A1 B31 force floor 1000 high 1000 ends in 118s`.
+local function describeAuction(entry: AuctionEntry, now: number): string
+	local high = if entry.highBid ~= nil then tostring(entry.highBid) else "no bids"
+	return `{entry.id} {entry.blockId} {entry.kind} floor {entry.listPrice} high {high} `
+		.. `ends in {math.max(0, entry.endsAt - now)}s`
+end
+
+-- ── auction evidence (round-04) ─────────────────────────────────────────────────────────────────
+
+--- Bid on a live auction through the REAL AuctionBidRequest path (the client fires it) and print the
+--- escrow movement the profile actually saw. Round-03b: "start+bid flow has no evidence path at
+--- all" - this is that path, and the escrow charge is read from the profile, not asserted.
+local function auctionBid(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local auctionId = parsed.auctionId :: string
+	local amount = parsed.amount :: number
+	if clientRelay == nil then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	local entry = findAuction(auctionId)
+	if entry == nil then
+		return fail(`auction "{auctionId}" is not open - run Auction.start first`)
+	end
+	if amount < entry.minBid then
+		print(
+			`[QA] Auction.bid refused - {amount} is below the minimum legal next bid `
+				.. `{entry.minBid} (auction {auctionId})`
+		)
+		return fail(`bid {amount} is below the minimum next bid {entry.minBid}`)
+	end
+
+	local cashBefore = data.cash
+	dispatchToClient(player, "Auction.bid", { auctionId = auctionId, amount = amount })
+	print(
+		`[QA] Auction.bid {auctionId} {amount} - dispatched through the real AuctionBidRequest remote `
+			.. `(cash before {cashBefore})`
+	)
+
+	-- The real handler charges the escrow and stamps the high bid; watch both land (never assume).
+	local charged = waitFor(RELAY_WAIT_SECONDS, function(): number?
+		return if data.cash ~= cashBefore then data.cash else nil
+	end)
+	local accepted = waitFor(1, function(): AuctionEntry?
+		local live = findAuction(auctionId)
+		if live ~= nil and live.highBid == amount then
+			return live
+		end
+		return nil
+	end)
+	if charged == nil or accepted == nil then
+		print(
+			`[QA] Auction.bid {auctionId} {amount} - no escrow observed (cash stays {cashBefore}); `
+				.. `read the [AuctionSystem] refusal line above`
+		)
+		return fail(`bid {amount} on {auctionId} was not accepted`)
+	end
+
+	local cashAfter = charged :: number
+	local bidEntry = accepted :: AuctionEntry
+	print(
+		`[QA] Auction.bid {auctionId} {amount} - escrow charged {cashBefore} -> {cashAfter} `
+			.. `(held {cashBefore - cashAfter}), {describeAuction(bidEntry, clockNow())}`
+	)
+	return ok({
+		auctionId = auctionId,
+		amount = amount,
+		cashBefore = cashBefore,
+		cashAfter = cashAfter,
+		held = cashBefore - cashAfter,
+		endsAt = bidEntry.endsAt,
+	})
+end
+
+--- Open a block-lease auction through the REAL AuctionStartRequest path, then (when `floor` is
+--- given) place the opening bid through the same real bid path.
+---
+--- Kind is server-derived, never client-chosen: R9 makes ★4/★5 land lease-auction-only, so QA asks
+--- for the only legal kind the block has.
+local function auctionStart(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local blockId = parsed.blockId :: string
+	local row, col = CityLogic.parseBlockId(blockId)
+	if row == nil or col == nil then
+		return fail(`"{blockId}" is not a block on the city map`)
+	end
+	if CityLogic.isParkBlock(blockId) then
+		return fail(CityLogic.PARK_PROTECTED_MESSAGE)
+	end
+	if clientRelay == nil then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	local existing = openAuctionOn(blockId)
+	if existing ~= nil then
+		return fail(`{blockId} already has an open auction ({existing.id})`)
+	end
+	local kind = if CityLogic.isPremiumBlock(blockId) then "lease" else "force"
+	local priceOk, priceRaw = pcall(CityLogic.blockLeaseListPrice, blockId)
+	local listPrice = if priceOk and type(priceRaw) == "number" then priceRaw :: number else 0
+
+	dispatchToClient(player, "Auction.start", { blockId = blockId, kind = kind })
+	print(
+		`[QA] Auction.start {blockId} kind={kind} list price {listPrice} - dispatched through the `
+			.. `real AuctionStartRequest remote`
+	)
+
+	local opened = waitFor(RELAY_WAIT_SECONDS, function(): AuctionEntry?
+		return openAuctionOn(blockId)
+	end)
+	if opened == nil then
+		print(
+			`[QA] Auction.start {blockId} - no auction appeared; read the [AuctionSystem] refusal line`
+		)
+		return fail(`no auction opened on {blockId} - the [AuctionSystem] line carries the reason`)
+	end
+
+	local entry = opened :: AuctionEntry
+	print(`[QA] Auction.start opened - {describeAuction(entry, clockNow())}`)
+
+	local floorValue = parsed.floor
+	if type(floorValue) == "number" then
+		if floorValue < entry.minBid then
+			print(
+				`[QA] Auction.start note - floor {floorValue} is below the min legal bid `
+					.. `{entry.minBid}; the real handler will refuse it`
+			)
+		end
+		return auctionBid(player, { auctionId = entry.id, amount = floorValue })
+	end
+
+	return ok({
+		auctionId = entry.id,
+		blockId = blockId,
+		kind = entry.kind,
+		listPrice = listPrice,
+		minBid = entry.minBid,
+		endsAt = entry.endsAt,
+	})
+end
+
+--- Fast-forward the shared clock past one auction's window and resolve it through
+--- AuctionSystem.settleDue (the ticker's own entry point), then print what the city registry says.
+local function auctionSettle(_player: Player, parsed: ParsedArgs): Response
+	local auctionId = parsed.auctionId :: string
+	local board = auctionBoard()
+	if board == nil then
+		return fail("AuctionSystem unavailable - it must be in the server boot ORDER")
+	end
+	local entry = findAuction(auctionId)
+	if entry == nil then
+		return fail(`auction "{auctionId}" is not open`)
+	end
+
+	local jump = entry.endsAt + 1 - board.now
+	if jump > 0 then
+		reportClock("Auction.settle", "before")
+		local want = state.timeOffset + jump
+		local applied = shiftOffset(jump)
+		reportClock("Auction.settle", "after")
+		if applied < want then
+			print(`[QA] Auction.settle - the ±{MAX_TIME_OFFSET}s clock window clipped the jump`)
+		end
+	else
+		print(`[QA] Auction.settle {auctionId} - the window is already closed, settling now`)
+	end
+
+	local ran, resolved = callSibling("AuctionSystem", "settleDue")
+	if not ran then
+		return fail(`settle pass failed: {resolved}`)
+	end
+	local resolvedCount = if type(resolved) == "number" then resolved :: number else 0
+
+	local leases = CityStore.allLeases()
+	local lease = leases[entry.blockId]
+	local landlord = if lease ~= nil
+		then `{lease.landlordUserId} for {lease.price}`
+		else "none (no bids, or the lease was refused)"
+	print(
+		`[QA] Auction.settle {auctionId} ({entry.blockId}) - {resolvedCount} due auction(s) resolved; `
+			.. `landlord now {landlord}`
+	)
+	return ok({
+		auctionId = auctionId,
+		blockId = entry.blockId,
+		resolved = resolvedCount,
+		highBid = entry.highBid,
+		highBidder = entry.highBidder,
+		landlord = if lease ~= nil then lease.landlordUserId else nil,
+		leasePrice = if lease ~= nil then lease.price else nil,
+	})
+end
+
+-- ── client paths the OS input tools cannot reach ──────────────────────────────────────────────
+
+--- Fire one §8 input action through the client's own InputMap binding. The client prints the
+--- handled result (and the panel that was open), so "Esc closes the manage panel" becomes judgeable
+--- with no keyboard tool at all.
+local function inputFire(player: Player, parsed: ParsedArgs): Response
+	local action = parsed.action :: string
+	if not dispatchToClient(player, "Input.fire", { name = action }) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(`[QA] Input.fire {action} - dispatched to {player.Name}'s client (real InputMap path)`)
+	return ok({ action = action, dispatched = true })
+end
+
+--- Select a block in CityMap and print the rendered detail card text. The client owns the render,
+--- so the text comes from MapViewModel through the SAME paint the click path uses.
+local function mapSelect(player: Player, parsed: ParsedArgs): Response
+	local blockId = parsed.blockId :: string
+	local row, col = CityLogic.parseBlockId(blockId)
+	if row == nil or col == nil then
+		return fail(`"{blockId}" is not a block on the city map`)
+	end
+	if not dispatchToClient(player, "Map.select", { blockId = blockId }) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(`[QA] Map.select {blockId} - dispatched to {player.Name}'s client (real CityMap paint)`)
+	return ok({ blockId = blockId, dispatched = true })
+end
+
+--- Scan the DataModel for the consumer of the asset-error id (round-01..round-03b: never found).
+--- The scan itself runs on the client (that is where the error fires and where StarterGui instances
+--- live); this command just asks for it again on demand, print included.
+local function assetScan(player: Player, _parsed: ParsedArgs): Response
+	local dispatched = dispatchToClient(player, "Asset.scan", { id = QACommandSet.ASSET_SCAN_ID })
+	if not dispatched then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(
+		`[QA] Asset.scan - asked {player.Name}'s client for the rbxassetid://`
+			.. `{QACommandSet.ASSET_SCAN_ID} consumer`
+	)
+	return ok({ assetId = QACommandSet.ASSET_SCAN_ID, dispatched = true })
+end
+
+-- ── permit walk (round-04) ─────────────────────────────────────────────────────────────────────
+
+--- Permits.walk {}: reset to a fresh profile, then walk permits 1 -> 2 -> ... -> the Hotel's unlock
+--- permit, printing the gate result at every rung. Each rung is shown BOTH ways the ADR-006 rule can
+--- answer: refused at streak 0 (the honest "chain" gate) and granted once the gating business is
+--- marked profitable-complete (`PERMIT_STREAK_DAYS`), which is what the settlement would do.
+local function permitsWalk(player: Player, _parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local hotel = Catalog.get("Hotel")
+	if hotel == nil then
+		return fail("the catalog has no Hotel archetype")
+	end
+	local hotelPermit = hotel.unlockPermit
+
+	local reset = dataReset(player, {})
+	if not reset.ok then
+		return reset
+	end
+	local resetPayload = reset.result :: { [string]: unknown }
+	print(
+		`[QA] Permits.walk - fresh profile (permits {data.permits}, cash {data.cash}, `
+			.. `released {tostring(resetPayload.releasedSlabs)} slab(s))`
+	)
+
+	local steps: { string } = {}
+	local unlockedAt: number? = nil
+	local streakDays = BusinessLogic.PERMIT_STREAK_DAYS
+	for slot = 2, MAX_PERMITS do
+		local permits = data.permits
+		local refused = BusinessLogic.claimPermit({
+			permits = permits,
+			slot = slot,
+			streak = 0,
+			slabId = nil,
+		})
+		local before = BusinessLogic.chainEntry(slot - 1, 0, permits)
+		local after = BusinessLogic.chainEntry(slot - 1, streakDays, permits)
+		local claim = BusinessLogic.claimPermit({
+			permits = permits,
+			slot = slot,
+			streak = streakDays,
+			slabId = nil,
+		})
+		local line = `[QA] Permits.walk slot {slot}: streak 0 -> refused `
+			.. `"{refused.reason}"; rung {before.slot} complete={before.complete} -> mark `
+			.. `{streakDays} profitable days complete={after.complete} -> claim ok={claim.ok} `
+			.. `permits {permits} -> {claim.permits}`
+		print(line)
+		table.insert(steps, line)
+		if not claim.ok then
+			break
+		end
+		data.permits = claim.permits
+		if hotelPermit <= data.permits then
+			unlockedAt = data.permits
+			print(
+				`[QA] Permits.walk - Hotel unlocked at permits {data.permits} `
+					.. `(unlockPermit {hotelPermit})`
+			)
+			break
+		end
+	end
+
+	-- The placement half of the same gate: validatePlace is the predicate the real remote runs.
+	local placeable, placeReason = BusinessLogic.validatePlace({
+		permit = data.permits,
+		cash = data.cash,
+		slabOwned = true,
+		slabEmpty = true,
+		archetypeUnlocked = hotelPermit <= data.permits,
+		buildCost = hotel.buildCost,
+		businessesCount = 0,
+		parkBlock = false,
+	})
+	local suffix = if placeReason ~= nil then ` (refused: {placeReason})` else " (would place)"
+	print(
+		`[QA] Permits.walk - Hotel placement gate at permits {data.permits}: ok={placeable}{suffix}`
+	)
+
+	syncCity(player)
+	return ok({
+		hotelPermit = hotelPermit,
+		permits = data.permits,
+		unlockedAt = unlockedAt,
+		hotelPlaceable = placeable,
+		hotelPlaceRefusal = placeReason,
+		steps = steps,
+		cash = data.cash,
+	})
+end
+
+--- Forward declaration: the LTY-22 section below owns the hardening report and its command, and the
+--- command table above it must be able to name the handler (a local declared here is assigned there).
+local hardeningCommand: Handler
+
 --- Canonical command name -> handler. Aliases never appear here: QACommandSet resolves them.
 local handlers: { [string]: Handler } = {
 	help = helpCommand,
@@ -735,6 +1235,14 @@ local handlers: { [string]: Handler } = {
 	["Analytics.custom"] = analyticsCustom,
 	["Audio.state"] = audioState,
 	["Audio.setVolume"] = audioSetVolume,
+	["Auction.start"] = auctionStart,
+	["Auction.bid"] = auctionBid,
+	["Auction.settle"] = auctionSettle,
+	["Input.fire"] = inputFire,
+	["Map.select"] = mapSelect,
+	["Permits.walk"] = permitsWalk,
+	["QA.hardening"] = hardeningCommand,
+	["Asset.scan"] = assetScan,
 }
 
 local function handle(player: Player, command: string, args: Args): Response
@@ -785,9 +1293,11 @@ local GUARDED_HANDLERS: { string } = {
 	"UpgradeBuyRequest",
 }
 
---- LTY-22 evidence in one call:
----   require(game.ServerScriptService.Server.systems.QACommands).hardening()
-local function hardeningReport(): { [string]: unknown }
+--- LTY-22 evidence in one call. Read-only: it mutates no state, so it is safe to run any time.
+--- `Net` keeps its limiter timestamps in a closure, so the WINDOW state reported here is the QA
+--- surface's own mirror (callWindow) - that is the honest limiter a reviewer can watch, and the
+--- explanation for the round-03b "+7 s / +12 s refused" (a sliding 60 s window, not a :00 reset).
+local function hardeningReport(): HardeningReport
 	local refused = 0
 	for _, payload in HOSTILE_PAYLOADS do
 		-- The price-multiplier band is the narrowest numeric guard a handler applies, so the whole
@@ -807,19 +1317,66 @@ local function hardeningReport(): { [string]: unknown }
 
 	local guards: { [string]: { failures: number, suppressed: number } } = {}
 	for _, name in GUARDED_HANDLERS do
-		local report = Net.guardReport(name)
-		guards[name] = { failures = report.failures, suppressed = report.suppressed }
+		local guardStats = Net.guardReport(name)
+		guards[name] = { failures = guardStats.failures, suppressed = guardStats.suppressed }
 	end
 
+	local window = callWindow()
 	return {
 		validators = { checked = #HOSTILE_PAYLOADS, refused = refused },
-		burst = { calls = 60, allowed = allowed, budgetPerMinute = 6 },
+		burst = {
+			calls = 60,
+			allowed = allowed,
+			budgetPerMinute = 6,
+			windowSeconds = QACommandSet.LIMITER_WINDOW_SECONDS,
+		},
+		window = {
+			budgetPerMinute = MAX_QA_CALLS_PER_MINUTE,
+			used = window.used,
+			windowSeconds = QACommandSet.LIMITER_WINDOW_SECONDS,
+			message = QACommandSet.limiterStamp(
+				MAX_QA_CALLS_PER_MINUTE,
+				window.used,
+				window.oldestAge
+			),
+		},
 		guards = guards,
 	}
 end
 
+--- QA.hardening {}: print AND return the LTY-22 report, including the honest limiter window state.
+function hardeningCommand(_player: Player, _parsed: ParsedArgs): Response
+	local report = hardeningReport()
+	local validators = report.validators
+	local burst = report.burst
+	print(
+		`[QA] hardening validators: {validators.checked} checked / {validators.refused} refused `
+			.. `(hostile-payload zoo vs Net.check.number 0.5..1.5)`
+	)
+	print(
+		`[QA] hardening burst: {burst.calls} calls -> {burst.allowed} allowed; budget `
+			.. `{burst.budgetPerMinute}/min in a SLIDING {burst.windowSeconds}s window (a further call `
+			.. `is refused until the oldest of those {burst.allowed} is {burst.windowSeconds}s old)`
+	)
+	print(`[QA] hardening QA limiter: {report.window.message}`)
+	for name, stats in report.guards do
+		print(
+			`[QA] hardening guard {name}: failures {stats.failures}, suppressed {stats.suppressed}`
+		)
+	end
+	return ok(report)
+end
+
 local function onServerInvoke(player: Player, command: unknown, args: unknown): Response
-	if not calls:allow(tostring(player.UserId)) then
+	local now = os.clock()
+	pruneCallStamps(now)
+	local permitted = calls:allow(tostring(player.UserId))
+	if permitted then
+		table.insert(callStamps, now)
+	else
+		-- A refusal prints the window it is measured against, so "6/min" can never again look like
+		-- a contradiction: the slots free only when the oldest call is a minute old.
+		printCallWindow(`{player.Name} refused (rate limited)`)
 		return fail("rate limited")
 	end
 	if type(command) ~= "string" then
@@ -839,12 +1396,37 @@ local function init()
 		return
 	end
 	Net.remoteFunction("QACommand").OnServerInvoke = onServerInvoke
+	-- The Studio-only client relay (round-04). InputMap/CityMap/the auction remotes are CLIENT paths
+	-- and a server may not FireServer, so the QA surface hands the action to the invoking client.
+	clientRelay = Net.remote("QAClientCommand")
 	print(
 		`[QACommands] Studio QA surface ready (RemoteFunction QACommand, `
 			.. `{#QACommandSet.names()} commands; invoke "help")`
 	)
-	-- LTY-22: the exploit audit is a call, not a command (it touches no state and needs no args).
-	print("[QA] hardening hook ready - QACommands.hardening() prints the fuzz + guard report")
+	print(
+		`[QA] client relay ready (QAClientCommand: Input.fire, Map.select, Asset.scan, `
+			.. `Auction.start, Auction.bid run through the client's REAL remotes)`
+	)
+	-- LTY-22: the exploit audit is a call AND a command (round-04), and either prints the same report.
+	print("[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report")
+	-- Round-04 evidence: the ranking denominator and the preview banner the panel renders.
+	print(
+		"[QA] leaderboard evidence - see the client panel footer (row denominator) and the "
+			.. "STUDIO PREVIEW banner when OrderedDataStore is unavailable"
+	)
+	-- Round-04: AuctionSystem boots AFTER QACommands (init.server ORDER), so its remotes only exist a
+	-- moment later. This one delayed line is the runtime proof the auction wiring is live, and it
+	-- names any remote that is missing instead of letting a QA bid fail silently.
+	task.delay(1, function()
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local states: { string } = {}
+		for _, name in { "AuctionStartRequest", "AuctionBidRequest", "AuctionReply", "AuctionSync" } do
+			local found = if remotes ~= nil then remotes:FindFirstChild(name) else nil
+			local label = if found ~= nil then "ok" else "MISSING"
+			table.insert(states, `{name}={label}`)
+		end
+		print(`[QA] auction wiring: {table.concat(states, " ")}`)
+	end)
 	-- Baseline clock evidence: the offset every consumer starts from (0 = real time).
 	print(`[QA] {QACommandSet.clockStamp(state.timeOffset)}`)
 end
@@ -857,6 +1439,8 @@ local QACommands = {
 	commandSet = QACommandSet,
 	-- LTY-22: the live-server half of the exploit audit (validators + limiter + guard counters).
 	hardening = hardeningReport,
+	-- The QA surface's own sliding window (used/budget), so a reviewer can watch it free up.
+	callWindow = callWindow,
 }
 
 return QACommands

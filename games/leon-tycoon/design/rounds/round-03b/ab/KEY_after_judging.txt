@@ -1,0 +1,25 @@
+== ROUND-03B BLIND A/B KEY (written AFTER judging) ==
+Judged by vision-agent per-side scoring with an identical rubric; sides assigned before judging.
+p1: A = OURS after-street-avenue-a.jpg   | B = REF mt_09_oldgames_9.jpg
+p2: A = REF mt_10_oldgames_10.jpg        | B = OURS after-street-business-row.jpg
+p3: A = OURS after-street-bakery-corner.jpg | B = REF mt_11_pcgames_97991.jpg
+p4: A = REF mt_12_nexusmods_full.png     | B = OURS after-aerial-45deg.jpg
+
+Per-side aspect scores (1-10; composition / facade / lighting / life / text):
+p1 ours: 4/2/4/5/2 = 17   ref: 5/4/4/4/6 = 23  -> REF wins; fidelity ours vs ref ~ 70%
+   (ours ahead only on life: 13-15 peds + queued traffic vs ref's zero pedestrians;
+    ref has large readable street-name banners, richer roofline; ours has zero readable signs)
+p2 ref:  4/4/4/3/5 = 20   ours: 3/2/3/1/4 = 13 -> REF wins; fidelity ~ 65%
+   (ours: ~70% of frame empty plots (plots-first), 1 readable sign (CAFE), 1 ped, 0 cars;
+    ref: MARVIN GARDENS band readable, denser built street, but ALSO zero peds)
+p3 ours: 4/3/5/2/4 = 18   ref: 4/3/3/3/4 = 17  -> OURS wins (marginal); fidelity ~ 90-95%
+   (ours: 3 readable signs BEAUTY PARLOR / SHOPPING / BOOK-STORE, better cohesion;
+    ref: brick texture, sign band, clock, tram tracks - still flatter, muddier palette)
+p4 ref:  5/3/3/4/2 = 17   ours: 2/2/1/4/1 = 10 -> REF wins decisively; fidelity ~ 60%
+   (ours: roads dead-end into void, featureless teal plane horizon, no rim, roofs still
+    read uniform at zoom, 1 tower breaks roofline; life advantage (ours has HUD traffic only)
+    does not rescue composition)
+
+Fidelity summary: street ~ 70-90% (p1 70 / p2 65 / p3 ~90); aerial ~ 60%.
+NOTE: our street captures show a plots-first EMPTY city (only ~10% NPC buildings, no player
+built blocks on those streets at capture time) - the vacancy itself drives the p2 loss.

@@ -476,4 +476,174 @@ return function(t, m)
 			assert(expected[name] == true, `unexpected mix group {name}`)
 		end
 	end)
+
+	t:test("the round-04 evidence commands are registered with their argument rules", function()
+		-- Auction evidence (round-03b C13: the flow had no drive path at all).
+		local start = QACommandSet.get("Auction.start")
+		assert(start ~= nil, "Auction.start must exist")
+		assert(#start.summary > 0 and #start.example > 0, "Auction.start needs help text")
+		local started = QACommandSet.parseArgs(start, { blockId = "B31" })
+		assert(started ~= nil and started.blockId == "B31", "Auction.start needs only a blockId")
+		assert(started.floor == nil, "floor is optional")
+		local withFloor = QACommandSet.parseArgs(start, { blockId = "B31", floor = 1000 })
+		assert(withFloor ~= nil and withFloor.floor == 1000, "an opening bid must parse")
+		assert(
+			QACommandSet.parseArgs(start, { blockId = "B31", floor = 0 }) == nil,
+			"a 0 opening bid must be refused"
+		)
+		assert(
+			QACommandSet.parseArgs(start, { blockId = "B31", floor = 1.5 }) == nil,
+			"a fractional bid must be refused"
+		)
+		assert(QACommandSet.parseArgs(start, {}) == nil, "the block is required")
+		assert(
+			QACommandSet.parseArgs(start, { blockId = "B31:S12" }) == nil,
+			"a slab id is not a block id"
+		)
+
+		local bid = QACommandSet.get("Auction.bid")
+		assert(bid ~= nil, "Auction.bid must exist")
+		local parsedBid = QACommandSet.parseArgs(bid, { auctionId = "A1", amount = 1000 })
+		assert(parsedBid ~= nil and parsedBid.amount == 1000, "a legal bid must parse")
+		assert(QACommandSet.parseArgs(bid, { auctionId = "A1" }) == nil, "amount is required")
+		assert(QACommandSet.parseArgs(bid, { amount = 1000 }) == nil, "auctionId is required")
+		for _, bad in { "A", "a1", "1", "A1x", "A1234", "A1 " } do
+			assert(
+				QACommandSet.parseArgs(bid, { auctionId = bad, amount = 1000 }) == nil,
+				`"{bad}" must not be an auction id`
+			)
+		end
+		for _, good in { "A1", "A12", "A123" } do
+			assert(
+				QACommandSet.parseArgs(bid, { auctionId = good, amount = 1000 }) ~= nil,
+				`"{good}" is an auction id`
+			)
+		end
+
+		local settle = QACommandSet.get("Auction.settle")
+		assert(settle ~= nil, "Auction.settle must exist")
+		assert(
+			QACommandSet.parseArgs(settle, { auctionId = "A2" }) ~= nil,
+			"Auction.settle takes the auction id"
+		)
+		assert(QACommandSet.parseArgs(settle, {}) == nil, "the auction id is required")
+
+		-- The keyboard-free input path (round-03b C11/B9: M/O/Esc were unjudgeable).
+		local fire = QACommandSet.get("Input.fire")
+		assert(fire ~= nil, "Input.fire must exist")
+		for _, action in QACommandSet.INPUT_ACTIONS do
+			assert(
+				QACommandSet.parseArgs(fire, { action = action }) ~= nil,
+				`input action "{action}" must parse`
+			)
+		end
+		assert(QACommandSet.parseArgs(fire, { action = "Map" }) == nil, "actions are lowercase")
+		assert(QACommandSet.parseArgs(fire, { action = "jump" }) == nil, "unknown action refused")
+		assert(QACommandSet.parseArgs(fire, {}) == nil, "the action is required")
+
+		-- Block-click evidence (round-03b C16/B10: the detail card was unverifiable).
+		local select = QACommandSet.get("Map.select")
+		assert(select ~= nil, "Map.select must exist")
+		assert(QACommandSet.parseArgs(select, { blockId = "B12" }) ~= nil, "a block id must parse")
+		assert(QACommandSet.parseArgs(select, { blockId = "B12:S34" }) == nil, "not a block id")
+		assert(QACommandSet.parseArgs(select, {}) == nil, "the block id is required")
+
+		-- Zero-argument evidence commands.
+		for _, name in { "Permits.walk", "QA.hardening", "Asset.scan" } do
+			local spec = QACommandSet.get(name)
+			assert(spec ~= nil, `{name} must exist`)
+			assert(#spec.args == 0, `{name} takes no arguments`)
+			assert(#spec.summary > 0 and #spec.example > 0, `{name} needs help text`)
+			assert(QACommandSet.parseArgs(spec, {}) ~= nil, name .. " parses {}")
+		end
+	end)
+
+	t:test("the input-action contract matches the client's §8 input map", function()
+		local expected = { back = true, manage = true, map = true, settings = true }
+		assert(#QACommandSet.INPUT_ACTIONS == 4, "the map has four panel actions")
+		for _, name in QACommandSet.INPUT_ACTIONS do
+			assert(expected[name] == true, `unexpected input action {name}`)
+		end
+		assert(QACommandSet.INPUT_ACTIONS[1] == "map", "the list order is the input map order")
+	end)
+
+	t:test("the limiter stamp names the sliding window and the real wait", function()
+		local window = QACommandSet.LIMITER_WINDOW_SECONDS
+		assert(window == 60, "Net.limiter's window is 60 s")
+
+		local room = QACommandSet.limiterStamp(6, 4, nil)
+		assert(
+			string.find(room, "limiter 4/6", 1, true) ~= nil,
+			`the used/budget pair must be verbatim: {room}`
+		)
+		assert(string.find(room, "sliding 60s window", 1, true) ~= nil, "the window is named")
+		assert(string.find(room, "2 slots free", 1, true) ~= nil, "the free count is printed")
+
+		local last = QACommandSet.limiterStamp(6, 5, nil)
+		assert(string.find(last, "1 slot free", 1, true) ~= nil, `one slot is singular: {last}`)
+
+		-- Full window: the wait is the remainder of the OLDEST call's minute, never 0.
+		local full = QACommandSet.limiterStamp(6, 6, 0)
+		assert(string.find(full, "full", 1, true) ~= nil, `a full window says so: {full}`)
+		assert(
+			string.find(full, "next slot frees in 60s", 1, true) ~= nil,
+			`a fresh burst waits the whole window: {full}`
+		)
+		assert(
+			string.find(QACommandSet.limiterStamp(6, 6, 45), "next slot frees in 15s", 1, true)
+				~= nil,
+			"45 s into the window, 15 s remain"
+		)
+		assert(
+			string.find(QACommandSet.limiterStamp(6, 6, 100), "next slot frees in 1s", 1, true)
+				~= nil,
+			"an over-aged window still promises at least a second"
+		)
+		-- Junk in, honest out: NaN/inf/negative can never print "nan/nan".
+		for _, used in { 0 / 0, math.huge, -1, 99 } do
+			local stamp = QACommandSet.limiterStamp(6, used, 0 / 0)
+			assert(
+				string.find(stamp, "limiter", 1, true) == 1,
+				`every stamp starts with the limiter label: {stamp}`
+			)
+			assert(string.find(stamp, "nan", 1, true) == nil, `no NaN leaks into the log: {stamp}`)
+			assert(
+				string.find(stamp, "inf", 1, true) == nil,
+				`no infinity leaks into the log: {stamp}`
+			)
+		end
+		assert(
+			string.find(QACommandSet.limiterStamp(6, 99, 0), "limiter 6/6", 1, true) ~= nil,
+			"used is clamped to the budget"
+		)
+		assert(
+			string.find(QACommandSet.limiterStamp(0, 0, nil), "limiter 0/1", 1, true) ~= nil,
+			"a nonsense budget still prints a legal pair"
+		)
+	end)
+
+	t:test("the permits walk targets the Hotel's real unlock permit", function()
+		local Catalog = m["game/Catalog"]
+		local hotel = Catalog.get("Hotel")
+		assert(hotel ~= nil, "the catalog must carry the Hotel")
+		assert(type(hotel.unlockPermit) == "number", "Hotel.unlockPermit must be a number")
+		assert(
+			hotel.unlockPermit > 1 and hotel.unlockPermit <= QACommandSet.MAX_PERMITS,
+			`the walk must be able to reach permit {hotel.unlockPermit}`
+		)
+		-- Every rung the walk prints is a real gate: slot 2 needs the gating rung's streak.
+		local refused = BusinessLogic.claimPermit({ permits = 1, slot = 2, streak = 0 })
+		assert(refused.ok == false and refused.reason == "chain", "a 0-streak rung is refused")
+		local granted = BusinessLogic.claimPermit({
+			permits = 1,
+			slot = 2,
+			streak = BusinessLogic.PERMIT_STREAK_DAYS,
+		})
+		assert(granted.ok == true and granted.permits == 2, "a complete rung claims slot 2")
+	end)
+
+	t:test("the asset scan id is the one the console has been reporting", function()
+		assert(QACommandSet.ASSET_SCAN_ID == 203785492, "the scan must hunt the real asset id")
+		assert(QACommandSet.ASSET_SCAN_ID % 1 == 0, "an asset id is whole")
+	end)
 end

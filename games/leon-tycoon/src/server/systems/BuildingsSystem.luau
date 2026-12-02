@@ -6,9 +6,14 @@
 -- ProximityPrompt on the door, paints the sign face and switches the windows to neon at night.
 --
 -- Model contract (one Model per business, named "Biz_<slabId>", tagged "BizModel" + "Building"):
---   * "Body"                 the 7 x h x 7 mass BuildingKit sizes by archetype (PrimaryPart, the
---                            only collidable part — every decoration is CanCollide=false so a
---                            player never snags on a cornice, awning or sign)
+--   * "Body"                 the LOWER 60% masonry plinth of the wall (PrimaryPart, the only
+--                            collidable part — every decoration is CanCollide=false so a player never
+--                            snags on a cornice, awning or sign). ROUND-04: the kit draws one flat
+--                            Body; this drawer splits it into the §7 two-band elevation (see below)
+--   * "WallUpper"            the upper 40% plaster storey, concentric with the plinth
+--   * "WallSeam"             the brass string course at the ~60% joint (snapped clear of any
+--                            window pane), 0.26 studs proud on every side so the band split reads as
+--                            a shadow ledge, not a texture swap
 --   * "Door"                 carries the ProximityPrompt: ActionText "Manage <name>", ObjectText the
 --                            slab id, HoldDuration 0, MaxActivationDistance 12
 --   * "Sign" + "SignFrame"   Neon board on a mounted frame; the archetype name is painted onto the
@@ -36,6 +41,12 @@
 --   * attributes             slabId / archetype / height / roofShape / windowPattern / floors, so a
 --                            later system (auctions, stats, cosmetics) never parses part names
 --
+-- TWO-BAND WALLS (round-04): the round-03b critic found zero buildings with two horizontal colour
+-- bands — every wall was one flat colour from pavement to cornice. Every placed business now wears
+-- WorldGenPlan.wallBandParts(...): a brick-tinted plinth (60%), a plaster-tinted upper storey (40%)
+-- and a brass seam at the joint. It is the SAME recipe (and the same numbers) the ambience shopper
+-- next door wears, so a player's shop never looks like it came from another game.
+--
 -- NIGHT WINDOWS (LTY-23 + LTY-25): every glass part remembers its day colour/material and the
 -- warm lamp colour it should glow with (attributes dayColor / dayMaterial / nightColor). A 30 s
 -- watcher reads LightingSystem.isNight() and, only while it is night, switches those parts to
@@ -61,6 +72,9 @@ local Net = require(Game:WaitForChild("Net"))
 local Catalog = require(Game:WaitForChild("Catalog"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local BuildingKit = require(Game:WaitForChild("BuildingKit"))
+-- Shared, engine-free: the two-band wall recipe and the signage font families live there, so a
+-- placed shop and the ambience shop next door are built from the SAME numbers and the same type.
+local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -78,6 +92,11 @@ local CITY_FOLDER_NAME = "City"
 local BUSINESSES_FOLDER_NAME = "Businesses"
 local MODEL_PREFIX = "Biz_"
 local BODY_PART_NAME = "Body"
+-- Round-04 two-band elevation: the kit draws ONE flat-coloured Body, and this drawer splits it into
+-- the §7 masonry plinth ("Body" stays the collidable PrimaryPart), the plaster upper storey and the
+-- brass string course at the joint. Names are stable so QA can count the bands without parsing colors.
+local WALL_UPPER_PART_NAME = "WallUpper"
+local WALL_SEAM_PART_NAME = "WallSeam"
 local DOOR_PART_NAME = "Door"
 local SIGN_PART_NAME = "Sign"
 local BUILDING_TAG = "Building"
@@ -224,6 +243,52 @@ local function createPart(spec: BuildingKit.PartSpec, origin: Vector3): BasePart
 	return part
 end
 
+--- ROUND-04 TWO-BAND WALLS: emit the §7 elevation for one placed business in place of the kit's
+--- single flat Body — a 60% masonry plinth, a 40% plaster upper storey and a brass string course at
+--- the joint (WorldGenPlan.wallBandParts, the same recipe every ambience shop wears; the joint
+--- snaps off any pane so the brass never cuts a window). The three
+--- boxes are concentric with the Body, so the shopfront, awning, fascia and windows stay exactly
+--- where the kit put them; only the wall's colour reads in two bands, with a real seam ledge
+--- between them. The lower band keeps the name "Body" (collidable, PrimaryPart); the plaster storey
+--- and the seam are decoration, like a cornice.
+local function addBandedWall(
+	spec: BuildingKit.PartSpec,
+	origin: Vector3,
+	model: Model,
+	gaps: { WorldGenPlan.WallGap }
+): BasePart
+	local baseY = spec.y - spec.sy / 2
+	local split = WorldGenPlan.wallBandParts(spec.sx, spec.sz, baseY, spec.sy, spec.color, gaps)
+	local boxes = {
+		{ box = split.lower, name = BODY_PART_NAME },
+		{ box = split.upper, name = WALL_UPPER_PART_NAME },
+		{ box = split.seam, name = WALL_SEAM_PART_NAME },
+	}
+	local lower: BasePart? = nil
+	for _, entry in boxes do
+		local box = entry.box
+		local part = createPart({
+			name = entry.name,
+			x = spec.x,
+			y = box.y,
+			z = spec.z,
+			sx = box.sx,
+			sy = box.sy,
+			sz = box.sz,
+			color = box.color,
+			material = box.material,
+			tags = spec.tags,
+			yaw = spec.yaw,
+		}, origin)
+		part.Name = entry.name
+		part.Parent = model
+		if entry.name == BODY_PART_NAME then
+			lower = part
+		end
+	end
+	return lower :: BasePart
+end
+
 --- Remember what a glass part looked like by day and how it should glow at night. `glow` is how far
 --- the pane is pulled toward the warm lamp colour: night venues read lit, day shops stay subtle.
 local function rememberGlass(part: BasePart, glow: number): ()
@@ -264,9 +329,16 @@ local LABEL_FACES: { [string]: { Enum.NormalId } } = {
 	Sides = { Enum.NormalId.Right, Enum.NormalId.Left },
 }
 
--- Cream shop ink (GAME_SPEC §7 #F2E8D5) and the board resolution the kit asks for.
+-- Cream shop ink (GAME_SPEC §7 #F2E8D5) and the board resolution.
+-- ROUND-04 LEGIBILITY: 72 px/stud (was 50 — at 50 the fascia's 5.6 x 1.05 studs was only 280 x 52 px,
+-- i.e. visibly soft at 25 studs) and the ink box fills 96% of the board instead of 82%, which lifts
+-- the cap height from ~0.55 to ~0.63 studs on the same geometry. The family is BuilderSans Bold
+-- (WorldGenPlan.SIGNAGE_FONTS.sans) — the same family the HUD and every street plate use.
 local LABEL_INK = Color3.fromRGB(242, 232, 213)
-local LABEL_PIXELS_PER_STUD = 50
+local LABEL_PIXELS_PER_STUD = 72
+local LABEL_MIN_PIXELS_PER_STUD = 64
+local LABEL_FILL = Vector2.new(0.96, 0.92)
+local LABEL_FONT = Font.new(WorldGenPlan.SIGNAGE_FONTS.sans, Enum.FontWeight.Bold)
 
 --- One SurfaceGui with one centred TextLabel on one face of a board. This is the whole job of the
 --- signage in the plan: BuildingKit only says WHERE the board is and WHAT it says.
@@ -281,7 +353,10 @@ local function paintFace(
 	surface.Name = "ShopLabel"
 	surface.Face = face
 	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	surface.PixelsPerStud = if pixelsPerStud ~= nil then pixelsPerStud else LABEL_PIXELS_PER_STUD
+	surface.PixelsPerStud = math.max(
+		if pixelsPerStud ~= nil then pixelsPerStud else LABEL_PIXELS_PER_STUD,
+		LABEL_MIN_PIXELS_PER_STUD
+	)
 	-- Mostly self-lit: cream lettering has to survive the dusk lighting without glowing like Neon.
 	surface.LightInfluence = 0.15
 	surface.AlwaysOnTop = false
@@ -291,12 +366,14 @@ local function paintFace(
 	label.BackgroundTransparency = 1
 	label.AnchorPoint = Vector2.new(0.5, 0.5)
 	label.Position = UDim2.fromScale(0.5, 0.5)
-	label.Size = UDim2.fromScale(0.94, 0.82)
-	label.FontFace = Font.fromEnum(Enum.Font.GothamBold)
-	label.Text = text
+	label.Size = UDim2.fromScale(LABEL_FILL.X, LABEL_FILL.Y)
+	label.FontFace = LABEL_FONT
+	-- Caps, one line, filling the board: a shop name is a SIGN, not a sentence.
+	label.Text = string.upper(text)
 	label.TextColor3 = ink
 	label.TextScaled = true
 	label.TextWrapped = false
+	label.TextTruncate = Enum.TextTruncate.None
 	label.TextStrokeTransparency = 0.4
 	label.Parent = surface
 
@@ -484,10 +561,22 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 	local centerX, centerZ = CityLogic.slabCenterWorld(slabId)
 	local origin = Vector3.new(centerX, 0, centerZ)
 
+	-- The shop's own panes, so the brass string course is placed where it cannot cut a window.
+	local panes: { WorldGenPlan.PanePart } = {}
+	for _, spec in plan.parts do
+		table.insert(panes, { y = spec.y, sy = spec.sy, material = spec.material })
+	end
+	local gaps = WorldGenPlan.glassGaps(panes)
+
 	local body: BasePart? = nil
 	local door: BasePart? = nil
 	local sign: BasePart? = nil
 	for _, spec in plan.parts do
+		-- The wall is the one part this drawer rebuilds rather than copies: see addBandedWall.
+		if spec.name == BODY_PART_NAME then
+			body = addBandedWall(spec, origin, model, gaps)
+			continue
+		end
 		local part = createPart(spec, origin)
 		if CollectionService:HasTag(part, WINDOW_TAG) then
 			rememberGlass(part, glow)
@@ -499,9 +588,7 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 			addBoardLabel(part, label)
 		end
 		part.Parent = model
-		if spec.name == BODY_PART_NAME then
-			body = part
-		elseif spec.name == DOOR_PART_NAME then
+		if spec.name == DOOR_PART_NAME then
 			door = part
 		elseif spec.name == SIGN_PART_NAME then
 			sign = part

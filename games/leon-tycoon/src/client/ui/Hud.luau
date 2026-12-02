@@ -46,6 +46,7 @@ export type ClockLogicModule = {
 
 --- The slice of Theme this HUD paints with (same reason: no require at load time).
 export type ThemeModule = {
+	[string]: any, -- full Theme module is passed; consumers use the fields they need
 	palette: (
 	) -> {
 		brick: Color3,
@@ -61,6 +62,13 @@ export type ThemeModule = {
 	Radius: { chip: number, card: number, panel: number, pill: number },
 	Space: { xs: number, sm: number, md: number, lg: number, xl: number },
 	Touch: number,
+	-- Round-04 typography: BuilderSans for words, RobotoMono for every number (Theme.fonts).
+	fonts: {
+		FAMILIES: { sans: string, mono: string },
+		sans: (weight: Enum.FontWeight?) -> Font,
+		mono: (weight: Enum.FontWeight?) -> Font,
+		glyph: (weight: Enum.FontWeight?) -> Font,
+	},
 }
 
 type FormatModule = {
@@ -131,6 +139,11 @@ local PHASE_COLOUR_KEY: { [string]: string } = {
 
 -- Glyph escapes (kept as escapes so the file stays plain ASCII on disk). U+2713 / U+2717 are in
 -- the Gotham atlas — they are the §8/LTY-10 streak cue; the clock chip uses NO glyph at all.
+-- BuilderSans (the UI sans) lacks U+2713/U+2717 (they render as tofu), so the glyph label alone
+-- pins the bundled GothamSSm family that HAS them. Everything else stays on Theme.fonts.
+-- BuilderSans (the UI sans) lacks U+2713/U+2717 (they render as tofu), so the glyph label alone
+-- uses Theme.fonts.glyph (the bundled GothamSSm family that HAS them). One-swap point stays in
+-- Theme. NOTE: no Font.new at module scope — this module must stay Lune-loadable (spec loads it).
 local GLYPH_OK = "\u{2713}"
 local GLYPH_BAD = "\u{2717}"
 local GLYPH_MUTED = "-"
@@ -220,12 +233,33 @@ local function panel(parent: Instance, name: string, colour: Color3): Frame
 	return frame
 end
 
+--- Every label in the HUD is painted through here, and `face` is the only font argument a call
+--- site passes: the type roles live in one place (round-04 typography), not at 12 call sites.
+---   * "label"  -> BuilderSans Medium   (captions, chip text)
+---   * "heading"-> BuilderSans SemiBold (screen-level words)
+---   * "strong" -> BuilderSans Bold     (buttons, phase word)
+---   * "number" -> RobotoMono SemiBold  (cash, countdown, budget figures)
+local function fontFor(theme: ThemeModule, face: string): Font
+	local fonts = theme.fonts
+	if face == "number" then
+		return fonts.mono(Enum.FontWeight.SemiBold)
+	elseif face == "numberStrong" then
+		return fonts.mono(Enum.FontWeight.Bold)
+	elseif face == "strong" then
+		return fonts.sans(Enum.FontWeight.Bold)
+	elseif face == "heading" then
+		return fonts.sans(Enum.FontWeight.SemiBold)
+	end
+	return fonts.sans(Enum.FontWeight.Medium)
+end
+
 local function label(
 	parent: Instance,
 	name: string,
 	text: string,
 	textSize: number,
-	colour: Color3
+	colour: Color3,
+	face: Font?
 ): TextLabel
 	local textLabel = Instance.new("TextLabel")
 	textLabel.Name = name
@@ -233,7 +267,9 @@ local function label(
 	textLabel.Text = text
 	textLabel.TextSize = textSize
 	textLabel.TextColor3 = colour
-	textLabel.Font = Enum.Font.GothamMedium
+	if face ~= nil then
+		textLabel.FontFace = face
+	end
 	textLabel.TextXAlignment = Enum.TextXAlignment.Center
 	textLabel.TextYAlignment = Enum.TextYAlignment.Center
 	textLabel.Parent = parent
@@ -266,20 +302,28 @@ function Hud.build(deps: Deps): HudApi
 	outline(cashPanel, colours.brass, 2)
 	pad(cashPanel, space.sm)
 
-	local cashCaption = label(cashPanel, "Caption", "CASH", text.chip, colours.slate)
+	local cashCaption =
+		label(cashPanel, "Caption", "CASH", text.chip, colours.slate, fontFor(theme, "label"))
 	cashCaption.Size = UDim2.new(1, 0, 0, 20)
 
-	local cashLabel = label(cashPanel, "Amount", `{GLYPH_CASH} --`, text.title, colours.ink)
+	-- Cash is a NUMBER: RobotoMono SemiBold (fixed-width digits => the amount never jitters).
+	local cashLabel = label(
+		cashPanel,
+		"Amount",
+		`{GLYPH_CASH} --`,
+		text.title,
+		colours.ink,
+		fontFor(theme, "numberStrong")
+	)
 	cashLabel.Position = UDim2.fromOffset(0, 20)
 	cashLabel.Size = UDim2.new(1, 0, 1, -20)
-	cashLabel.Font = Enum.Font.GothamBold
 
 	-- Streak chips: left of the second row, one chip per locally known business.
 	local streakPanel = panel(root, "StreakPanel", colours.cream)
 	streakPanel.BackgroundTransparency = 1
 	streakPanel.AnchorPoint = Vector2.new(0, 0)
 	streakPanel.Position = UDim2.fromOffset(space.lg, 100)
-	streakPanel.Size = UDim2.fromOffset(156, 0)
+	streakPanel.Size = UDim2.fromOffset(220, 0)
 	streakPanel.AutomaticSize = Enum.AutomaticSize.Y
 	streakPanel.ZIndex = 6
 
@@ -312,22 +356,34 @@ function Hud.build(deps: Deps): HudApi
 	clockStripe.Parent = clockPanel
 	round(clockStripe, 3)
 
-	local phaseLabel = label(clockPanel, "Phase", "CLOSED", text.heading, colours.ink)
+	local phaseLabel =
+		label(clockPanel, "Phase", "CLOSED", text.heading, colours.ink, fontFor(theme, "strong"))
 	phaseLabel.Position = UDim2.fromOffset(space.lg, 0)
 	phaseLabel.Size = UDim2.new(1, -space.xl, 0, 26)
-	phaseLabel.Font = Enum.Font.GothamBold
 	phaseLabel.TextXAlignment = Enum.TextXAlignment.Left
 
-	local settlementCaption =
-		label(clockPanel, "SettlementCaption", "next settlement", text.chip, colours.slate)
+	local settlementCaption = label(
+		clockPanel,
+		"SettlementCaption",
+		"next settlement",
+		text.chip,
+		colours.slate,
+		fontFor(theme, "label")
+	)
 	settlementCaption.Position = UDim2.fromOffset(space.lg, 26)
 	settlementCaption.Size = UDim2.new(1, -space.xl, 0, 22)
 	settlementCaption.TextXAlignment = Enum.TextXAlignment.Left
 
-	local clockLabel = label(clockPanel, "Countdown", "in --h --m", text.body, colours.ink)
+	local clockLabel = label(
+		clockPanel,
+		"Countdown",
+		"in --h --m",
+		text.body,
+		colours.ink,
+		fontFor(theme, "number")
+	)
 	clockLabel.Position = UDim2.fromOffset(space.lg, 48)
 	clockLabel.Size = UDim2.new(1, -space.xl, 0, 30)
-	clockLabel.Font = Enum.Font.GothamBold
 	clockLabel.TextXAlignment = Enum.TextXAlignment.Left
 	-- One line, never wrapped or truncated: the whole bug was a clipped countdown.
 	clockLabel.TextWrapped = false
@@ -337,8 +393,8 @@ function Hud.build(deps: Deps): HudApi
 	local manageButton = Instance.new("TextButton")
 	manageButton.Name = "ManageButton"
 	manageButton.Text = "My Business"
-	manageButton.TextSize = text.body
-	manageButton.Font = Enum.Font.GothamBold
+	manageButton.TextSize = 22
+	manageButton.FontFace = fontFor(theme, "strong")
 	manageButton.TextColor3 = colours.ink
 	manageButton.BackgroundColor3 = colours.brass
 	manageButton.BorderSizePixel = 0
@@ -346,7 +402,7 @@ function Hud.build(deps: Deps): HudApi
 	manageButton.Selectable = true
 	manageButton.AnchorPoint = Vector2.new(1, 1)
 	manageButton.Position = UDim2.new(1, -space.lg, 1, -space.xl)
-	manageButton.Size = UDim2.fromOffset(180, 64)
+	manageButton.Size = UDim2.fromOffset(200, 64)
 	manageButton.ZIndex = 7
 	manageButton.Parent = root
 	round(manageButton, radius.panel)
@@ -374,7 +430,8 @@ function Hud.build(deps: Deps): HudApi
 	advisorAccent.Parent = advisorCard
 	round(advisorAccent, 3)
 
-	local advisorText = label(advisorCard, "Message", "", text.body, colours.ink)
+	local advisorText =
+		label(advisorCard, "Message", "", text.body, colours.ink, fontFor(theme, "label"))
 	advisorText.Position = UDim2.fromOffset(space.lg, 0)
 	advisorText.Size = UDim2.new(1, -space.lg, 0, 0)
 	advisorText.AutomaticSize = Enum.AutomaticSize.Y
@@ -400,14 +457,15 @@ function Hud.build(deps: Deps): HudApi
 	advisorText.Size = UDim2.fromScale(1, 0)
 	advisorText.LayoutOrder = 1
 
-	local advisorBudget = label(advisorStack, "Budget", "", text.chip, colours.brass)
+	-- The budget line is figures ("your day costs ~ 170; you hold 700"): mono, so the numbers line up.
+	local advisorBudget =
+		label(advisorStack, "Budget", "", text.chip, colours.brass, fontFor(theme, "number"))
 	advisorBudget.Position = UDim2.fromOffset(0, 0)
 	advisorBudget.Size = UDim2.fromScale(1, 0)
 	advisorBudget.AutomaticSize = Enum.AutomaticSize.Y
 	advisorBudget.TextWrapped = true
 	advisorBudget.TextXAlignment = Enum.TextXAlignment.Left
 	advisorBudget.TextYAlignment = Enum.TextYAlignment.Top
-	advisorBudget.Font = Enum.Font.GothamBold
 	advisorBudget.LayoutOrder = 2
 	advisorBudget.Visible = false
 
@@ -473,15 +531,26 @@ function Hud.build(deps: Deps): HudApi
 				then GLYPH_MUTED
 				elseif chip.positive then GLYPH_OK
 				else GLYPH_BAD
-			local glyph = label(chipFrame, "Glyph", glyphText, text.chip, accent)
+			local glyph =
+				label(chipFrame, "Glyph", glyphText, text.chip, accent, fontFor(theme, "strong"))
+			-- Swap the glyph to the atlas that actually contains ✓/✗ (BuilderSans renders tofu).
+			local glyphMaker = (theme.fonts :: any).glyph
+			if glyphMaker ~= nil then
+				glyph.FontFace = glyphMaker(Enum.FontWeight.Bold)
+			end
 			glyph.AnchorPoint = Vector2.new(0, 0.5)
 			glyph.Position = UDim2.new(0, space.sm, 0.5, 0)
 			glyph.Size = UDim2.fromOffset(22, 22)
-			glyph.Font = Enum.Font.GothamBold
 
 			local detail = if chip.detail == "" then "" else ` {chip.detail}`
-			local chipLabel =
-				label(chipFrame, "Text", `{chip.label}{detail}`, text.chip, colours.slate)
+			local chipLabel = label(
+				chipFrame,
+				"Text",
+				`{chip.label}{detail}`,
+				text.chip,
+				colours.slate,
+				fontFor(theme, "label")
+			)
 			chipLabel.Position = UDim2.fromOffset(34, 0)
 			chipLabel.Size = UDim2.new(1, -38, 1, 0)
 			chipLabel.TextXAlignment = Enum.TextXAlignment.Left

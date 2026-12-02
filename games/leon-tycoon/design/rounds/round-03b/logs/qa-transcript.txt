@@ -1,0 +1,97 @@
+== ROUND-03B QA TRANSCRIPT (all via ReplicatedStorage.Remotes.QACommand:InvokeServer from the
+   CLIENT datamodel = real server path; server-side execute_luau used only for instance reads) ==
+
+--- boot (fresh playtest #4, full log in console-boot.txt) ---
+[sync] code state round-03b-2026-12-02                         <- canary VERIFIED
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[LifeView] CityLife consumer draining batches - 446 actors, phase day, serverVisuals true
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[input] hud touch targets: 3/3 at least 56 px
+[settings] mix: Master 0.90, Music 0.55, SFX 0.80, UI 0.70
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[LeaderboardSystem] ready (... STUDIO PREVIEW (in-memory boards))
+[QA] hardening hook ready
+NO descendant-scan line for asset 203785492; NO AuctionSystem boot line (system not in boot ORDER)
+
+--- Clock.set (real remote) ---
+Clock.set 12 -> ok (timeOffset 73557)  | Lighting probe: ClockTime 12.001, Bucket "day", Darkness 0
+Clock.set 17 -> ok (timeOffset 91509)  | probe: ClockTime 17.003, Bucket "golden", Warmth 1.0, Darkness 0.50,
+                                          Brightness 1.89, Ambient (85,64,48), Fog (137,115,98)
+Clock.set 22 -> ok (timeOffset 109479) | probe: ClockTime 22.005, Bucket "night", Brightness 0.90,
+                                          Ambient (22,32,44), OutdoorAmbient (44,58,80), Fog (20,27,40), Stars 3000
+console at Clock.set 22:
+  [CityLife] phase day->closed: people 320->96, cars 120->54
+  [CityLife] phase closed->night: people 96->96, cars 54->54
+  [LightingSystem] QA clock offset +109479s -> sun 22:00 (night), darkness=1.00
+console at Clock.set 12 (after night):
+  [CityLife] phase night->day: people 96->320, cars 54->120
+Workspace.City.Life counts: night = Citizens 96 / Cars 54 / Buses 3; day = 320 / 120 / 6
+
+--- motion proof (server-side position sampling, day 12) ---
+120/120 cars moved over 4s; displacements 40.8-46.0 studs per 4s = 10.2-11.5 studs/s (claimed 10)
+
+--- funding + placement (D-19/D-20) ---
+Cash.grant 50000 -> ok
+Slab.grant B21:S14 / S24 / S34 -> ok (3 owned)
+Business.place Bakery B21:S14 -> ok, cost 800, cash 49200
+Business.place Bakery B21:S24 -> REFUSED "placement refused: chain" (permit gate ADR-006 working)
+Permits.set 3 -> ok
+Business.place Bakery B21:S24 / B21:S34 -> ok
+[CitySystem] rent day 2: 89.61 on 3 business(es) - 0 to 0 landlord block(s), 89.61 to the city treasury (balance 89.61)
+Settlement.run -> ok {day 2, businesses 3, owners 1, totalNet 294.45, declining 0, insolvent 0}
+
+--- Offline.simulate 72h (C-14 + D-20) ---
+{ok=true, days=3, firstDay=3, lastDay=5, totalNet=883.35, seed=21637613, hours=72}
+digest lines per day (identical every day = deterministic replay):
+  B21:S14 charm 1.017 ("charm +1.7%"), quirk 1.001 ("upkeep +0.1%"), net 104.42, streak 4
+  B21:S24 charm 0.962 ("charm -3.8%"), quirk 1.020 ("upkeep +2%"),  net 86.34, streak 4
+  B21:S34 charm 1.008 ("charm +0.8%"), quirk 0.991 ("upkeep -0.9%"), net 103.69, streak 4
+no business has charm 1.000 AND quirk 1.000. Replay determinism: 3 identical days, seed reported.
+
+--- campaigns + upgrades (real remotes, client side) ---
+CampaignStartRequest("B21:S14") -> {ok=true, cost=200 (=100 x 2-star district), multiplier=1.25,
+  campaignUntil set (24h), cash charged}
+UpgradeBuyRequest("B21:S14","supplier") -> {ok=true, tier=1, cost=1000, discount=0.9}
+UpgradeBuyRequest("B21:S14","training") -> {ok=true, tier=1, cost=1000, discount=0.9}
+UpgradeBuyRequest("B21:S14","supplier") x2 -> tier 2 (cost 5000, disc 0.8), tier 3 (cost 20000, disc 0.7)
+4th purchase refused "rate" (rate limiter 6/min); tier-3 cap re-test BLOCKED by rate window
+(7s and 12s retries both hit "rate"; the limiter window appears > advertised 6/min)
+
+--- permits + park (C-12) ---
+Permits.set 11 -> refused "args.value is outside [1, 10]"
+Business.place {blockId="B44"} -> refused "park blocks are protected"   <- round-03 hole FIXED
+Permits.set 3 (claims chain slots) -> placements 2+3 allowed (verified above)
+streak reset on loss day: NOT VERIFIABLE live (see gaps)
+
+--- real-flow buy + place (client knows the record) ---
+CityBuySlabRequest("B21:S15") -> {ok=true, price=1500, cash 20077.8}
+BusinessPlaceRequest("B21:S15","Bakery") -> {ok=true, cash 19277.8}
+
+--- advisor (C-17) ---
+with cash 50000: advisor card = "Bakery streak 0" + "your day costs ≈ 170; you hold 19,278"
+Cash.grant 90 -> advisor card shows CAUTION first: "Your day costs ≈ 170 beat the 90 you hold
+- raise a price or drop a hire" + "your day costs ≈ 170; you hold 90" (no unaffordable suggestion)
+NOTE: the advisor does NOT refresh on cash-only changes (refreshes on config/staff/place replies).
+
+--- hardening fuzz (C-18, live half) ---
+BusinessConfigRequest hostile payloads from the CLIENT (real remote path):
+  NaN priceMult, 1e9 priceMult, 5000-char priceMult, -500 priceMult, forged slab "Totally:Forged"
+-> cash unchanged (50584.765 before/after), State.dump unchanged (permits 4, businesses 4, day 6)
+-> ZERO console lines (silent shape-check drop, <=1 line requirement PASS)
+QACommands.hardening() full report (validators {checked=11, refused=11}, burst 60->6):
+NOT RUNNABLE from the critic - no QA command exposes it and the critic cannot require the real
+server module (execute_luau sandbox runs an isolated VM with its own require cache; see
+runtime-state-finding.md). Gate-green Lune spec is the only evidence for those counts.
+
+--- leaderboards (C-16, client LeaderboardPanel read) ---
+BUSINESS COUNT board: 12 rows (YOU creatuluw77 = 3 businesses, 11 seeded rivals 2-8), Footer "YOU #1 OF 1"
+PORTFOLIO AVG (7d): YOU $98.15, rivals $71-$289, Footer "YOU #1 OF 1"
+Hint: "Read-only - boards are rewritten by the server at every 06:00 settlement"
+3D walls: "BUSINESS COUNT" header readable at plaza range; row text too small to read from street.
+"STUDIO PREVIEW" banner NOT found anywhere in the panel (boot line claims it).
+Footer "#1 OF 1" with 12 rows displayed is a display bug.
+"avg board excludes 1-business players": not verifiable live (player has 4 businesses).
+
+--- OnClientEvent warnings (requirement 8) ---
+ZERO "invocation queue exhausted / OnClientEvent" warnings across 35+ min of play
+(round-02: 8192 dropped; round-03: 2048-8192). LifeView consumer VERIFIED.

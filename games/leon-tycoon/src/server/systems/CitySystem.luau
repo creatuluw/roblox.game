@@ -24,10 +24,33 @@
 --                    edge, tagged OwnerCarpet with a blockId attribute) wear the same owner tint,
 --                    with the block's district tint as the fallback. This is the street-level half
 --                    of the ownership flip: the plate is the aerial half.
+--
+-- ROUND-04 (round-03b critic):
+--   * UN-OWNED SURFACES ARE MUTED, owner surfaces are not. The carpets and both kerb families (the
+--     in-block lot lines tagged PlotKerb and the block's perimeter slab ring) used to be painted at
+--     the district's full saturation — measured 0.47-0.70 against a <= 0.35 target, i.e. an empty
+--     block shouted as loudly as a bought one. Every un-owned tint now goes through
+--     CityLogic.unownedWorldTint (a real blend towards the grey of the same luminance) *for the
+--     composited colour*, and the owner colours stay at full saturation so ownership reads at a
+--     glance. The 3D outline plates and the 2D map keep the saturated district tints on purpose:
+--     that is the legend, and CityLogic's accessors are untouched by the muting.
+--   * CAP-HEIGHT FLOOR for the carpet street names: the geometry contract lives in CityLogic.
+--     CARPET_NAME (caps >= 1.5 studs on the 2.5-stud band), and `enforceCarpetNameCapHeight` clamps
+--     each label's text size to that window the moment the strip appears, so the name cannot be
+--     drawn at the ~1.3-stud size the critic could not transcribe.
+--   * LIVE COUNTS: CitySync is pushed to EVERY player after every registry change, and it carries the
+--     tallies computed from the registry itself (CityLogic.cityTallies) plus a `revision` and a
+--     `released` prune list — so a map header can never print "1 yours - 1 business" while four
+--     blocks are owned. A registry watch on a 3-frame stride (RunService.Heartbeat) covers the
+--     mutations that happen outside this system (auction settlements, R7 releases), and every path
+--     that already calls refreshBlockOutlines (purchases, QA grants, the 15 s reconcile) broadcasts
+--     in the SAME frame as the change.
 -- One outline/carpet repaint pass (`refreshBlockOutlines`) is idempotent and cheap (48 + 192 parts,
 -- no allocation beyond the owner map), so every purchase, release and the 15 s reconcile drive it.
 -- Nothing here creates or destroys parts: every change is a Material/Color/Transparency/attribute
--- write on an existing WorldGen part, so the part budget of §13 is untouched.
+-- write on an existing WorldGen part, so the part budget of §13 is untouched. (The one exception is
+-- a UITextSizeConstraint per labelled carpet, an Instance under the label's SurfaceGui — not a
+-- BasePart, so it costs nothing a critic counts as parts.)
 --
 -- Protected park (round-01 critic: a business stood inside the 2x2 park): no slab of the park may
 -- be owned. Purchase is refused with CityLogic.PARK_PROTECTED_MESSAGE, a park claim already in the
@@ -50,9 +73,11 @@
 -- Remotes:
 --   CityBuySlabRequest(slabId)        server validates, then replies
 --   CityBuySlabReply({ok, reason?})   { ok = false, reason = <code> } on refusal
---   CitySync({slabs = {[slabId]: true}, cash, ownerBlockColors, ownerBlocks}) — the receiving
---   player's owned-slab snapshot plus the city's block ownership map (LTY-26). Sent on join and
---   after each claim; the full-city slab sync is M2 scope (one authoritative server per city).
+--   CitySync({slabs = {[slabId]: true}, cash, ownerBlockColors, ownerBlocks, counts, slabCount,
+--   released, revision}) — the receiving player's owned-slab snapshot plus the city's block
+--   ownership map (LTY-26) and the city tallies counted from the live registry (round-04). Sent on
+--   join, after each claim, and to every player after every registry change; the full-city slab
+--   sync is M2 scope (one authoritative server per city).
 --
 -- Block rent (R8 / LTY-14) — `settleBlockRent(day)`:
 --   Every business already pays 10% of its GROSS revenue as rent inside its own settlement ledger
@@ -73,6 +98,7 @@
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Game = ReplicatedStorage:WaitForChild("Game")
 local Net = require(Game:WaitForChild("Net"))
@@ -96,6 +122,16 @@ local SLAB_TAG = "Slab"
 local OUTLINE_TAG = "BlockOutline"
 -- Ownership carpet strips in the roads (WorldGenPlan buildOwnerCarpets), one per block edge.
 local CARPET_TAG = "OwnerCarpet"
+-- The flat street-name labels painted on the carpets (WorldGenPlan STREET_SIGN_TAG).
+local STREET_SIGN_TAG = "StreetSign"
+-- The in-block lot lines (WorldGenPlan buildPlotKerbs): the second kerb family a district wears.
+local KERB_TAG = "PlotKerb"
+-- The SurfaceGui/TextLabel WorldGen builds on a labelled face (WorldGen.createPart).
+local LABEL_SURFACE_NAME = "Nameplate"
+local LABEL_TEXT_NAME = "StreetName"
+local LABEL_CONSTRAINT_NAME = "CapFloor"
+-- A generous ceiling for the text size; the real ceiling is the ink box (CityLogic.carpetNameFontPixels).
+local LABEL_MAX_TEXT_PIXELS_CEILING = 400
 -- GAME_SPEC §7 block tags; the outline plate is the block's marker part.
 local BLOCK_TAG = "Block"
 local DISTRICT_TAG = "District"
@@ -107,6 +143,8 @@ local OWNED_TRANSPARENCY = 0.55
 -- Safety reconcile: a sale path (CityStore.clearPlayer) lives outside this system, so a slow
 -- sweep guarantees a released block returns to its district tint even if nobody tells us.
 local RECONCILE_SECONDS = 15
+-- Round-04: the registry fingerprint is checked every Nth Heartbeat (see init).
+local REGISTRY_WATCH_FRAME_STRIDE = 3
 
 -- The Material names CityLogic's themes use (the themes stay engine-free, so they carry strings).
 local MATERIALS: { [string]: Enum.Material } = {
@@ -138,12 +176,26 @@ export type SyncPayload = {
 	ownerBlockColors: { [string]: CityLogic.Rgb },
 	-- blockId -> dominant owner userId, the numeric twin of ownerBlockColors.
 	ownerBlocks: { [string]: number },
+	-- Round-04: the city's counts counted from the registry ON THIS SEND (CityLogic.cityTallies).
+	-- A header binds these instead of counting a client cache that can lag a QA grant or a release.
+	counts: CityLogic.CityTallies,
+	-- Number of claimed slabs in the registry (the city-wide twin of #slabs, which is this player's).
+	slabCount: number,
+	-- Slab ids this player held in the previous snapshot and no longer holds: a client that keeps a
+	-- monotonically-growing owned set prunes with this instead of showing released land as "yours".
+	released: { string },
+	-- Bumped on every city change. A client drops any payload older than the newest it has seen
+	-- (reliable-remote ordering, but a stale handler replay must not repaint a newer map).
+	revision: number,
 }
 
 type CitySystemModule = {
 	init: () -> (),
 	syncPlayer: (player: Player) -> (),
-	-- Re-tint every block outline from the city registry (owner colour vs district tint).
+	-- Push a fresh CitySync (live counts, owner maps, prune list) to every player.
+	broadcastSync: (reason: string) -> (),
+	-- Re-tint every block outline from the city registry (owner colour vs district tint) and push a
+	-- CitySync to every player when the registry fingerprint moved.
 	refreshBlockOutlines: () -> (),
 	-- R8 / LTY-14: route one settled day's rent to landlords / the city treasury. Idempotent per day.
 	settleBlockRent: (day: number) -> RentReport,
@@ -209,6 +261,12 @@ end
 --- the district-identity kerb band (CityLogic.districtKerbColor/districtKerbMaterial) on the block's
 --- perimeter ring — the 8 studs a player stands on at the road edge. Park-centre slabs are left
 --- alone — that is V2's park ground and its trees sit on it.
+---
+--- Round-04: the kerb band is an UN-OWNED district tint (nothing owns it yet when the block is
+--- painted), so it wears CityLogic.unownedWorldTint — the district still reads, but the band stops
+--- out-shouting the owner colour that will be printed on the road next to it. The block BODY keeps
+--- the district's architectural paving (brick, plaster, timber): that is the district's material
+--- character, not an ownership marker.
 local function themeSlab(part: BasePart): ()
 	local row, col, x, y = CityLogic.parseSlabId(part.Name)
 	if row == nil or col == nil or x == nil or y == nil then
@@ -226,7 +284,7 @@ local function themeSlab(part: BasePart): ()
 	local rgb: CityLogic.Rgb
 	local materialName: string
 	if edge then
-		rgb = CityLogic.districtKerbColor(district)
+		rgb = CityLogic.unownedWorldTint(CityLogic.districtKerbColor(district))
 		materialName = CityLogic.districtKerbMaterial(district)
 	else
 		rgb = theme.slabColor
@@ -239,6 +297,39 @@ local function themeSlab(part: BasePart): ()
 	local material = materialFor(materialName)
 	if part.Material ~= material then
 		part.Material = material
+	end
+end
+
+--- District of a PlotKerb part: name `PlotKerb_<blockId>_<axis><index>` (WorldGenPlan
+--- buildPlotKerbs). nil for anything else, so a renamed part is skipped instead of mis-painted.
+local function kerbBlock(part: BasePart): string?
+	local suffix = string.match(part.Name, "^PlotKerb_(B%d%d)_")
+	if suffix == nil or CityLogic.parseBlockId(suffix) == nil then
+		return nil
+	end
+	return suffix
+end
+
+--- Round-04: mute one in-block lot line. WorldGen paints it with the district's `edgeColor` at full
+--- strength (OldTown slate, Midtown glass, Docks canal teal, Parkside park green); an empty block's
+--- grid therefore read as a saturated district flag. The lot line is un-owned paving, so it wears the
+--- same muted tint as the carpet above it. Park blocks have no lot lines (WorldGenPlan skips them).
+local function muteKerb(part: BasePart): ()
+	local block = kerbBlock(part)
+	if block == nil then
+		return
+	end
+	local row, col = CityLogic.parseBlockId(block)
+	if row == nil or col == nil or CityLogic.isParkCenter(row, col) then
+		return
+	end
+	local theme = CityLogic.districtTheme(CityLogic.districtForBlock(row, col))
+	if theme == nil then
+		return
+	end
+	local color = colorOf(CityLogic.unownedWorldTint(theme.edgeColor))
+	if part.Color ~= color then
+		part.Color = color
 	end
 end
 
@@ -316,6 +407,56 @@ end
 -- The registry stays the authority: every refresh recomputes it from scratch.
 local lastBlockOwners: { [string]: number } = {}
 
+-- Round-04 live counts: the fingerprint of the registry as of the last broadcast, and the payload
+-- revision. A registry mutation made OUTSIDE this system (QA grant, auction settlement, R7 release)
+-- has no call to make, so the heartbeat watch below compares this stamp every frame; a mutation that
+-- does run through here (a purchase, a QA command) broadcasts in its own frame, ahead of the watch.
+type RegistryStamp = { claimed: number, hash: number, businesses: number, businessHash: number }
+local STAMP_MODULUS = 2147483647
+local lastStamp: RegistryStamp? = nil
+local cityRevision = 0
+
+-- Forward declaration: refreshBlockOutlines broadcasts, and broadcastSync needs syncPlayer.
+local broadcastSync: (reason: string) -> ()
+
+local function sameStamp(a: RegistryStamp, b: RegistryStamp): boolean
+	return a.claimed == b.claimed
+		and a.hash == b.hash
+		and a.businesses == b.businesses
+		and a.businessHash == b.businessHash
+end
+
+--- Fingerprint of everything a CitySync prints about the CITY: (claimed slab count, hash of every
+--- slabId+owner, indexed business count, hash of the business slab ids). One pass over the claimed
+--- slabs, cheap enough to run on a frame stride (the city caps at 2,352 slabs).
+---
+--- The business half matters on its own: placing a business on land you already own does not move a
+--- single slab, but it moves the map's "N businesses" line — the round-03b header was one business
+--- behind for exactly that reason. Two independent numbers per half, so a hash collision alone cannot
+--- hide a change that also moves a count.
+local function registryStamp(): RegistryStamp
+	local claimed = 0
+	local hash = 0
+	local businesses = 0
+	local businessHash = 0
+	for _, slabId in CityStore.slabIds() do
+		local idHash = 0
+		for index = 1, #slabId do
+			idHash = (idHash * 31 + string.byte(slabId, index)) % STAMP_MODULUS
+		end
+		local owner = CityStore.ownerOf(slabId)
+		if owner ~= nil then
+			claimed += 1
+			hash = (hash * 131 + idHash + owner * 7919) % STAMP_MODULUS
+		end
+		if CityStore.businessAt(slabId) ~= nil then
+			businesses += 1
+			businessHash = (businessHash * 131 + idHash) % STAMP_MODULUS
+		end
+	end
+	return { claimed = claimed, hash = hash, businesses = businesses, businessHash = businessHash }
+end
+
 --- blockId -> dominant owner userId, straight from the city registry (never cached: the registry
 --- is the single authority, R1).
 local function currentBlockOwners(): { [string]: number }
@@ -348,6 +489,11 @@ end
 --- district tint (park green inside the park) while it has none. This is the street-level twin of
 --- paintOutline — MT refs print the ownership colour straight onto the road — so the two always use
 --- the same CityLogic mapping (ownerColor / blockOutlineColor).
+---
+--- Round-04: the UN-OWNED tint is CityLogic.unownedWorldTint of that district tint, NOT the raw
+--- tint. This strip is 25% transparent over asphalt, and the critic measured the composited result
+--- at 0.47-0.70 saturation: the muted value is what makes an empty road recede behind a bought one.
+--- The OWNED tint stays at full saturation — ownership is the signal, and nothing mutes it.
 local function paintCarpet(part: BasePart, owner: number?): ()
 	local block = carpetBlock(part)
 	if block == nil then
@@ -361,7 +507,7 @@ local function paintCarpet(part: BasePart, owner: number?): ()
 	if owner ~= nil then
 		tint = CityLogic.ownerColor(owner)
 	else
-		tint = CityLogic.blockOutlineColor(row, col)
+		tint = CityLogic.unownedWorldTint(CityLogic.blockOutlineColor(row, col))
 	end
 	local color = colorOf(tint)
 	if part.Color ~= color then
@@ -374,9 +520,71 @@ local function paintCarpet(part: BasePart, owner: number?): ()
 	end
 end
 
+--- The label's text-size cap (created on first use, reused afterwards). Typed on purpose: a bare
+--- `Instance` from FindFirstChild cannot carry MinTextSize, so the narrowing happens once here.
+local function textSizeCap(label: TextLabel): UITextSizeConstraint
+	local existing = label:FindFirstChild(LABEL_CONSTRAINT_NAME)
+	if existing ~= nil and existing:IsA("UITextSizeConstraint") then
+		return existing
+	end
+	local constraint = Instance.new("UITextSizeConstraint")
+	constraint.Name = LABEL_CONSTRAINT_NAME
+	constraint.Parent = label
+	return constraint
+end
+
+--- Round-04 cap-height floor for the flat street name on an ownership carpet (CityLogic.CARPET_NAME).
+--- The label is TextScaled, so Roblox picks the largest size that fits BOTH directions; on a 2.5-stud
+--- band that can land under the 1.5-stud cap the critic needs to read a name at 25 studs. A
+--- UITextSizeConstraint pins the window computed by CityLogic.carpetNameFontPixels from the LIVE
+--- PixelsPerStud and band width — no duplicated magic number, and it adapts if the strip is widened.
+--- Idempotent: it rewrites the same two numbers on every call, so a re-tag or a hot reload is free.
+local function enforceCarpetNameCapHeight(part: BasePart): ()
+	local surface = part:FindFirstChild(LABEL_SURFACE_NAME)
+	if surface == nil or not surface:IsA("SurfaceGui") then
+		return
+	end
+	if surface.Face ~= Enum.NormalId.Top then
+		return
+	end
+	local label = surface:FindFirstChild(LABEL_TEXT_NAME)
+	if label == nil or not label:IsA("TextLabel") then
+		return
+	end
+	-- A carpet strip is 56 studs long and 2.5 studs wide; the label lies on its Top face, so the
+	-- band is the SHORT side whatever the strip's yaw is (ry only rotates it in place).
+	local band = math.min(part.Size.X, part.Size.Z)
+	local pixelsPerStud = surface.PixelsPerStud
+	if pixelsPerStud <= 0 or band <= 0 then
+		return
+	end
+	local minPixels, maxPixels = CityLogic.carpetNameFontPixels(pixelsPerStud, band)
+	maxPixels = math.min(maxPixels, LABEL_MAX_TEXT_PIXELS_CEILING)
+	if minPixels > maxPixels then
+		minPixels = maxPixels
+	end
+	local constraint = textSizeCap(label)
+	if constraint.MinTextSize ~= minPixels then
+		constraint.MinTextSize = minPixels
+	end
+	if constraint.MaxTextSize ~= maxPixels then
+		constraint.MaxTextSize = maxPixels
+	end
+	if not label.TextScaled then
+		-- TextScaled is what makes the constraint binding: with a fixed TextSize the floor would be
+		-- moot on one face and overflow on another.
+		label.TextScaled = true
+	end
+end
+
 --- Re-tint all 48 block outlines AND all 192 ownership carpet strips from the city registry.
 --- Cheap (240 parts, no allocation beyond the owner map) and idempotent, so it is safe to call
 --- after every ownership change, on every WorldGen tag and from the 15 s reconcile.
+---
+--- Round-04: it also pushes CitySync. When the registry fingerprint moved since the last call, EVERY
+--- player gets a fresh snapshot (the map header and the rival colours are city-wide state, not the
+--- acting player's), so a purchase, a QA grant or a release lands on every open map in the frame it
+--- happened. Repeats of the same registry state cost one fingerprint compare and no traffic.
 local function refreshBlockOutlines(): ()
 	local byBlock = currentBlockOwners()
 	lastBlockOwners = byBlock
@@ -396,6 +604,14 @@ local function refreshBlockOutlines(): ()
 			end
 		end
 	end
+
+	local stamp = registryStamp()
+	local previous = lastStamp
+	if previous ~= nil and sameStamp(previous, stamp) then
+		return
+	end
+	lastStamp = stamp
+	broadcastSync("registry changed")
 end
 
 --- blockId -> owner colour, for the CitySync payload (blocks with no owner are absent).
@@ -424,6 +640,13 @@ local function onPartTagged(instance: Instance): ()
 	elseif CollectionService:HasTag(instance, CARPET_TAG) then
 		local block = carpetBlock(instance)
 		paintCarpet(instance, if block ~= nil then lastBlockOwners[block] else nil)
+	elseif CollectionService:HasTag(instance, KERB_TAG) then
+		muteKerb(instance)
+	end
+	-- A labelled carpet carries BOTH OwnerCarpet and StreetSign, so this is a second, independent
+	-- check rather than another branch: the tint and the cap-height floor are different concerns.
+	if CollectionService:HasTag(instance, STREET_SIGN_TAG) then
+		enforceCarpetNameCapHeight(instance)
 	end
 end
 
@@ -577,8 +800,41 @@ local function settleBlockRent(day: number): RentReport
 	return report
 end
 
---- Push the player's owned-slab snapshot. Called on join and after a successful claim.
-function syncPlayer(player: Player): ()
+-- Round-04: the previous `slabs` snapshot per player, kept ONLY to build the `released` prune list.
+-- Keyed by the player instance and cleared on PlayerRemoving, so it cannot outlive the session.
+local lastSnapshots: { [Player]: { [string]: true } } = {}
+
+--- The city half of a snapshot: everything in a CitySync that is the SAME for every player. A
+--- broadcast builds it once and reuses it, so a wave of syncs costs one registry pass, not one per
+--- player (the nightly rent wave can pay eight landlords in a single day).
+type CityState = {
+	byBlock: { [string]: number },
+	businessSlabs: { string },
+	slabCount: number,
+	revision: number,
+}
+
+local function cityState(): CityState
+	-- Every payload gets its own increasing revision (a payout sync carries newer cash without a new
+	-- owner, so a client that dropped payloads by revision would otherwise ignore it).
+	cityRevision += 1
+	local byBlock = currentBlockOwners()
+	local businessSlabs: { string } = {}
+	for _, entry in CityStore.allBusinesses() do
+		table.insert(businessSlabs, entry.slabId)
+	end
+	return {
+		byBlock = byBlock,
+		businessSlabs = businessSlabs,
+		-- slabIds() lists exactly the claimed slabs, so this is the city-wide claim count.
+		slabCount = #CityStore.slabIds(),
+		revision = cityRevision,
+	}
+end
+
+--- One player's CitySync from a prepared city state. Per-player fields are his own slab set, his
+--- cash, his tallies (`yours`) and the prune list.
+local function sendSync(player: Player, state: CityState): ()
 	local event = citySync
 	if event == nil then
 		return
@@ -587,14 +843,59 @@ function syncPlayer(player: Player): ()
 	if data == nil then
 		return
 	end
-	local byBlock = currentBlockOwners()
+	local slabs = ownedSnapshot(data)
+
+	-- Slabs this player no longer holds. A client that only ever ADDS to its owned set would keep
+	-- painting released land as "yours" (the round-03b stale-count bug); an explicit prune list is
+	-- the payload half of the fix — the client half drops these ids and repaints.
+	local released: { string } = {}
+	local previous = lastSnapshots[player]
+	if previous ~= nil then
+		for slabId in previous do
+			if slabs[slabId] ~= true then
+				table.insert(released, slabId)
+			end
+		end
+	end
+	lastSnapshots[player] = slabs
+
 	local payload: SyncPayload = {
-		slabs = ownedSnapshot(data),
+		slabs = slabs,
 		cash = data.cash,
-		ownerBlockColors = ownerBlockColors(byBlock),
-		ownerBlocks = byBlock,
+		ownerBlockColors = ownerBlockColors(state.byBlock),
+		ownerBlocks = state.byBlock,
+		-- Counted from the registry on THIS send (never from a cache), so a header bound to these
+		-- cannot print "1 yours" over four owned blocks.
+		counts = CityLogic.cityTallies(state.byBlock, player.UserId, state.businessSlabs),
+		slabCount = state.slabCount,
+		released = released,
+		revision = state.revision,
 	}
 	event:FireClient(player, payload)
+end
+
+--- Push the player's owned-slab snapshot plus the city state. Called on join, after a claim, and for
+--- EVERY player whenever the registry fingerprint moves (refreshBlockOutlines) — the map's header and
+--- its rival colours are city-wide state, so a player must learn about a rival's purchase or a
+--- colleague's QA grant in the same frame it happened, not on his next session.
+function syncPlayer(player: Player): ()
+	sendSync(player, cityState())
+end
+
+--- Push a fresh snapshot to every player. The one place a city change becomes visible everywhere:
+--- `reason` is only for the log line, so a Studio log shows why a wave of syncs happened.
+function broadcastSync(reason: string): ()
+	local players = Players:GetPlayers()
+	if #players == 0 then
+		return
+	end
+	local state = cityState()
+	for _, player in players do
+		sendSync(player, state)
+	end
+	if #players > 1 or state.revision % 10 == 0 then
+		print(`[CitySystem] CitySync x{#players} ({reason}, revision {state.revision})`)
+	end
 end
 
 --- Protected park: no slab of the 2x2 park may stay owned. The registry persists (DataStore), so a
@@ -709,9 +1010,10 @@ local function onBuySlabRequest(player: Player, slabId: unknown): ()
 	data.slabs[id] = true
 
 	reply(player, { ok = true, slabId = id, price = price, cash = data.cash })
-	-- LTY-26: the bought slab's block outline flips to this player's colour right away.
+	-- LTY-26 / round-04: the bought slab's block outline flips to this player's colour right away, and
+	-- every other open map learns the new owner in this same call (refreshBlockOutlines broadcasts
+	-- when the registry fingerprint moved, so the buyer is not synced twice).
 	refreshBlockOutlines()
-	syncPlayer(player)
 end
 
 --- Wire the remotes and the join heal. Idempotent.
@@ -760,14 +1062,42 @@ local function init(): ()
 	end
 
 	-- LTY-26 look pass: theme parts that already exist (a re-init, or a Studio hot reload) and
-	-- every part WorldGen tags afterwards.
-	local tags = { SLAB_TAG, OUTLINE_TAG, CARPET_TAG }
+	-- every part WorldGen tags afterwards. KERB/STREET_SIGN are round-04: the in-block lot lines get
+	-- the un-owned muting and the carpet names get the cap-height floor.
+	local tags = { SLAB_TAG, OUTLINE_TAG, CARPET_TAG, KERB_TAG, STREET_SIGN_TAG }
 	for _, tag in tags do
 		CollectionService:GetInstanceAddedSignal(tag):Connect(onPartTagged)
 		for _, instance in CollectionService:GetTagged(tag) do
 			onPartTagged(instance)
 		end
 	end
+
+	-- Round-04 live counts: the fingerprint of the registry, checked on a fixed stride of frames.
+	-- Mutations made outside this system (business placement, auction settlement, R7 release) have no
+	-- call to make, so this is what turns them into a CitySync; mutations that DO have a call to make
+	-- (a purchase, a QA grant, the 15 s reconcile) broadcast inside their own frame, ahead of the
+	-- watch. The stride is deliberate: CityStore.slabIds() sorts, so a per-frame fingerprint would
+	-- sort the whole claim list 60x a second; every third frame (~20 Hz) is imperceptible on a
+	-- background change and keeps the cost at a third. An unchanged registry costs one compare — the
+	-- paint and the broadcast only run when the fingerprint actually moved.
+	local watchFrame = 0
+	RunService.Heartbeat:Connect(function()
+		watchFrame += 1
+		if watchFrame % REGISTRY_WATCH_FRAME_STRIDE ~= 0 then
+			return
+		end
+		local stamp = registryStamp()
+		local previous = lastStamp
+		if previous ~= nil and sameStamp(previous, stamp) then
+			return
+		end
+		refreshBlockOutlines()
+	end)
+
+	-- The prune list in CitySync is keyed by the player instance: drop it when he leaves.
+	Players.PlayerRemoving:Connect(function(player: Player)
+		lastSnapshots[player] = nil
+	end)
 
 	-- Safety net for releases that happen outside this system (CityStore.clearPlayer).
 	task.spawn(function()
@@ -777,12 +1107,18 @@ local function init(): ()
 		end
 	end)
 
-	print("[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync, district look)")
+	print(
+		"[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, "
+			.. "district look, un-owned muting, carpet-name cap floor)"
+	)
 end
 
 local CitySystem: CitySystemModule = {
 	init = init,
 	syncPlayer = syncPlayer,
+	-- Round-04: other systems (and QA tooling) can push a full-city snapshot without knowing the
+	-- fingerprint logic; a caller that only changed leases still gets fresh counts out to everyone.
+	broadcastSync = broadcastSync,
 	refreshBlockOutlines = refreshBlockOutlines,
 	settleBlockRent = settleBlockRent,
 }

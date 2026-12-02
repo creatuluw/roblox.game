@@ -36,7 +36,7 @@
 <div class="sub">Goal: every <code>design/features.json</code> requirement ≥ 9/10 · street-level &amp; zoomed-out screenshots beat Monopoly&nbsp;Tycoon refs (<code>mt_01..mt_14</code>) at ≥ 90% fidelity · builder/critic loop with blind A/B</div>
 
 <div class="grid">
-  <div class="card"><div class="k">Requirements done</div><div class="v">11 <small>/ 49 · UI wave built · round-3 fixes in</small></div><div class="bar"><i style="width:45%"></i></div></div>
+  <div class="card"><div class="k">Requirements done</div><div class="v">~30 <small>/ 49 built+committed (M2 + identity done, pending critic)</small></div><div class="bar"><i style="width:62%"></i></div></div>
   <div class="card"><div class="k">Requirements ≥ 9/10 (critic-scored)</div><div class="v">— <small>scoring starts round 01</small></div></div>
   <div class="card"><div class="k">Visual fidelity (critic, blind)</div><div class="v class=fidelity>~18%</div><div class="note">round-00 baseline estimate — formal blind A/B starts round 01</div></div>
   <div class="card"><div class="k">Gate</div><div class="v" style="color:var(--green)">GREEN</div><div class="note">145 specs · 0 failed</div></div>
@@ -52,7 +52,12 @@
   <tr><td>Critic R2</td><td><b>Still 0/7 accept — but big moves:</b> street 26%→<b>56%</b>, aerial 55%→<b>80%</b>; ours now WINS 3/5 blind pairs (bakery corner, avenue-b, aerial dominant). Lighting 2→7, plaza 1→8. Gaps: ambience boxes, no skyline landmarks, golden-hour reads dusk, night restage broken, Business.place parkId hole, 1024 dropped client events (no OnClientEvent consumer)</td><td><span class="chip fail">0/7 · scores all ↑</span></td></tr>
   <tr><td><b>Wave V round 3</b></td><td>Ambience roof variety + 5 skyline landmarks w/ clock face + horizon ring (kills board-game void), full facades on ambience shops + 2× sign legibility, golden-hour warm sun + night ambient fill + Technology=Future, Business.place blockId park refusal (orchestrator inline), desaturated unowned kerbs, CityLife instant phase restage (orchestrator inline)</td><td><span class="chip done">DONE R3</span></td></tr>
   <tr><td><b>Wave UI</b></td><td>LifeView batch consumer (fixes the 1024 dropped-events bug), HUD clock chip fixed (mojibake + missing countdown), Theme module, ManagePanel w/ 7-day ledger, CityMap w/ saturated owner colors + color-key legend, CameraRig (15–160 zoom, 20–75° pitch), InputMap (gamepad+touch ≥56px), SettingsPanel (mix sliders)</td><td><span class="chip done">DONE</span></td></tr>
-  <tr><td>Critic R3</td><td>Re-judging 7 visual + 4 UI pieces · motion proof via video capture · blind A/B</td><td><span class="chip run">RUNNING NOW</span></td></tr>
+  <tr><td>Critic R3</td><td><b>Verdict void — judged STALE code:</b> Studio had reopened with the plugin disconnected; the place was frozen at the round-02 checkpoint (round-03 fixes + UI never loaded). Verified by canary probe. Real finds on old code kept: night restage ✓, night readability ✓, 8192 dropped events (old client), event flood worse</td><td><span class="chip fail">VOID · stale sync</span></td></tr>
+  <tr><td><b>Sync repair</b></td><td>Root cause: plugin session stuck + two rojo serve instances racing. Fixed: single fresh serve, plugin auto-reconnected, canary print verified in-place, fresh boot shows all 7 controllers + LifeView draining 446 actors</td><td><span class="chip done">FIXED</span></td></tr>
+  <tr><td><b>Wave M2</b></td><td>LTY-11..22 ALL BUILT: permit chain per ADR-006, declining decay, insolvency surrender+restart, 10% block rent (treasury/leaseholder), auctions w/ escrow + force-auction cooldowns, deterministic offline catch-up (≤8ms chunks, bit-exact replay), campaigns ×1.25/24h, upgrade tracks (stock ×0.8, utils ×0.55, tier caps), leaderboard writes (count desc + avg×100 trailing-7 min-2) + plaza walls, advisor ('your day costs ≈ 170; you hold 700'), LTY-22 hardening audit (all remotes validated + rate-limited, fuzz zoo 11/11 refused, in-flight settlement dedupe)</td><td><span class="chip done">DONE · 396→422 specs</span></td></tr>
+  <tr><td><b>Identity + economics</b></td><td>User requirements: per-archetype visual identity (accent band + signature marker per Catalog, learnable at a glance) + guaranteed per-instance uniqueness (no two bakeries alike); economics uniqueness: deterministic per-plot charm ×0.95–1.05 revenue + upkeep quirk ×0.97–1.03, in-block lattice = all 49 slabs distinct, zero vanilla shops, bit-exact replay (ADR-002)</td><td><span class="chip done">DONE</span></td></tr>
+  <tr><td><b>GitHub</b></td><td>Monorepo published: <code>github.com/creatuluw/roblox.game</code> — tags round-00-baseline / round-01-02 / round-03-ui / round-m2-id; every round pushes from now on</td><td><span class="chip done">PUBLISHED</span></td></tr>
+  <tr><td><b>Critic R3b</b></td><td>Full re-judge on CURRENT code: 7 visual + 4 UI + 7 M2 + identity/economics + blind A/B + motion proof</td><td><span class="chip run">RUNNING NOW</span></td></tr>
   <tr><td><b>Wave UI</b></td><td>CORE-08 shell, LTY-10 HUD, LTY-09 manage panel, City Map, Auction board, CORE-09 input</td><td><span class="chip todo">QUEUED</span></td></tr>
   <tr><td><b>Wave M2</b></td><td>LTY-11..22 progression: permits, decay, insolvency, rent, auctions, offline, campaigns, upgrades, leaderboards, advisor, hardening</td><td><span class="chip todo">QUEUED</span></td></tr>
   <tr><td><b>Wave M3</b></td><td>LTY-27..30: FTUE, juice, cosmetics, mobile/perf</td><td><span class="chip todo">QUEUED</span></td></tr>
@@ -61,6 +66,15 @@
 </table>
 
 <h2>Round log</h2>
+
+<div class="round">
+  <h3>Round 03b launch — sync repaired, everything current <span class="when">2026-12-02 12:30</span></h3>
+  <ul>
+    <li>Sync root cause found: Studio reopened mid-round without the plugin; two rojo serve instances raced. Fresh serve + auto-reconnect verified by canary print + 7-controller boot + LifeView draining 446 actors (event flood dead)</li>
+    <li>M2 wave + identity/economics built on disk during the repair — 422 specs / 20 files green, committed + pushed</li>
+    <li>Critic 03b fired on fully current code (round-03 fixes judged for the first time + UI + M2 + identity)</li>
+  </ul>
+</div>
 
 <div class="round">
   <h3>Rounds 03 + UI — fix waves <span class="when">2026-12-02 08:00</span></h3>

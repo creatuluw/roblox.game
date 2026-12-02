@@ -26,6 +26,24 @@
 --     traffic falls out of the geometry instead of being hand-placed. Turning at an
 --     intersection is what a ring does four times per lap.
 --   * buses drive 3 long concentric loops (2016 / 1440 / 864 studs), max 6 of them.
+--   * seven in ten cars ride the four long AVENUE loops instead of a block ring: the park ring,
+--     the city perimeter, and the two circuits that run along the business-row / old-town street
+--     (z = 136). Those last two exist because a street-level camera does not look at averages:
+--     round-03b counted 0-2 cars in the frames it judged while the city held 54.
+--
+-- DEMAND (why the crowd is where it is): LifePlan.demandWeights turns the city's facts — park
+-- rings, one ring per placed business, one per owned block — into per-ring weights, and it is the
+-- ONE place that shaping lives (pure, so tests/life_plan.spec.luau asserts it). Day fills all 48
+-- rings plus boosts; night drops the base to a fraction of one so the surviving ~30% of the crowd
+-- clusters under the lit windows instead of scattering one walker per dark block. A per-ring
+-- ceiling keeps the busiest block's 2-stud curb from carrying more walkers than it can hold.
+--
+-- POSES (how "is the street alive?" becomes a number): LifePlan.POSES holds the three camera
+-- positions the visual critic judges every round. poseOccupancy() builds the crowd a phase + fact
+-- set would produce and sums every actor's time-average time inside a pose's frame (a 70-degree
+-- field of view narrowed by the street corridor), so "business-row needs >= 6 people and >= 4
+-- cars" is an assertion instead of an opinion. The engine prints the same numbers on every pool
+-- rebuild.
 --
 -- CAPS (ADR-009, hard): <= 400 cosmetic people, <= 120 cars, <= 6 buses. `LifePlan.LIMITS` is
 -- the only place those numbers live; every pool function clamps against it, and the spec
@@ -170,9 +188,101 @@ export type VehicleOptions = {
 	buses: number?,
 	phase: string?,
 	weights: { number }?,
-	-- Share of cars sent to the avenue loops (park ring + perimeter) instead of quiet block
-	-- rings. Default AVENUE_SHARE: the refs show traffic concentrated on the big streets.
+	-- Share of cars sent to the avenue loops (park ring, perimeter, business row, old town lane)
+	-- instead of the 48 quiet block rings. Default AVENUE_SHARE: the refs show traffic
+	-- concentrated on the big streets.
 	avenueShare: number?,
+}
+
+--- Which block rings carry the city's demand, as ring indices (1-based, row-major — the same
+--- indexing LifePlan.pedRoutes() returns, so ring 13 is block (2, 5)). Callers gather the facts
+--- (CityStore for ownership + businesses, CityLogic for park land) and this module turns them into
+--- weights, so the shaping is pure and spec-testable. `ambience` is supported but the engine does
+--- not feed it: the world plan's ~238 NPC shops cover 44 of the 48 blocks, so a boost that applies
+--- to 92% of the rings differentiates nothing.
+--- Every list is optional and may repeat an index (three businesses on one block = three
+--- entries). Out-of-range indices are skipped rather than trusted.
+export type DemandFacts = {
+	-- Rings around the central 2x2 park: the plaza, always the busiest corners.
+	parks: { number }?,
+	-- One entry per PLACED business (open shop frontage = foot traffic).
+	businesses: { number }?,
+	-- Rings whose block carries a permanent NPC ambience shop (the ~11% seeded world pass).
+	ambience: { number }?,
+	-- Rings whose block has at least one owned slab (a player built there).
+	owned: { number }?,
+}
+
+--- The weight table the crowd is drawn from, plus the facts the engine may want to report.
+export type DemandWeights = {
+	-- One weight per block ring (index parallel to LifePlan.pedRoutes()).
+	weights: { number },
+	-- Sum of `weights` — the denominator of every ring's share.
+	total: number,
+	-- Rings that read as lit after dark (park / business / owned), ascending.
+	lit: { number },
+}
+
+--- One canonical street pose: the camera positions the visual critic judges every round, kept
+--- here so density can be asserted headlessly instead of argued from screenshots. `eye` is the
+--- ground position under the camera, `target` the look-at point; the frame is the band of street
+--- between `nearStuds` and `farStuds` ahead of the eye, inside a +-halfFovDegrees field of view
+--- AND (see routeFrameShare) no more than ~22 studs off a road centreline: block interiors are
+--- behind the street wall, so a street-level camera cannot see them.
+export type Pose = {
+	name: string,
+	eye: Waypoint,
+	target: Waypoint,
+	nearStuds: number,
+	farStuds: number,
+	halfFovDegrees: number,
+}
+
+--- A pose reduced to the axes the in-frame test needs (precomputed once per test).
+export type PoseFrame = {
+	-- Where the frame starts (the pose's ground position under the camera).
+	eyeX: number,
+	eyeZ: number,
+	-- Unit forward (eye -> target) and right axes on the ground plane.
+	fx: number,
+	fz: number,
+	rx: number,
+	rz: number,
+	nearStuds: number,
+	farStuds: number,
+	tanHalfFov: number,
+}
+
+--- What poseOccupancy needs to build the crowd it measures.
+export type PoseOptions = {
+	phase: string?,
+	-- The demand facts the weights come from (nil = a demand-free city).
+	facts: DemandFacts?,
+	people: number?,
+	cars: number?,
+	buses: number?,
+	seed: number?,
+	-- Sampling step of the in-frame length integral, in studs (default 0.5).
+	stepStuds: number?,
+	-- How far off a road centreline still counts as street level, in studs (default 22; 0 counts
+	-- the whole wedge, block interiors included).
+	corridorStuds: number?,
+	-- Share of cars sent to the avenue loops (default AVENUE_SHARE). 0 = the block-ring-only
+	-- traffic of earlier rounds, which is what the density fix is measured against.
+	avenueShare: number?,
+}
+
+--- How many actors a pose expects to see, and why.
+export type PoseOccupancy = {
+	name: string,
+	-- Expected actors inside the frame at an arbitrary instant (sum over actors of the share of
+	-- its loop that is inside the frame, which is the time average of a looping actor).
+	peds: number,
+	cars: number,
+	buses: number,
+	-- Studs of walking ring / driving lane inside the frame, the number the counts come from.
+	pedStuds: number,
+	carStuds: number,
 }
 
 --- One actor in a batch tick. The engine mutates one such table per actor (no per-tick garbage).
@@ -251,7 +361,7 @@ local BUS_LANE_OFFSET = 3
 local CAR_SPEED = 13
 local BUS_SPEED = 8
 local AVENUE_SPEED = 10
-local AVENUE_SHARE = 0.6
+local AVENUE_SHARE = 0.7
 
 -- Pedestrians stroll at 1.6-2.2 studs/sec, jittered per spawn (GAME_SPEC §7 street life).
 local PED_SPEED_MIN = 1.6
@@ -277,6 +387,47 @@ local PHASE_CODE: { [string]: number } = { day = 0, night = 1, closed = 2 }
 local PHASE_NAME: { string } = { "day", "night", "closed" }
 
 local BUS_LOOP_COUNT = 3
+
+-- Demand spread (weights per ring, see demandWeights).
+-- Day: a flat base for every ring keeps the whole grid populated (48 rings x 1 = 48 weight
+-- units), and the boosts pull the crowd onto the plaza, the shop frontages, the ambience rows and
+-- the blocks a player has built on. The round-03b critic counted 1-2 people in the business-row
+-- and old-town frames, so the shop boost has to be worth several plain rings, not a nudge.
+-- Night: the base drops to a fraction of one, which is what turns the surviving ~30% of the crowd
+-- (96 of 320) into clusters under the lit windows instead of a thin scatter over 48 dark rings.
+local DAY_SPREAD = { base = 1, park = 3.5, shop = 4.5, ambience = 1.4, owned = 0.8, max = 8 }
+local NIGHT_SPREAD = { base = 0.15, park = 4, shop = 5, ambience = 0.5, owned = 1.2, max = 7 }
+-- How many placed businesses one ring may stack: a block with three bakeries is busier than a
+-- block with one, but a shop frontage is not worth an unlimited crowd.
+local SHOP_STACK_MAX = 3
+-- Ceiling on ONE ring's weight (`max` above). The sidewalk ledge is 2 studs wide and a citizen is
+-- ~0.9 wide, so a ring can carry roughly one walker per 6 studs before bodies overlap: at the day
+-- pool that is ~35 people on a 216-stud ring, which is what the cap lands on. Without it a block
+-- with 3 shops and an owner measured 58 walkers (one per 3.7 studs — visibly clipping).
+
+-- Canonical street poses (the critic's judged cameras; design/rounds/*/logs/camera-pose-log.txt).
+-- avenue-a is the park-ring shot, business-row is the B11/B22/B33 shot, and the old-town lane is a
+-- straight look down the z = 136 street with OldTown on both sides.
+-- The frame is a 70-degree wedge (Roblox's default FOV) 6..130 studs ahead of the ground position.
+local POSE_NEAR_STUDS = 6
+local POSE_FAR_STUDS = 130
+local POSE_HALF_FOV_DEGREES = 35
+-- Sampling step of the in-frame length integral: 0.5 studs on a 216-264 stud loop keeps the
+-- share accurate to a quarter of a percent, which is far tighter than the density thresholds.
+local POSE_STEP_STUDS = 0.5
+-- Street-level visibility profile. A ground-plane frustum that widens with distance counts the
+-- parallel street one block over and the far side of every block — actors behind the front
+-- buildings that no camera can see. The judged frames are all "look down this street", where the
+-- front walls hide everything except a corridor: 16 studs wide (road 8 + curb 9 + margin) at the
+-- eye, opening 1 stud every 4 studs travelled (the cross streets and corner gaps). The field of
+-- view still caps the near field, where 16 would be wider than 70 degrees.
+local STREET_HALF_WIDTH = 16
+local STREET_HALF_SPREAD = 0.25
+-- How far from a road centreline a point may be and still count as "on the street": road half 8 +
+-- curb offset 9 + 5 studs of slack. Anything further is inside a block, i.e. behind the street
+-- wall a street-level camera is looking at. Excluding it is deliberately conservative: an empty
+-- plot is open ground while a built one is a wall, and the report has to hold for both.
+local STREET_VISIBLE_STUDS = 22
 
 -- Cosmetic palettes (GAME_SPEC §7 / ADR-014). Shared so a client renderer can reproduce exactly
 -- what the server draws.
@@ -649,9 +800,18 @@ function LifePlan.busRoutes(): { Route }
 	return routes
 end
 
---- The two avenue loops the refs' traffic runs on: the ring around the central park (the
---- "Grand Parade") and the city perimeter. Both sit on road centrelines, so the same insetRing
---- lane offset gives right-hand lanes exactly like the block rings.
+--- The avenue loops the refs' traffic runs on — long circuits on the streets a street-level critic
+--- actually aims at, not just the park ring:
+---   * Grand Parade  — the ring bounding the central 2x2 park (rows 3-4, cols 4-5)
+---   * Perimeter     — the outer road ring, half off the city edge like the outer block rings
+---   * Market Street — the loop whose north side IS the business-row street (z = 136, x 64..208)
+---   * Old Town Lane — the loop whose SOUTH side is the same street's old-town half (x -8..136),
+---     so the two circuits drive the street's two lanes in opposite directions instead of stacking
+---     two cars in one lane
+--- Every one sits on road centrelines, so the same insetRing lane offset gives right-hand lanes
+--- exactly like the block rings, and two neighbouring loops share a street as two-way traffic.
+--- Round-03b: the business-row and old-town frames read 0 and 2 cars because the only avenue loops
+--- were the park ring and the perimeter; these two put real traffic through the judged streets.
 function LifePlan.avenueCarRoutes(): { Route }
 	local boxes: { { x0: number, x1: number, z0: number, z1: number } } = {
 		-- Grand Parade: the ring bounding the central 2x2 park (rows 3-4, cols 4-5).
@@ -663,7 +823,23 @@ function LifePlan.avenueCarRoutes(): { Route }
 		},
 		-- City perimeter (the outer road ring, half off the city edge like the outer block rings).
 		{ x0 = -8, x1 = SPAN_X + 8, z0 = -8, z1 = SPAN_Z + 8 },
+		-- Market Street: blocks (2,2)-(3,3) — the business row (B11/B22/B33 face this loop) — and
+		-- its north side is the z = 136 street both street poses look down.
+		{
+			x0 = 1 * BLOCK_PITCH - 8,
+			x1 = 3 * BLOCK_PITCH - 8,
+			z0 = 2 * BLOCK_PITCH - 8,
+			z1 = 4 * BLOCK_PITCH - 8,
+		},
+		-- Old Town Lane: the loop SOUTH of the z = 136 street (blocks 2,1 and 2,2 count as its
+		-- interior), so its south side is the old-town half of that street. Running it south of the
+		-- road instead of north is what keeps it out of the business-row loop's lane: the two circuits
+		-- then use the street's two lanes in opposite directions (westbound z = 133 here, eastbound
+		-- z = 139 for Market Street) instead of two cars sharing one lane.
+		{ x0 = -8, x1 = 2 * BLOCK_PITCH - 8, z0 = 1 * BLOCK_PITCH - 8, z1 = 2 * BLOCK_PITCH - 8 },
 	}
+	local names =
+		{ "Car_Ave_ParkRing", "Car_Ave_Perimeter", "Car_Ave_MarketSt", "Car_Ave_OldTownLane" }
 	local routes: { Route } = table.create(#boxes)
 	for index, box in boxes do
 		local points: { Waypoint } = {
@@ -673,7 +849,7 @@ function LifePlan.avenueCarRoutes(): { Route }
 			{ x = box.x0, z = box.z1 },
 		}
 		table.insert(routes, {
-			name = if index == 1 then "Car_Ave_ParkRing" else "Car_Ave_Perimeter",
+			name = names[index],
 			tag = ROAD_TAG,
 			points = points,
 			length = loopLength(points),
@@ -684,6 +860,265 @@ end
 
 LifePlan.AVENUE_SPEED = AVENUE_SPEED
 LifePlan.AVENUE_SHARE = AVENUE_SHARE
+
+-- ── canonical street poses ──────────────────────────────────────────────────────────────────
+-- The three street cameras the visual critic judges every round (design/rounds/*/logs/
+-- camera-pose-log.txt). They live here, as data, so "is the street alive?" is a number instead of
+-- an argument: poseOccupancy() reports the actors a pose expects to see. The wedge is a 70-degree
+-- field of view (Roblox's default) starting 6 studs ahead of the ground position, which is where a
+-- street-level camera's near clip plane falls.
+local POSES: { Pose } = {
+	{
+		name = "avenue",
+		-- round-02/03 p1: park-ring avenue, east side.
+		eye = { x = 352, z = 140 },
+		target = { x = 300, z = 208 },
+		nearStuds = POSE_NEAR_STUDS,
+		farStuds = POSE_FAR_STUDS,
+		halfFovDegrees = POSE_HALF_FOV_DEGREES,
+	},
+	{
+		name = "business-row",
+		-- round-02/03 p2: Bakery B11 / Grocer B22 / Cinema B33.
+		eye = { x = 66, z = 130 },
+		target = { x = 220, z = 220 },
+		nearStuds = POSE_NEAR_STUDS,
+		farStuds = POSE_FAR_STUDS,
+		halfFovDegrees = POSE_HALF_FOV_DEGREES,
+	},
+	{
+		name = "old-town-lane",
+		-- straight down the z = 136 street: OldTown (B21/B22 north, B31/B32 south) on both sides.
+		eye = { x = 30, z = 136 },
+		target = { x = 200, z = 136 },
+		nearStuds = POSE_NEAR_STUDS,
+		farStuds = POSE_FAR_STUDS,
+		halfFovDegrees = POSE_HALF_FOV_DEGREES,
+	},
+}
+
+LifePlan.POSES = POSES
+
+--- Reduce a pose to the axes the in-frame test needs. The axes fall back to +x when the eye and
+--- the target coincide (a malformed pose must not produce NaNs in a density report).
+function LifePlan.poseFrame(pose: Pose): PoseFrame
+	local dx = pose.target.x - pose.eye.x
+	local dz = pose.target.z - pose.eye.z
+	local length = math.sqrt(dx * dx + dz * dz)
+	local fx, fz = 1, 0
+	if length > 1e-6 then
+		fx, fz = dx / length, dz / length
+	end
+	-- Right of the forward axis on the ground plane (screen-right for a camera looking along it).
+	return {
+		eyeX = pose.eye.x,
+		eyeZ = pose.eye.z,
+		fx = fx,
+		fz = fz,
+		rx = -fz,
+		rz = fx,
+		nearStuds = math.max(0, pose.nearStuds),
+		farStuds = math.max(0, pose.farStuds),
+		tanHalfFov = math.tan(math.rad(math.clamp(pose.halfFovDegrees, 1, 89))),
+	}
+end
+
+--- True when the ground point (x, z) is inside the pose's wedge.
+function LifePlan.inPoseFrame(pose: Pose, x: number, z: number): boolean
+	return LifePlan.inFrameOf(LifePlan.poseFrame(pose), x, z)
+end
+
+--- Half width of the visible corridor `ahead` studs in front of the eye: the field of view wins in
+--- the near field, the street walls win further out (see STREET_HALF_WIDTH).
+local function visibleHalfWidth(frame: PoseFrame, ahead: number): number
+	return math.min(ahead * frame.tanHalfFov, STREET_HALF_WIDTH + ahead * STREET_HALF_SPREAD)
+end
+
+--- True when the ground point is inside an already-reduced frame (no per-call re-derivation).
+function LifePlan.inFrameOf(frame: PoseFrame, x: number, z: number): boolean
+	local dx = x - frame.eyeX
+	local dz = z - frame.eyeZ
+	local ahead = dx * frame.fx + dz * frame.fz
+	if ahead < frame.nearStuds or ahead > frame.farStuds then
+		return false
+	end
+	local lateral = dx * frame.rx + dz * frame.rz
+	return math.abs(lateral) <= visibleHalfWidth(frame, ahead)
+end
+
+--- Visible half width of a frame `ahead` studs in front of its eye (the corridor profile above),
+--- exported so a client or a QA probe can draw the measured wedge over the street.
+function LifePlan.frameHalfWidth(pose: Pose, ahead: number): number
+	return visibleHalfWidth(LifePlan.poseFrame(pose), math.max(0, ahead))
+end
+
+--- Studs from a coordinate to the nearest road centreline on that axis.
+local function studsToRoadLine(value: number): number
+	local index = math.floor((value + ROAD_HALF) / BLOCK_PITCH + 0.5)
+	return math.abs(value - (index * BLOCK_PITCH - ROAD_HALF))
+end
+
+--- Studs from a ground point to the nearest road centreline (either axis). Used by the pose
+--- density model to keep block interiors out of a street-level count.
+function LifePlan.studsToRoad(x: number, z: number): number
+	return math.min(studsToRoadLine(x), studsToRoadLine(z))
+end
+
+--- True when the ground point reads as street level (on a road, a curb or the paving right behind
+--- it) rather than deep inside a block, where a street camera cannot see it.
+function LifePlan.onStreet(x: number, z: number, corridorStuds: number?): boolean
+	return LifePlan.studsToRoad(x, z) <= (corridorStuds or STREET_VISIBLE_STUDS)
+end
+
+--- The fraction of `route` that a pose can see. A looping actor is inside the frame for exactly
+--- that fraction of its lap, so this is its time-average visibility. Two tests: the camera frame
+--- (wedge + street corridor profile) and street level (`corridorStuds`, 0 disables the second).
+function LifePlan.routeFrameShare(
+	route: Route,
+	pose: Pose,
+	stepStuds: number?,
+	corridorStuds: number?
+): number
+	local step = math.max(0.05, stepStuds or POSE_STEP_STUDS)
+	local corridor = if corridorStuds == nil then STREET_VISIBLE_STUDS else corridorStuds
+	local frame = LifePlan.poseFrame(pose)
+	local points = route.points
+	local count = #points
+	if count == 0 then
+		return 0
+	end
+
+	local total = 0
+	local inside = 0
+	for index = 1, count do
+		local from = points[index]
+		local to = points[index % count + 1]
+		local dx = to.x - from.x
+		local dz = to.z - from.z
+		local segment = math.sqrt(dx * dx + dz * dz)
+		if segment > 0 then
+			local samples = math.max(1, math.ceil(segment / step))
+			local slice = segment / samples
+			for sample = 1, samples do
+				local alpha = (sample - 0.5) / samples
+				local x = from.x + dx * alpha
+				local z = from.z + dz * alpha
+				total += slice
+				if
+					LifePlan.inFrameOf(frame, x, z)
+					and (corridor <= 0 or LifePlan.studsToRoad(x, z) <= corridor)
+				then
+					inside += slice
+				end
+			end
+		end
+	end
+
+	return if total > 0 then inside / total else 0
+end
+
+--- Expected actors inside a pose's frame, and the studs of loop that put them there: build the
+--- crowd the plan would build for `opts` (phase, demand facts, pools), then sum every actor's
+--- in-frame share. Cars are measured on their lane rings (insetRing), buses on their fixed loops.
+--- The traffic spread is always the DAY spread: the phase scales how much traffic exists, not
+--- where it drives.
+function LifePlan.poseOccupancy(pose: Pose, opts: PoseOptions?): PoseOccupancy
+	local options: PoseOptions = opts or {}
+	local seed = options.seed or SEED
+	local step = options.stepStuds
+	local pedRoutes = LifePlan.pedRoutes()
+	local carRoutes = LifePlan.carRoutes()
+	local avenueRoutes = LifePlan.avenueCarRoutes()
+	local busRoutes = LifePlan.busRoutes()
+
+	-- Cache the per-route share: 48 rings + 48 circuits + lanes repeat across poses and actors.
+	local shareCache: { [string]: number } = {}
+	local function share(route: Route): number
+		local cached = shareCache[route.name]
+		if cached ~= nil then
+			return cached
+		end
+		local value = LifePlan.routeFrameShare(route, pose, step, options.corridorStuds)
+		shareCache[route.name] = value
+		return value
+	end
+
+	local occupancy: PoseOccupancy = {
+		name = pose.name,
+		peds = 0,
+		cars = 0,
+		buses = 0,
+		pedStuds = 0,
+		carStuds = 0,
+	}
+
+	-- Geometry first: how many studs of walking ring / driving lane the frame can see at all. The
+	-- actor counts below are expectations over that geometry, so this is the number that explains
+	-- them (a pose that sees 400 studs of curb cannot be dead, a pose that sees 40 will be quiet).
+	local seenCarRoutes: { [string]: boolean } = {}
+	for _, route in pedRoutes do
+		local part = share(route)
+		if part > 0 then
+			occupancy.pedStuds += part * route.length
+		end
+	end
+
+	local pedWeights = LifePlan.demandWeights(options.facts, options.phase)
+	local pedSpots = LifePlan.npcSpawns(pedRoutes, seed, {
+		people = options.people,
+		phase = options.phase,
+		weights = pedWeights.weights,
+	})
+	for _, spot in pedSpots do
+		local route = pedRoutes[spot.routeIndex]
+		if route ~= nil then
+			occupancy.peds += share(route)
+		end
+	end
+
+	local trafficWeights = LifePlan.demandWeights(options.facts, "day")
+	local vehicleSpots = LifePlan.vehicleSpawns(seed, {
+		cars = options.cars,
+		buses = options.buses,
+		phase = options.phase,
+		weights = trafficWeights.weights,
+		avenueShare = options.avenueShare,
+	})
+	for _, spot in vehicleSpots do
+		local ring: Route? = nil
+		if spot.routeSet == "bus" then
+			ring = busRoutes[spot.routeIndex]
+		elseif spot.routeSet == "avenue" then
+			ring = avenueRoutes[spot.routeIndex]
+		else
+			ring = carRoutes[spot.routeIndex]
+		end
+		if ring ~= nil then
+			local lane = LifePlan.insetRing(ring, spot.laneOffset)
+			local part = share(lane)
+			if seenCarRoutes[lane.name] ~= true then
+				seenCarRoutes[lane.name] = true
+				occupancy.carStuds += part * lane.length
+			end
+			if spot.kind == "bus" then
+				occupancy.buses += part
+			else
+				occupancy.cars += part
+			end
+		end
+	end
+
+	return occupancy
+end
+
+--- Occupancy for every canonical pose, in one call (the engine's boot report and the spec).
+function LifePlan.poseReport(opts: PoseOptions?): { PoseOccupancy }
+	local report: { PoseOccupancy } = table.create(#POSES)
+	for _, pose in POSES do
+		table.insert(report, LifePlan.poseOccupancy(pose, opts))
+	end
+	return report
+end
 
 --- Share of the daytime crowd that is out in `phase`. Unknown phases count as day.
 function LifePlan.peopleFactor(phase: string?): number
@@ -705,6 +1140,89 @@ end
 function LifePlan.busPool(phase: string?): number
 	local factor = if phase ~= nil then (PHASE_BUSES[phase] or 1) else 1
 	return math.clamp(math.round(LIMITS.buses * factor), 1, LIMITS.buses)
+end
+
+--- Demand weights for the per-ring crowd, one weight per block ring (index parallel to
+--- LifePlan.pedRoutes()). `base` fills every ring, then every parked fact adds its boost:
+---   * park rings    + park boost     (the plaza is the busiest corner in the city)
+---   * each business + shop boost     (one entry per placed business, stacked up to SHOP_STACK_MAX,
+---                                     so 3 shops on one block count three times — that block IS
+---                                     the business row)
+---   * ambience ring + ambience boost (the world plan's ~11% permanent NPC shops)
+---   * owned ring    + owned boost    (a player builds where the crowd already walks)
+--- Day spreads demand over the whole grid; night cuts the base so the small hours cluster on the
+--- rings that are actually lit. Facts may repeat indices and may be nil; junk indices are skipped.
+function LifePlan.demandWeights(facts: DemandFacts?, phase: string?): DemandWeights
+	local count = LifePlan.COUNTS.pedRoutes
+	local spread = if phase == "night" or phase == "closed" then NIGHT_SPREAD else DAY_SPREAD
+	local weights = table.create(count, spread.base)
+
+	local lit: { [number]: boolean } = {}
+	local function apply(list: { number }?, boost: number, lightsUp: boolean, stackMax: number?): ()
+		if list == nil then
+			return
+		end
+		-- Its own counter per fact list: a block that is both a park ring and a business ring must
+		-- not have its shop stack eaten by the park boost.
+		local stacks: { [number]: number } = {}
+		for _, value in list do
+			local index = math.floor(value)
+			if index >= 1 and index <= count then
+				local used = stacks[index] or 0
+				if stackMax == nil or used < stackMax then
+					weights[index] += boost
+					stacks[index] = used + 1
+				end
+				if lightsUp then
+					lit[index] = true
+				end
+			end
+		end
+	end
+
+	if facts ~= nil then
+		apply(facts.parks, spread.park, true)
+		apply(facts.businesses, spread.shop, true, SHOP_STACK_MAX)
+		apply(facts.ambience, spread.ambience, phase ~= "night" and phase ~= "closed")
+		apply(facts.owned, spread.owned, true)
+	end
+
+	local total = 0
+	for index, weight in weights do
+		if weight > spread.max then
+			weights[index] = spread.max
+		elseif weight < spread.base then
+			-- Guards the invariant the spec relies on: a boost list can never starve a ring.
+			weights[index] = spread.base
+		end
+		total += weights[index]
+	end
+
+	-- Ascending order so a report (or a spec) never depends on hash iteration order.
+	local litList: { number } = {}
+	for index in lit do
+		table.insert(litList, index)
+	end
+	table.sort(litList)
+
+	return { weights = weights, total = total, lit = litList }
+end
+
+--- Exact expected actor count per route: `total` actors split by weight (floats, no rounding).
+--- The integer sibling is LifePlan.allocate; this one is for asserting a distribution.
+function LifePlan.expectedCounts(total: number, weights: { number }): { number }
+	local counts = table.create(#weights, 0)
+	local sum = 0
+	for _, weight in weights do
+		sum += math.max(0, weight)
+	end
+	if sum <= 0 or total <= 0 then
+		return counts
+	end
+	for index, weight in weights do
+		counts[index] = total * math.max(0, weight) / sum
+	end
+	return counts
 end
 
 --- Crowd size: `peak` people scaled by the phase, hard-clamped to the ADR-009 cap.

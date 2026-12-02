@@ -55,7 +55,66 @@ export type Spacing = {
 	xl: number,
 }
 
+--- ── TYPOGRAPHY (round-04) ──────────────────────────────────────────────────────────────────
+--- ONE-SWAP FONTS. The whole UI reads text through `Theme.fonts`, so replacing the type system is
+--- editing two strings in `Theme.fonts.FAMILIES`:
+---   * sans -> BuilderSans, Roblox's modern humanist sans (the closest bundled relative of Inter),
+---   * mono -> RobotoMono, for EVERY number (cash, ledger amounts, countdowns, prices, ranks).
+--- A real Inter upload (Open Cloud fonts API) later is therefore a two-string edit, not a sweep
+--- through every panel: nothing else in the codebase names a font family.
+---
+--- WHY THE FUNCTIONS ARE CLOSURES: `Font.new` does not exist outside the engine, and this module
+--- is loaded headless by tests/life_view.spec.luau (the spec reads the load-time tokens). A table
+--- of families + two closures is engine-free at load time, so the palette/font contract stays
+--- testable; the closures only ever run on a client.
+export type FontFamilies = {
+	sans: string,
+	mono: string,
+}
+
+export type FontMaker = (weight: Enum.FontWeight?) -> Font
+
+export type Fonts = {
+	-- The two swap points. Editing these two strings re-fonts the entire game.
+	FAMILIES: FontFamilies,
+	sans: FontMaker,
+	mono: FontMaker,
+	-- Bundled family that HAS the ✓/✗ glyphs (BuilderSans does not); streak chips only.
+	glyph: FontMaker,
+}
+
 local Theme = {}
+
+local SANS_FAMILY = "rbxasset://fonts/families/BuilderSans.json"
+local MONO_FAMILY = "rbxasset://fonts/families/RobotoMono.json"
+
+--- Font objects are datatypes, so building one per label would be harmless — but the panels build
+--- hundreds of labels per open, so each (family, weight) pair is built once and shared.
+local fontCache: { [string]: Font? } = {}
+
+local function maker(family: string): FontMaker
+	return function(weight: Enum.FontWeight?): Font
+		local resolved = if weight ~= nil then weight else Enum.FontWeight.Regular
+		local key = `{family}|{resolved.Name}`
+		local cached = fontCache[key]
+		if cached ~= nil then
+			return cached
+		end
+		local built = Font.new(family, resolved)
+		fontCache[key] = built
+		return built
+	end
+end
+
+Theme.fonts = {
+	FAMILIES = {
+		sans = SANS_FAMILY,
+		mono = MONO_FAMILY,
+	},
+	sans = maker(SANS_FAMILY),
+	mono = maker(MONO_FAMILY),
+	glyph = maker("rbxasset://fonts/families/GothamSSm.json"),
+} :: Fonts
 
 --- §7 art direction, verbatim: brick red, cream, slate roof, canal teal, park green, brass
 --- accent, asphalt. `ink` is the near-black brown the HUD already draws text with on cream — not

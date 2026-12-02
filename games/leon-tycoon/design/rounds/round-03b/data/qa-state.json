@@ -1,0 +1,34 @@
+{
+  "playtest": "round-03b fresh #4 (round-m2-id tag code, canary verified)",
+  "stateDump_final": { "permits": 4, "cash": 50584.765, "businesses": 4, "day": 6, "timeOffset": 505427 },
+  "settlements": {
+    "day2_live": { "day": 2, "businesses": 3, "owners": 1, "totalNet": 294.45, "declining": 0, "insolvent": 0, "warnings": 0 },
+    "rent": { "day": 2, "total": 89.61, "businesses": 3, "toLeaseholders": 0, "toTreasury": 89.61, "treasuryBalance": 89.61, "rate": "10% of gross to treasury when block unleased" },
+    "offline72h": { "days": 3, "firstDay": 3, "lastDay": 5, "totalNet": 883.35, "seed": 21637613, "deterministicReplay": true },
+    "offline24h_at_price1.5": { "days": 1, "totalNet": 584.765, "seed": 21637707,
+      "note": "priceMult 1.5 -> revenue 457.65 = 1.5x of 305.1 EXACTLY: demand shows ZERO price elasticity in this fixture (streak grew, no loss day possible)" }
+  },
+  "businesses": [
+    { "slabId": "B21:S14", "archetype": "Bakery", "charm": 1.017, "charmNote": "charm +1.7%", "upkeepQuirk": 1.001, "upgrades": { "supplier": 3, "training": 1 }, "campaignUntilSet": true },
+    { "slabId": "B21:S24", "archetype": "Bakery", "charm": 0.962, "charmNote": "charm -3.8%", "upkeepQuirk": 1.020 },
+    { "slabId": "B21:S34", "archetype": "Bakery", "charm": 1.008, "charmNote": "charm +0.8%", "upkeepQuirk": 0.991 },
+    { "slabId": "B21:S15", "archetype": "Bakery", "via": "real client flow (CityBuySlabRequest + BusinessPlaceRequest)" }
+  ],
+  "lighting": {
+    "day12":   { "ClockTime": 12.001, "Bucket": "day", "Darkness": 0.0, "Brightness": 3.0 },
+    "golden17": { "ClockTime": 17.003, "Bucket": "golden", "Darkness": 0.502, "Warmth": 1.0, "Brightness": 1.888, "Ambient": [85,64,48], "OutdoorAmbient": [135,114,99], "FogColor": [137,115,98], "Atmosphere.Color": [141,123,109] },
+    "night22": { "ClockTime": 22.005, "Bucket": "night", "Darkness": 1.0, "Brightness": 0.90, "Ambient": [22,32,44], "OutdoorAmbient": [44,58,80], "FogColor": [20,27,40], "Stars": 3000 },
+    "carpetSaturation_actual": { "unowned_B11": 0.70, "unowned_B14": 0.47, "unowned_B17": 0.67, "owned_B21": 0.76, "claim_threshold": "<=0.35 unowned", "verdict": "FAIL - unowned tints still 0.47-0.70" },
+    "Technology": "unreadable (RobloxScriptSecurity); LightingSystem boot line still says it is not script-writable; no $properties confirmation observable"
+  },
+  "cityLife": {
+    "day":   { "citizens": 320, "cars": 120, "buses": 6 },
+    "night": { "citizens": 96, "cars": 54, "buses": 3 },
+    "restagePrint": "[CityLife] phase day->closed: people 320->96, cars 120->54  +  closed->night hop  (and night->day reverse)",
+    "motion": { "carsTracked": 120, "moved": 120, "still": 0, "speed": "10.2-11.5 studs/s" },
+    "OnClientEventWarnings": 0
+  },
+  "advisor": { "budgetLine": "your day costs ≈ 170; you hold 19,278", "cautionLineAt90": "Your day costs ≈ 170 beat the 90 you hold - raise a price or drop a hire" },
+  "fuzz": { "payloads": ["NaN", "1e9", "5000-char string", "-500", "forged slabId"], "stateChange": false, "consoleLines": 0 },
+  "leaderboardPanel": { "boards": ["BUSINESS COUNT (12 rows)", "PORTFOLIO AVG (7d) (12 rows)"], "youValue": "3 businesses / $98.15 avg", "footerBug": "YOU #1 OF 1 (should be #1 of 12)", "studioPreviewBanner": false }
+}

@@ -1,0 +1,82 @@
+== ROUND-03B VISION AUDIT REPORTS (zai vision route; per-shot targeted audits) ==
+
+-- after-street-avenue-a.jpg (day 12, pos 352,14,140 -> 300,8,208) --
+- Life: ~13-15 pedestrians + ~7-9 cars; cars occupy marked travel lanes, nose-to-tail queue at a
+  distant intersection = traffic, not parked props. PASS for the avenue density pose.
+- Facades: 0 buildings with a full ground-floor shopfront treatment.
+- Text: 0 readable in-world signs (billboards blank at this resolution). FAIL for >=3 signs.
+- Kerb strips: highly saturated hot-pink/magenta + violet; no legible street names. FAIL.
+- Heights: varied (2-4 story band + tall white high-rise + clock tower).
+- Clock tower: face = "small, pale/white patch... No hands, dial markings or numerals". FAIL.
+- Horizon: flat pale-blue plane, no hills, no tree ring. FAIL (no horizon ring in frame).
+
+-- after-street-business-row.jpg (pos 66,11,130 -> 220,9,220) --
+- 12-14 street-facing buildings; only 2-4 have ANY ground-floor treatment (~70-80% blank);
+  best one: white 3-story with dark green fascia "CAFE" in yellow, recessed yellow door,
+  green awning panel.
+- Readable signs: exactly 1 ("CAFE"). FAIL for >=3.
+- 2-band walls: none. FAIL.
+- Pedestrians: 1. Cars: ~0. FAIL for the density pose.
+
+-- after-street-bakery-corner.jpg (pos 60,11,60 -> 76,9,76) --
+- 3 readable signs: "BEAUTY PARLOR" (yellow fascia), "SHOPPING" (cyan backlit), "BOOK-STORE"
+  (red fascia). PASS for >=3 signs at this pose.
+- Facades still "copy-pasted white boxes"; life thin (2 cars, 1-2 peds). Mixed.
+
+-- after-plaza-spawn.jpg (pos 280,10,240 -> 280,6,208) --
+- Info board structures present (dark navy panels in gold frames); header text NOT legible
+  ("CANTIN-EROD" best-effort); "PLAZA MAYOR" nameplate readable.
+- Big board populated but rows unreadable from this distance. Props: ~7 lamps, ~5 benches,
+  ~5 topiary, display platform, railing. 1 pedestrian visible.
+
+-- after-docks-canal.jpg (pos 540,16,120 -> 600,4,130) --
+- Water edges: thin white quay strip in places but NOT continuous; bare hard edges elsewhere;
+  no seawall/vertical face. FAIL (rim claim).
+- Two wooden pier platforms with mooring posts; no boats. Water color more saturated than the
+  sky (inverts atmospheric relationship). Horizon flat.
+
+-- after-golden-17h-street.jpg (real Clock.set 17 via remote; ClockTime 17.003, Bucket=golden) --
+- "does not render as golden hour... neutral, hazy daylight". No warm cast on sunlit geometry
+  (grass RGB ~(100,160,85) no red lift; walls ~(185,185,200) slightly BLUE-leaning).
+- Shadows: short/absent, no 2x length. Sun: large white diffuse disk. Sky cool gray-blue.
+  FAIL for the golden-hour claim.
+
+-- after-night-22h-street.jpg (ClockTime 22.005, Bucket=night) --
+- Readable at night: building silhouettes, park lawn (dark green w/ edges), road edges, tree
+  canopies, zebra crossing, yellow centerline, bench. PASS on the night readability claim.
+- Unreadable: awnings/canopy colors, billboard content, clock face, unlit windows.
+- Light sources: 2-4 lit windows/signs, 10-20 skyline window dots, 1 lit billboard, moon-ish dot.
+
+-- after-aerial-45deg.jpg (pos 636,420,508 -> 336,0,208) --
+- Roofs: "effectively 2 distinct treatments (plain flat white vs flat white with red rooftop
+  bits)" — improved vs round-03's uniform white but NOT the claimed variety; no parapets/AC/
+  chimneys discernible; footprints axis-aligned.
+- Landmarks: ONE tower breaks the roofline; clock face not discernible at this zoom. FAIL (4
+  landmarks + readable face).
+- Horizon: "completely flat, featureless teal plane". FAIL.
+- Canal edges: bare/flat, no rim/quay. FAIL.
+- Roads: "loose chevron/V of long strips... dead-end into nothing" at this angle.
+
+-- after-bakery-row-south.jpg + north.jpg (3 bakeries on B21:S14/S24/S34) --
+- South: three separate white buildings, clearly different heights (2/3/4 stories), differing
+  accent-band counts, brick chimneys, one stepped roof; shared family look. NOTHING identifies
+  them as bakeries (no signage/fascia text/markers readable).
+- North: building 3 (S34) fully fitted: plank door + cyan glazing + striped awning + gold fascia
+  + green sphere emblem (the only business-type marker visible). Buildings 1-2 blank ground
+  floors. Owned plots show saturated magenta tint (correct for owned).
+
+-- UI captures --
+after-ui-manage-panel.jpg: modal card "Bakery" (B21S15) with PRICE (slider 50%..150%, price $5,
+  est. day +$100 at full stock 60 units, breakdown revenue/stock/wages/rent/utilities, Suggested,
+  +/-), STOCK (Auto-stock ON), STAFF (2/2, Fire/Hire), X close. CLIPPED below the fold: Manager,
+  Quality, Campaign, Upgrades, 7-day ledger not visible (verified in the live tree instead).
+after-ui-citymap.jpg: "City Map" / "48 blocks - 43 for sale - 1 yours - 1 business" / Boards / X;
+  48 tiles 6x8 + docks strip; legend verbatim ("You are #7 of 8 owner colours", star district
+  prices 500/1500/4000/10000/25000, "Park land - protected", For sale/Plots/Business); block
+  detail card with "< Prev / Next >"; "AUCTION BOARD" 3D sign; "Bakery streak..." toast has a
+  tofu glyph box.
+after-ui-settings.jpg: 4 mix sliders Master 90 / Music 55 / SFX 80 / UI 70 with -/+ buttons,
+  Reset, camera section "62 studs - pitch 46 deg" + "Drag to orbit. Wheel/pinch zooms 15-160,
+  pitch 20-75." X close. Matches the boot [settings] mix line exactly.
+after-ui-manage-empty-state.jpg: with no client-tracked business, P shows the advisor coach line
+  "No business yet - buy a slab, then place your first shop." instead of the panel (correct FTUE).

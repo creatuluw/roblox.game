@@ -42,6 +42,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 export type ThemeModule = {
+	[string]: any, -- full Theme module is passed; consumers use the fields they need
 	-- §8 minimum touch target in pixels (Theme.Touch = 56).
 	Touch: number,
 }
