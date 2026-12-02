@@ -444,6 +444,14 @@ return function(t, m)
 		wagePerStaff: number,
 		utilityPerDay: number,
 		stars: number,
+		-- Round-05 knobs: the archetype's own price exponent (Catalog.priceElasticity) and the quality
+		-- tier's score bonus. Both optional, so every pre-round-05 fixture reads exactly as it did.
+		priceElasticity: number?,
+		qualityBonus: number?,
+		-- Per-instance economics (BusinessLogic.economicsFor), so a case can prove the band's edges
+		-- cannot flip a verdict.
+		charm: number?,
+		upkeepQuirk: number?,
 	}
 
 	--- Run one day through the SAME pure pipeline the server runs (pooled capture -> §5 ledger),
@@ -461,13 +469,14 @@ return function(t, m)
 				window = money.window,
 				suggestedPrice = money.suggestedPrice,
 				priceMult = money.priceMult,
-				qualityBonus = 0,
+				qualityBonus = money.qualityBonus or 0,
 				staff = money.staff,
 				staffSlots = money.staffSlots,
 				stockCap = money.stockCap,
 				blockRow = 1,
 				blockCol = 1,
 				stars = money.stars,
+				priceElasticity = money.priceElasticity,
 				decliningFactor = Settlement.decliningFactor(decliningDays),
 			},
 		}, { OldTown = population }, MIXES, CENTERS)[1]
@@ -488,6 +497,8 @@ return function(t, m)
 			districtStars = money.stars,
 			streak = streak,
 			decliningDays = decliningDays,
+			charm = money.charm,
+			upkeepQuirk = money.upkeepQuirk,
 		})
 		return captured, result
 	end
@@ -731,6 +742,208 @@ return function(t, m)
 			assert(
 				result.streak == 1 and result.declining == false,
 				"a healthy day must not decline"
+			)
+		end
+	)
+
+	-- ── round-05 #6: the loss day is REACHABLE on the shop every player owns first ──────────────
+	-- ROUND-04 CRITIC: "a Grocer at max price with quality 3 still nets +175/day" - so the price tag was
+	-- decorative for the starter trade. The cause is structural: a capacity-bound shop sells
+	-- `capacity x priceMult^-e` units, and with a 1.2 exponent a x1.5 price keeps 61.5% of the volume,
+	-- which earns MORE per unit than the suggested price. Two rounds of content tuning (a higher fixed
+	-- wage bill) can only shift BOTH days down together, never the gap between them, so the archetype
+	-- now also carries its own price sensitivity (Catalog.priceElasticity = 4: a grocer's customer walks
+	-- to the next counter, the canal stalls, the NPC shops). The Grocer's fixed bill (3 staff x 30 +
+	-- 30 utilities) is what turns a volume collapse into a NEGATIVE day while the suggested price stays
+	-- comfortably healthy (§6 "breakable by bad pricing (\u00b150%)").
+	t:test(
+		"round-05: a max-price Grocer day is a real loss, the suggested price is healthy",
+		function()
+			local Catalog = m["game/Catalog"]
+			local grocer = Catalog.get("Grocer")
+			assert(grocer ~= nil, "the catalog must carry the Grocer")
+			assert(
+				grocer.priceElasticity == 4,
+				`Grocer priceElasticity {tostring(grocer.priceElasticity)}`
+			)
+			assert(
+				grocer.priceElasticity >= Catalog.PRICE_ELASTICITY_MIN
+					and grocer.priceElasticity <= Catalog.PRICE_ELASTICITY_MAX,
+				"the override lives inside the healed band"
+			)
+			-- It is the ONLY archetype with an override: the Bakery anchor and every other trade keep their
+			-- commodity family's exponent (1.2..1.5), so no other fixture moves.
+			for id, archetype in Catalog.archetypes do
+				if id ~= "Grocer" then
+					assert(
+						archetype.priceElasticity == nil,
+						`{id} must not carry a price-elasticity override`
+					)
+				end
+			end
+
+			local shop: ShopMoney = {
+				commodity = grocer.commodity,
+				window = grocer.window,
+				suggestedPrice = grocer.suggestedPrice,
+				priceMult = 1,
+				staff = grocer.staffSlots, -- default staffing: every slot filled
+				staffSlots = grocer.staffSlots,
+				stockCap = grocer.stockCap,
+				wholesale = grocer.wholesale,
+				wagePerStaff = grocer.wagePerStaff,
+				utilityPerDay = grocer.utilityPerDay,
+				stars = 2, -- Old Town, the Grocer's starter district
+				priceElasticity = grocer.priceElasticity,
+			}
+
+			-- SUGGESTED PRICE: the §6 healthy shape. 80 units x 6 = 480 revenue, stock 240, wages 90,
+			-- utilities 25, rent 48 -> +77.
+			local suggestedCaptured, suggested = settleShop(shop, 1000, 0, 0)
+			assert(
+				suggestedCaptured.unitsSold == 80,
+				`suggested units {suggestedCaptured.unitsSold}`
+			)
+			assert(
+				suggestedCaptured.revenue == 480,
+				`suggested revenue {suggestedCaptured.revenue}`
+			)
+			assert(suggestedCaptured.elasticity == 4, `elasticity {suggestedCaptured.elasticity}`)
+			assert(suggested.stock == 240, `suggested stock {suggested.stock}`)
+			assert(suggested.wages == 90, `suggested wages {suggested.wages}`)
+			assert(suggested.utilities == 25, `suggested utilities {suggested.utilities}`)
+			assert(suggested.rent == 48, `suggested rent {suggested.rent}`)
+			assert(suggested.net == 77, `suggested net {suggested.net}, expected +77`)
+			assert(suggested.net >= 40, "the suggested price must stay comfortably healthy")
+			assert(suggested.streak == 1 and suggested.decliningDays == 0, "a healthy day streaks")
+
+			-- MAX PRICE (x1.5 with elasticity): 15 units x 9 = 135 revenue, stock 45, the SAME 115 of fixed
+			-- costs, rent 13.5 -> -38.5. A real loss day, not a rounding accident.
+			shop.priceMult = 1.5
+			local dearCaptured, dear =
+				settleShop(shop, 1000, suggested.streak, suggested.decliningDays)
+			assert(
+				dearCaptured.unitsSold == 15,
+				`max-price units {dearCaptured.unitsSold}, expected 15`
+			)
+			assert(
+				dearCaptured.revenue == 135,
+				`max-price revenue {dearCaptured.revenue}, expected 135`
+			)
+			assert(dear.net == -38.5, `max-price net {dear.net}, expected -38.5`)
+			assert(dear.net < 0, "the max-price day must LOSE money")
+			assert(
+				dear.net - suggested.net <= -70,
+				`the price lever moves net by {dear.net - suggested.net}`
+			)
+			assert(
+				dear.streak == 0,
+				`streak {dear.streak}: a loss day resets the permit chain (LTY-11)`
+			)
+			assert(dear.decliningDays == 1, `decliningDays {dear.decliningDays}`)
+			-- The revenue does NOT follow the price tag: x1.5 price, x0.28 takings.
+			assert(
+				dearCaptured.revenue < suggestedCaptured.revenue,
+				"a max-price day out-earned the suggested price"
+			)
+
+			-- QUALITY IS NOT A SUBSTITUTE FOR PRICING: the critic's exact fixture (quality 3 = +50% score)
+			-- still posts the same loss, because the shop is capacity-bound either way and the gouging
+			-- customers never walk in. This is the case that used to read +175.
+			shop.qualityBonus = 0.5
+			local richCaptured, rich = settleShop(shop, 1000, 0, 0)
+			assert(
+				richCaptured.capturedDemand > dearCaptured.capturedDemand,
+				"quality 3 must capture more demand pool"
+			)
+			assert(
+				richCaptured.unitsSold == dearCaptured.unitsSold,
+				"capacity binds at both qualities"
+			)
+			assert(
+				rich.net == dear.net,
+				`quality 3 net {rich.net}, expected the same max-price loss`
+			)
+			assert(rich.net < 0, "quality 3 rescued a gouging price (the round-04 finding)")
+
+			-- ... and the SAME shop at quality 3 on the suggested price is still healthy.
+			shop.priceMult = 1
+			local _, richSuggested = settleShop(shop, 1000, 0, 0)
+			assert(
+				richSuggested.net == suggested.net,
+				`quality 3 suggested net {richSuggested.net}`
+			)
+			assert(richSuggested.net >= 40, "quality 3 at the suggested price must stay healthy")
+
+			-- The per-instance charm/upkeep band (x0.95..1.05 / x0.97..1.03) cannot flip either verdict:
+			-- the worst roll still loses at max price and still keeps +40 at the suggested one, so a
+			-- player's price decision is never decided by their building's hidden flavour roll.
+			shop.qualityBonus = nil
+			shop.priceMult = 1.5
+			shop.charm = 1.05
+			shop.upkeepQuirk = 0.97
+			local _, bestMax = settleShop(shop, 1000, 0, 0)
+			shop.charm = 0.95
+			shop.upkeepQuirk = 1.03
+			local _, worstMax = settleShop(shop, 1000, 0, 0)
+			assert(bestMax.net < 0, `best-roll max-price net {bestMax.net} must still be a loss`)
+			assert(worstMax.net < bestMax.net, "the worst roll must earn less than the best one")
+			shop.priceMult = 1
+			local _, worstSuggested = settleShop(shop, 1000, 0, 0)
+			assert(
+				worstSuggested.net >= 40,
+				`worst-roll suggested net {worstSuggested.net} must stay healthy`
+			)
+			shop.charm = nil
+			shop.upkeepQuirk = nil
+
+			-- Three max-price days reach the ADR-007 declining state with no QA command involved.
+			shop.priceMult = 1.5
+			local decliningDays = 0
+			for day = 1, 3 do
+				local _, result = settleShop(shop, 1000, 0, decliningDays)
+				assert(result.net < 0, `decline day {day} net {result.net}`)
+				decliningDays = result.decliningDays
+			end
+			assert(Settlement.isDeclining(decliningDays) == true, "three loss days did not decline")
+		end
+	)
+
+	t:test(
+		"round-05: a per-archetype elasticity override is healed into the pinned band",
+		function()
+			-- Family default (no override) is unchanged everywhere (the Bakery anchor reads 1.2).
+			assert(Market.effectiveElasticity("food", nil) == 1.2, "food default")
+			assert(Market.effectiveElasticity("books", nil) == 1.5, "books default")
+			assert(Market.effectiveElasticity("bogus", nil) == 1.3, "unknown commodity default")
+
+			-- An override inside the band is applied as given.
+			assert(Market.effectiveElasticity("food", 4) == 4, "the Grocer's 4.0 exponent")
+			assert(Market.priceResponse(1.5, "food", 4) == 0.198, "1.5^-4 quantized")
+			assert(Market.priceResponse(1, "food", 4) == 1, "the reference price is a no-op")
+
+			-- Junk is healed, never trusted: a save cannot make a shop price-blind (which would restore the
+			-- round-03b bug) nor make it stop selling at a 1.01 price.
+			for _, junk in { 0, -3, 0 / 0, -math.huge } do
+				local healed = Market.effectiveElasticity("food", junk)
+				assert(
+					healed == 1.2,
+					`junk override {tostring(junk)} healed to {healed}, expected 1.2`
+				)
+			end
+			assert(Market.effectiveElasticity("food", 99) == 4, "an absurd override clamps to 4")
+			assert(Market.effectiveElasticity("food", 3.0004) == 3, "overrides are 1e-3 quantized")
+
+			-- Through the capture pass: the override is carried by the business record, not by the commodity.
+			local plain = bakery(1, 1, 2, 1.5)
+			local steep = bakery(1, 1, 2, 1.5)
+			steep.priceElasticity = 4
+			local captured = Market.captureFor({ plain, steep }, { OldTown = 1000 }, MIXES, CENTERS)
+			assert(captured[1].elasticity == 1.2, `plain elasticity {captured[1].elasticity}`)
+			assert(captured[2].elasticity == 4, `overridden elasticity {captured[2].elasticity}`)
+			assert(
+				captured[2].unitsSold < captured[1].unitsSold,
+				"the steeper shop must sell fewer units at the same price"
 			)
 		end
 	)

@@ -1,0 +1,60 @@
+{
+  "round": "round-04",
+  "session": "studio 43f06455-3915-4af8-ab81-062fb7862b4d (placeId 130801253090344), fresh playtest",
+  "gate_at_round_start": { "specs": 453, "files": 20, "committed": "round-04 tag" },
+  "canary": { "boot_line": "[sync] code state round-03b-2026-12-02", "verdict": "STALE — sync proven live by round-04 features in tree (client-relay QA, 26 commands), but canary string not bumped" },
+  "qa_commands": {
+    "State.dump": "ok",
+    "Cash.grant": "ok",
+    "Clock.set 12/17/22": "ok — LightingSystem buckets day/golden/night, CityLife phase flips 96/54 -> 320/120",
+    "Permits.set": "ok (3, 4)",
+    "Slab.grant blockId|slabId": "ok",
+    "Business.place": "chain gate live: locked/chain refusals on Cinema until slot cleared",
+    "Settlement.run": "ok — day1 419.10 (4 biz, avg ~105 = +100 fixture); day2 439.69; day10 1136.61 (6 biz)",
+    "Offline.simulate": "ok — deterministic per-day digest lines, seed reported",
+    "Auction.start/bid/settle": "ok — escrow printed, single charge, lease to landlord, Analytics AuctionWon fired",
+    "Input.fire map|manage|settings|back": "handled=true x4 with real panel-state flips; bogus action refused",
+    "Map.select B21": "detail + LIVE header: 48 blocks / 39 for sale / 5 yours / 1 business",
+    "QA.hardening": "FAIL — ok=false \"QA command 'QA.hardening' has no handler\" despite help+boot advertising it",
+    "Permits.walk": "ok — chain walked 1->8, hotelPlaceable=false reason=cash; SIDE EFFECT: reset the CALLER's live profile (cash 500, 0 businesses)",
+    "Asset.scan": "no consumer (27802 instances, 19 content props) — yet 3 boot ContentId failures for 203785492 remain; scanner scope too narrow"
+  },
+  "elasticity": {
+    "B21:S14 priceMult 1.0->1.5": { "revenue": [305.1, 274.59], "costs": [200.68, 149.58], "net": [104.42, 125.01], "verdict": "units FALL, revenue FALLS (-10%), net rises — x1.5 never x1.5" },
+    "B22:S11 Grocer 1.5 + quality3 + staff": { "net_days": [175.458, 175.458, 175.458], "verdict": "NO negative day producible on reachable archetypes; Cinema/Hotel locked behind chain" },
+    "claim_6_negative_branch": "NOT REPRODUCED — streak reset / declining / chip-loss-day unreachable in live play"
+  },
+  "district_saturation": {
+    "method": "server-side Color.ToHSV on composited display colors",
+    "unowned_OwnerCarpet": { "n": 168, "maxSat": 0.35 },
+    "unowned_PlotKerb": { "n": 528, "maxSat": 0.35 },
+    "owned_carpets": { "n": 24, "sat": 0.76 },
+    "crosswalks": { "n": 408, "sat": 0.12 },
+    "round03b_baseline": "0.47-0.70",
+    "verdict": "PASS <=0.35"
+  },
+  "life_motion": {
+    "server_side": "0/120 cars moved over 4s (server renderer parked post client-takeover)",
+    "client_side": { "cars_moving": "120/120", "cars_max_disp_4s": 51.6, "peds_moving": "350/350", "buses": 6 },
+    "in_frame_counts": { "avenue": "5 cars / 33 peds", "business_row": "11 cars / 23 peds", "old_town": "17 cars / 28 peds" },
+    "verdict": "PASS >=4 cars and >=6 peds on all canonical poses"
+  },
+  "typography_audit": {
+    "method": "live Client-tree FontFace.Family scan over all non-empty visible text",
+    "counts": { "BuilderSans": 94, "RobotoMono": 40, "GothamSSm": 81, "LegacyArial": 1, "SourceSansPro": 9 },
+    "non_game_texts": "LegacyArial=ProximityPrompts default; SourceSansPro=Roblox default chat",
+    "verified": {
+      "cash_amount": "RobotoMono 34", "countdown": "RobotoMono 20", "ledger/price/staff amounts": "RobotoMono",
+      "MyBusiness_button": "BuilderSansBold 22 on brass 0.85,0.64,0.25, dark text, 200x64",
+      "streak_chips": "220x36, glyph '-'/'✗' via GothamSSm, labels 'Bakery streak 0'",
+      "manage/settings buttons+headings": "BuilderSans"
+    },
+    "violations": {
+      "leaderboard_rank_value_rows": "GothamSSm not mono (claim 1 'leaderboard numbers in mono' FALSE)",
+      "map_cells": "68 Cell_* + 12 leaderboard Row* + scrims on LegacyArial (all empty text today — inert but claim-busting)",
+      "boards_chip/footer/studioTag/leaderboard headers": "GothamSSm, not documented as glyph exceptions in Theme.fonts"
+    }
+  },
+  "leaderboards_live": { "studio_preview_banner": "PRESENT ('STUDIO PREVIEW - DAY 0')", "rows": 12, "footer_live": "'SAMPLE ROWS - STUDIO PREVIEW' — 'YOU #1 OF N' fix NOT visible live" },
+  "captures": { "status": "DEGRADED — camera override broken, see logs/capture-finding.md; shots/ holds 3 default-viewport time-of-day shots, 1 street view via character nav, 1 blocked aerial attempt" }
+}

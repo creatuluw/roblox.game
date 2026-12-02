@@ -1,0 +1,110 @@
+== ROUND-04 QA TRANSCRIPT (all via Client datamodel; server execute_luau used only for reads; every result observed live this playtest) ==
+
+--- canary ---
+boot prints "[sync] code state round-03b-2026-12-02" — STALE on a round-04 build. Sync itself
+PROVEN live by the round-04 features in the tree (client-relay QA commands, 26-command help,
+Theme font roles) but the canary string was never bumped.
+
+--- state.dump / cash / clock / permits / slabs (QACommand real path) ---
+State.dump -> {timeOffset, cash, permits, businesses, day} all sane
+Cash.grant 50000/60000 -> ok (500 -> 50000 -> 60000)
+Clock.set 12 / 17 / 22 -> ok; timeOffset moved; LightingSystem probe buckets day/golden/night;
+  CityLife phase flips: night->day people 96->320 cars 54->120
+Permits.set 3 -> ok, 4 -> ok
+Slab.grant {blockId=B21|B11|B22|B33|B13} -> grants first empty slab of the block (S11), count++
+Slab.grant {slabId=B21:S14/S24/S34} -> ok per-slab
+
+--- placements (chain gate live) ---
+QA Business.place Bakery B11:S11 -> ok cost 800; Grocer B22:S11 -> ok cost 1000
+Cinema B33:S11 -> "placement refused: locked" (permits 3) then "chain" (permits 4) — per-business
+  chain gate ADR-006 enforcing (Cinema needs earlier business' 3 profitable days)
+After Permits.walk claimed slots 1..8: real-remote placements Bakery B13:S11 ok, Cinema B33:S11 ok
+Real-remote placement at permits 5 with a fresh 5th business -> refused "chain" (correct: slot 6
+  requires business 5's 3 profitable days). Chain gate VERIFIED live in both directions.
+
+--- settlement baseline (healthy fixture) ---
+Settlement.run day 1: totalNet 419.104 on 4 businesses (avg ~104.8 = the +100 fixture)
+Settlement.run day 2 (after priceMult 1.5 on B21:S14): totalNet 439.693
+Day 10 (6 businesses): totalNet 1136.61, declining 0, insolvent 0
+
+--- ELASTICITY (B21:S14 priceMult 1.0 -> 1.5 via REAL BusinessConfigRequest from the client) ---
+day 1 (price 1.0): revenue 305.1, costs 200.68, net 104.42
+day 2 (price 1.5): revenue 274.59, costs 149.58, net 125.01
+=> units FALL (costs -25%), revenue FALLS (-10%), net rises. price x1.5 does NOT x1.5 revenue. VERIFIED.
+Negative branch: Grocer B22:S11 at priceMult 1.5: revenue 483->444 (-8%), costs 366->268, net
+  116.9 -> 175.5 (RISES). Then + quality tier 3 (20000 charged) + 2 more days: net stays ~175.
+  NO loss day could be produced on any reachable archetype at max price/quality/staff.
+  Cinema/Hotel (the only archetypes that could plausibly flip) locked behind the chain.
+  Claim "high price on a high-cost archetype can net NEGATIVE => streak reset/declining reachable
+  in live play" = NOT REPRODUCED. Live streak reset + chip flip to new loss could not be driven.
+
+--- chips (client HUD) ---
+After real-remote placement: Chip1..Chip6 appear, 220x36, glyph "-"/"✗" via GothamSSm,
+  labels "Bakery streak 0" / "Grocer streak 0" / "Cinema streak 0". Real glyph characters, not tofu
+  (GothamSSm face confirmed on the Glyph labels).
+NOTE: QA-path (server-mirror) placements never reach the client (documented sync gap 2) — chips
+  populated only from real BusinessPlaceReply payloads. Chips after 6 real placements = 6 ✓.
+
+--- AUCTION (client relay -> REAL AuctionStartRequest/BidRequest) ---
+Auction.start {blockId=B41} -> {listPrice=3000, minBid=3000, kind=force, auctionId=A1}
+  console: "[AuctionSystem] creatuluw77 opened force auction A1 on B41 (list price 3000, closes in 120s)"
+Auction.bid {A1, 3000} -> escrow PRINTED: held=3000, cashBefore 39883.041 -> cashAfter 36883.041; console
+  "[AuctionSystem] ... bid 3000 on B41 (auction A1, charged 3000, held 0)"
+Auction.settle {A1} -> clock jump (offset +116s); {resolved=1, blockId=B41, highBidder=12098332566,
+  landlord=12098332566, leasePrice=3000}; cash after settle UNCHANGED (escrow converted, single charge);
+  console "[AuctionSystem] auction A1 settled - B41 leased ... (force, R8 rent now flows to the landlord)";
+  sync "0 live auction(s), 1 leased block(s)"; AnalyticsService custom AuctionWon fired.
+SOLO FLOW VERIFIED (single charge + lease). Two-client loser-escrow NOT run (single client only).
+
+--- Input.fire (client relay -> real InputMap path) ---
+manage -> "handled=true, open panel=manage, map=true, manage=true, settings=false"
+settings -> "handled=true, open panel=settings, ..." ; map -> panel flip live; back -> closes.
+Bogus action "dance" -> refused "args.action is not an input action (map, manage, settings, back)". VERIFIED.
+
+--- Map.select (client relay -> real CityMap paint) ---
+Map.select {blockId=B21} -> detail line "B21 · OldTown | ★★ · $1,500 per slab | Owned by you · 4/49
+  plots | header: 48 blocks · 39 for sale · 5 yours · 1 business". Header counts LIVE after QA
+  grants/placements/lease (boot would say 0 yours). VERIFIED.
+
+--- QA.hardening {} ---
+ok=false, result="QA command \"QA.hardening\" has no handler"  <<<< CLAIM 7 FAIL (help text and boot
+  hook line advertise it; no handler is registered). Validators 11/11 + burst 60->6 + sliding window
+  therefore NOT obtainable live this round.
+
+--- Permits.walk {} ---
+ok=true; steps 1..7 all printed ("slot N: streak 0 -> refused chain; rung complete=false -> mark 3
+  profitable days complete -> claim ok -> permits N->N+1"); hotelPermit=8; hotelPlaceable=false with
+  reason "cash" (walk reached the Hotel unlock; refusal is only the cash gate).
+SIDE EFFECT: the walk ran against the CALLER's LIVE profile — dump after = cash 500, businesses 0,
+  permits 8. It WIPED my 5 placed businesses mid-round (had to re-grant + re-place via real remotes).
+  QA hygiene bug: Permits.walk must use a sandbox/fresh profile, not the caller's.
+
+--- Asset.scan {} ---
+"[asset-scan] rbxassetid://203785492: no consumer in DataModel (27802 instances, 19 content
+  properties checked)" — yet the boot log still shows 3x "ContentId: rbxassetid://203785492 failed
+  due to: Asset type does not match requested type". The scanner's scope does not cover whatever
+  still requests the asset; root cause UNFIXED.
+
+--- leaderboards (client panel live read) ---
+STUDIO PREVIEW banner PRESENT: MapCard.LeaderboardPanel.StudioTag = "STUDIO PREVIEW - DAY 0" (visible).
+12 rows (Marisol/9, ...). Rows: Rank/Name/Value = GothamSSm (NOT RobotoMono — claim 1 "leaderboard
+  numbers in mono" FALSE). Footer text live = "SAMPLE ROWS - STUDIO PREVIEW" — the "YOU #1 OF N"
+  footer fix is NOT visible in the live panel this session.
+
+--- offline / identity ---
+Offline.simulate digest lines: 3+ bakeries all DISTINCT charm/quirk/nets (B11 charm 1.028/-2.3%
+  net 111.47; B21:S14 1.017/+0.1% 104.42; B21:S24 0.962/+2% 86.34; B13 net 117.25 quirk 0.97) —
+  deterministic per-day lines identical across replayed days, seed reported. Identity ECONOMICS
+  verified; visual distinctness NOT verified (capture blocked).
+
+--- district saturation (server-side measurement, composited display color) ---
+OwnerCarpet UNOWNED (n=168): maxSat 0.35 ; PlotKerb unowned (n=528): maxSat 0.35 ;
+  owned carpets (n=24): 0.76 full ; Crosswalk (n=408): 0.12
+  => claim "unowned carpet/kerb saturation <= 0.35" VERIFIED (round-03b measured 0.47-0.70).
+
+--- LIFE motion (server -> client takeover note) ---
+Server-side actor positions: 0/120 cars moved over 4s (server renderer parked after client
+  takeover — serverVisuals handover). CLIENT-side sampling: CARS 120/120 moving, maxDisp 51.6
+  studs/4s (≈12.9 studs/s); PEDS 350/350 moving. In-frame (LifePlan cone: near 6 / far 130 /
+  half-fov 35°): avenue 5c/33p, business-row 11c/23p, old-town 17c/28p — all beats ≥4 cars + ≥6 peds.
+  Buses 6. VERIFIED.

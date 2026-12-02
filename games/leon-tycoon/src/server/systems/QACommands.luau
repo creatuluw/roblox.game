@@ -38,7 +38,8 @@
 --   Auction.settle {auctionId}          close the window (clock jump) + settleDue, lease printed
 --   Input.fire {action}                 fire one §8 input action via the client's own InputMap
 --   Map.select {blockId}                select a block in CityMap, print the detail card text
---   Permits.walk {}                     fresh profile, permits 1 -> Hotel unlock, every gate print
+--   Permits.walk {confirm?}             fresh profile, permits 1 -> Hotel unlock, every gate print
+--                                       (DESTRUCTIVE: confirm = true once you own anything)
 --   QA.hardening {}                     LTY-22 report: validators + burst + limiter window + guards
 --   Asset.scan {}                       scan the DataModel for the asset-error id's consumer
 --
@@ -1112,18 +1113,32 @@ local function assetScan(player: Player, _parsed: ParsedArgs): Response
 	end
 	print(
 		`[QA] Asset.scan - asked {player.Name}'s client for the rbxassetid://`
-			.. `{QACommandSet.ASSET_SCAN_ID} consumer`
+			.. `{QACommandSet.ASSET_SCAN_ID} consumer `
+			.. `({#QACommandSet.ASSET_SCAN_ROOTS} roots, {#QACommandSet.ASSET_CONTENT_PROPERTIES} `
+			.. `content properties)`
 	)
-	return ok({ assetId = QACommandSet.ASSET_SCAN_ID, dispatched = true })
+	return ok({
+		assetId = QACommandSet.ASSET_SCAN_ID,
+		roots = #QACommandSet.ASSET_SCAN_ROOTS,
+		properties = #QACommandSet.ASSET_CONTENT_PROPERTIES,
+		dispatched = true,
+	})
 end
 
 -- ── permit walk (round-04) ─────────────────────────────────────────────────────────────────────
 
---- Permits.walk {}: reset to a fresh profile, then walk permits 1 -> 2 -> ... -> the Hotel's unlock
---- permit, printing the gate result at every rung. Each rung is shown BOTH ways the ADR-006 rule can
---- answer: refused at streak 0 (the honest "chain" gate) and granted once the gating business is
---- marked profitable-complete (`PERMIT_STREAK_DAYS`), which is what the settlement would do.
-local function permitsWalk(player: Player, _parsed: ParsedArgs): Response
+--- Permits.walk { confirm = true }: reset to a fresh profile, then walk permits 1 -> 2 -> ... -> the
+--- Hotel's unlock permit, printing the gate result at every rung. Each rung is shown BOTH ways the
+--- ADR-006 rule can answer: refused at streak 0 (the honest "chain" gate) and granted once the gating
+--- business is marked profitable-complete (`PERMIT_STREAK_DAYS`), which is what the settlement would
+--- do.
+---
+--- DESTRUCTIVE, so it is GUARDED (round-04 critic: the walk wiped a live profile mid-round): the rungs
+--- must start from a fresh profile, so anything the caller already owns is released. When the caller
+--- owns a slab or a business, `args.confirm = true` is required and the refusal says so verbatim;
+--- a caller with nothing to lose needs no acknowledgement. The rule itself is pure
+--- (QACommandSet.permitWalkRefusal) so tests/qa_commands.spec.luau pins it headlessly.
+local function permitsWalk(player: Player, parsed: ParsedArgs): Response
 	local data = requireData(player)
 	if data == nil then
 		return fail("profile not loaded")
@@ -1133,6 +1148,22 @@ local function permitsWalk(player: Player, _parsed: ParsedArgs): Response
 		return fail("the catalog has no Hotel archetype")
 	end
 	local hotelPermit = hotel.unlockPermit
+
+	-- The guard runs BEFORE anything is released: a refusal must leave the profile untouched.
+	local confirmRaw = parsed.confirm
+	local confirm = if type(confirmRaw) == "boolean" then confirmRaw :: boolean else nil
+	local ownedBusinesses = #data.businesses
+	local refusal = QACommandSet.permitWalkRefusal(confirm, ownedSlabCount(data), ownedBusinesses)
+	if refusal ~= nil then
+		print(`[QA] Permits.walk refused - {refusal}`)
+		return fail(refusal)
+	end
+	if ownedBusinesses > 0 then
+		print(
+			`[QA] Permits.walk - confirm=true: releasing {ownedBusinesses} business(es) and every `
+				.. `owned slab before the walk (this is a QA reset, not a surrender)`
+		)
+	end
 
 	local reset = dataReset(player, {})
 	if not reset.ok then
@@ -1211,9 +1242,125 @@ local function permitsWalk(player: Player, _parsed: ParsedArgs): Response
 	})
 end
 
---- Forward declaration: the LTY-22 section below owns the hardening report and its command, and the
---- command table above it must be able to name the handler (a local declared here is assigned there).
-local hardeningCommand: Handler
+-- ── LTY-22 evidence hook ──────────────────────────────────────────────────────────────────────
+
+--- The hostile-payload zoo: the same values tests/exploit_hardening.spec.luau fires at the pure
+--- validators. A server cannot fire OnServerEvent on itself (see the header), so a live Studio
+--- session proves the OTHER half of LTY-22-AC1 from the server's own modules: every payload a
+--- remote handler would range-check is refused, the 6/min management budget cuts a 60-call burst
+--- exactly at 6, and the `Net.guard` counters say whether any handler actually threw.
+--- Read-only: it mutates nothing (no cash, no slab, no business, no permit).
+--- The hostile zoo (owner: QACommandSet.HOSTILE_PAYLOADS, so the pure spec can pin the report's own
+--- coverage). The engine half only fires it at the narrowest numeric guard in the game.
+local HOSTILE_PAYLOADS = QACommandSet.HOSTILE_PAYLOADS
+
+--- The handlers wrapped by `Net.guard` (the management surface LTY-22 covers in this game).
+local GUARDED_HANDLERS: { string } = {
+	"CityBuySlabRequest",
+	"BusinessPlaceRequest",
+	"BusinessConfigRequest",
+	"PermitClaimRequest",
+	"CampaignStartRequest",
+	"UpgradeBuyRequest",
+}
+
+--- LTY-22 evidence in one call. Read-only: it mutates no state, so it is safe to run any time.
+--- `Net` keeps its limiter timestamps in a closure, so the WINDOW state reported here is the QA
+--- surface's own mirror (callWindow) - that is the honest limiter a reviewer can watch, and the
+--- explanation for the round-03b "+7 s / +12 s refused" (a sliding 60 s window, not a :00 reset).
+local function hardeningReport(): HardeningReport
+	local checked = 0
+	local refused = 0
+	for _, payload in HOSTILE_PAYLOADS do
+		-- The price-multiplier band is the narrowest numeric guard a handler applies, so the whole
+		-- zoo (NaN, +-inf, -1, 1e9, "1", "", a 4 KB string, true, {}) must be refused by it.
+		checked += 1
+		if not Net.check.number(payload, 0.5, 1.5) then
+			refused += 1
+		end
+	end
+	-- The eleventh probe: a genuinely missing argument (`nil`). It cannot live in the array above
+	-- without leaving a hole, so it is fired here - and a guard that ACCEPTED nil would be the worst
+	-- hole of all, which is why it is part of the reported total.
+	checked += 1
+	if not Net.check.number(nil, 0.5, 1.5) then
+		refused += 1
+	end
+	-- The zoo's published size, so the report can never quietly under-count its own coverage.
+	if checked ~= QACommandSet.HOSTILE_PAYLOAD_TOTAL then
+		warn(
+			`[QA] hardening zoo size drift: fired {checked}, advertised `
+				.. `{QACommandSet.HOSTILE_PAYLOAD_TOTAL}`
+		)
+	end
+
+	local allowed = 0
+	local probe = Net.limiter(6)
+	for _ = 1, 60 do
+		if probe:allow("qa-hardening") then
+			allowed += 1
+		end
+	end
+
+	local guards: { [string]: { failures: number, suppressed: number } } = {}
+	for _, name in GUARDED_HANDLERS do
+		local guardStats = Net.guardReport(name)
+		guards[name] = { failures = guardStats.failures, suppressed = guardStats.suppressed }
+	end
+
+	local window = callWindow()
+	return {
+		validators = { checked = checked, refused = refused },
+		burst = {
+			calls = 60,
+			allowed = allowed,
+			budgetPerMinute = 6,
+			windowSeconds = QACommandSet.LIMITER_WINDOW_SECONDS,
+		},
+		window = {
+			budgetPerMinute = MAX_QA_CALLS_PER_MINUTE,
+			used = window.used,
+			windowSeconds = QACommandSet.LIMITER_WINDOW_SECONDS,
+			message = QACommandSet.limiterStamp(
+				MAX_QA_CALLS_PER_MINUTE,
+				window.used,
+				window.oldestAge
+			),
+		},
+		guards = guards,
+	}
+end
+
+--- QA.hardening {}: print AND return the LTY-22 report, including the honest limiter window state.
+function hardeningCommand(_player: Player, _parsed: ParsedArgs): Response
+	local report = hardeningReport()
+	local validators = report.validators
+	local burst = report.burst
+	print(
+		`[QA] hardening validators: {validators.checked} checked / {validators.refused} refused `
+			.. `(hostile-payload zoo vs Net.check.number 0.5..1.5)`
+	)
+	print(
+		`[QA] hardening burst: {burst.calls} calls -> {burst.allowed} allowed; budget `
+			.. `{burst.budgetPerMinute}/min in a SLIDING {burst.windowSeconds}s window (a further call `
+			.. `is refused until the oldest of those {burst.allowed} is {burst.windowSeconds}s old)`
+	)
+	print(`[QA] hardening QA limiter: {report.window.message}`)
+	for name, stats in report.guards do
+		print(
+			`[QA] hardening guard {name}: failures {stats.failures}, suppressed {stats.suppressed}`
+		)
+	end
+	return ok(report)
+end
+
+-- ── the handler registry ────────────────────────────────────────────────────────────────────────
+-- ORDER MATTERS (round-05): every handler named below must already be DEFINED at the moment this
+-- table literal is evaluated. The round-04 build declared `hardeningCommand` as a forward local and
+-- assigned it further down the file, so this table captured `nil` for `QA.hardening` and the command
+-- answered "has no handler" while `help` advertised it. The LTY-22 section above is therefore
+-- unconditionally above this table, and init() re-checks the registry against QACommandSet's contract
+-- (handlerCoverage) so a future command cannot reach a player through this hole.
 
 --- Canonical command name -> handler. Aliases never appear here: QACommandSet resolves them.
 local handlers: { [string]: Handler } = {
@@ -1261,112 +1408,6 @@ local function handle(player: Player, command: string, args: Args): Response
 	return handler(player, parsed)
 end
 
--- ── LTY-22 evidence hook ──────────────────────────────────────────────────────────────────────
-
---- The hostile-payload zoo: the same values tests/exploit_hardening.spec.luau fires at the pure
---- validators. A server cannot fire OnServerEvent on itself (see the header), so a live Studio
---- session proves the OTHER half of LTY-22-AC1 from the server's own modules: every payload a
---- remote handler would range-check is refused, the 6/min management budget cuts a 60-call burst
---- exactly at 6, and the `Net.guard` counters say whether any handler actually threw.
---- Read-only: it mutates nothing (no cash, no slab, no business, no permit).
-local HOSTILE_PAYLOADS: { unknown } = {
-	0 / 0,
-	math.huge,
-	-math.huge,
-	-1,
-	1e9,
-	"1",
-	"",
-	string.rep("9", 4096),
-	true,
-	nil,
-	{},
-}
-
---- The handlers wrapped by `Net.guard` (the management surface LTY-22 covers in this game).
-local GUARDED_HANDLERS: { string } = {
-	"CityBuySlabRequest",
-	"BusinessPlaceRequest",
-	"BusinessConfigRequest",
-	"PermitClaimRequest",
-	"CampaignStartRequest",
-	"UpgradeBuyRequest",
-}
-
---- LTY-22 evidence in one call. Read-only: it mutates no state, so it is safe to run any time.
---- `Net` keeps its limiter timestamps in a closure, so the WINDOW state reported here is the QA
---- surface's own mirror (callWindow) - that is the honest limiter a reviewer can watch, and the
---- explanation for the round-03b "+7 s / +12 s refused" (a sliding 60 s window, not a :00 reset).
-local function hardeningReport(): HardeningReport
-	local refused = 0
-	for _, payload in HOSTILE_PAYLOADS do
-		-- The price-multiplier band is the narrowest numeric guard a handler applies, so the whole
-		-- zoo (NaN, +-inf, -1, 1e9, "1", {}, true, nil, a 4 KB string) must be refused by it.
-		if not Net.check.number(payload, 0.5, 1.5) then
-			refused += 1
-		end
-	end
-
-	local allowed = 0
-	local probe = Net.limiter(6)
-	for _ = 1, 60 do
-		if probe:allow("qa-hardening") then
-			allowed += 1
-		end
-	end
-
-	local guards: { [string]: { failures: number, suppressed: number } } = {}
-	for _, name in GUARDED_HANDLERS do
-		local guardStats = Net.guardReport(name)
-		guards[name] = { failures = guardStats.failures, suppressed = guardStats.suppressed }
-	end
-
-	local window = callWindow()
-	return {
-		validators = { checked = #HOSTILE_PAYLOADS, refused = refused },
-		burst = {
-			calls = 60,
-			allowed = allowed,
-			budgetPerMinute = 6,
-			windowSeconds = QACommandSet.LIMITER_WINDOW_SECONDS,
-		},
-		window = {
-			budgetPerMinute = MAX_QA_CALLS_PER_MINUTE,
-			used = window.used,
-			windowSeconds = QACommandSet.LIMITER_WINDOW_SECONDS,
-			message = QACommandSet.limiterStamp(
-				MAX_QA_CALLS_PER_MINUTE,
-				window.used,
-				window.oldestAge
-			),
-		},
-		guards = guards,
-	}
-end
-
---- QA.hardening {}: print AND return the LTY-22 report, including the honest limiter window state.
-function hardeningCommand(_player: Player, _parsed: ParsedArgs): Response
-	local report = hardeningReport()
-	local validators = report.validators
-	local burst = report.burst
-	print(
-		`[QA] hardening validators: {validators.checked} checked / {validators.refused} refused `
-			.. `(hostile-payload zoo vs Net.check.number 0.5..1.5)`
-	)
-	print(
-		`[QA] hardening burst: {burst.calls} calls -> {burst.allowed} allowed; budget `
-			.. `{burst.budgetPerMinute}/min in a SLIDING {burst.windowSeconds}s window (a further call `
-			.. `is refused until the oldest of those {burst.allowed} is {burst.windowSeconds}s old)`
-	)
-	print(`[QA] hardening QA limiter: {report.window.message}`)
-	for name, stats in report.guards do
-		print(
-			`[QA] hardening guard {name}: failures {stats.failures}, suppressed {stats.suppressed}`
-		)
-	end
-	return ok(report)
-end
-
 local function onServerInvoke(player: Player, command: unknown, args: unknown): Response
 	local now = os.clock()
 	pruneCallStamps(now)
@@ -1396,6 +1437,26 @@ local function init()
 		return
 	end
 	Net.remoteFunction("QACommand").OnServerInvoke = onServerInvoke
+	-- Handler coverage (round-05). QACommandSet owns the command table and this file owns the handler
+	-- table; the two must agree or a command advertised by `help` answers "has no handler" (exactly
+	-- what `QA.hardening` did in the round-04 build: its closure was declared below the table literal,
+	-- so the entry was nil). Printing the count makes the contract observable from the boot log.
+	local registered: { string } = {}
+	for name in handlers do
+		table.insert(registered, name)
+	end
+	table.sort(registered)
+	local coverage = QACommandSet.handlerCoverage(registered)
+	for _, name in coverage.missing do
+		warn(`[QACommands] command "{name}" has no handler - invoking it can only fail`)
+	end
+	for _, name in coverage.unknown do
+		warn(`[QACommands] handler "{name}" is not a QACommandSet command (dead entry)`)
+	end
+	print(
+		`[QA] handler coverage {coverage.covered}/{coverage.total} commands `
+			.. `({#coverage.missing} missing, {#coverage.unknown} orphaned)`
+	)
 	-- The Studio-only client relay (round-04). InputMap/CityMap/the auction remotes are CLIENT paths
 	-- and a server may not FireServer, so the QA surface hands the action to the invoking client.
 	clientRelay = Net.remote("QAClientCommand")

@@ -548,14 +548,220 @@ return function(t, m)
 		assert(QACommandSet.parseArgs(select, { blockId = "B12:S34" }) == nil, "not a block id")
 		assert(QACommandSet.parseArgs(select, {}) == nil, "the block id is required")
 
-		-- Zero-argument evidence commands.
-		for _, name in { "Permits.walk", "QA.hardening", "Asset.scan" } do
+		-- Zero-argument evidence commands (Permits.walk moved OUT of this list in round-05: it takes the
+		-- `confirm` acknowledgement because it wipes the caller's profile).
+		for _, name in { "QA.hardening", "Asset.scan" } do
 			local spec = QACommandSet.get(name)
 			assert(spec ~= nil, `{name} must exist`)
 			assert(#spec.args == 0, `{name} takes no arguments`)
 			assert(#spec.summary > 0 and #spec.example > 0, `{name} needs help text`)
 			assert(QACommandSet.parseArgs(spec, {}) ~= nil, name .. " parses {}")
 		end
+	end)
+
+	-- ── round-05 #1: every advertised command has a registered engine handler ───────────────────
+	-- ROUND-04 CRITIC: `QA.hardening` answered `QA command "QA.hardening" has no handler`. The command
+	-- table (this module) and the handler table (src/server/systems/QACommands.luau) live in different
+	-- files with different runtimes, so the contract between them is what has to be pinned: the engine
+	-- registers exactly the canonical names this module advertises, and nothing else.
+	t:test("round-05: every advertised QA command has a registered handler", function()
+		local names = QACommandSet.names()
+		assert(#names == 26, `the surface advertises {#names} commands, expected 26`)
+
+		-- The engine shell registers one handler per canonical name, so a full registry covers all.
+		local full = QACommandSet.handlerCoverage(names)
+		assert(full.total == #names, `total {full.total}, names {#names}`)
+		assert(full.covered == #names, `covered {full.covered} of {full.total}`)
+		assert(#full.missing == 0, `missing handlers: {table.concat(full.missing, ", ")}`)
+		assert(#full.unknown == 0, `orphaned handlers: {table.concat(full.unknown, ", ")}`)
+
+		-- THE ROUND-04 BUG, reproduced: a registry that forgot QA.hardening is a hole, and the
+		-- contract names it instead of letting the command answer "no handler" in a playtest.
+		local forgot: { string } = {}
+		for _, name in names do
+			if name ~= "QA.hardening" then
+				table.insert(forgot, name)
+			end
+		end
+		local broken = QACommandSet.handlerCoverage(forgot)
+		assert(#broken.missing == 1, `{`{#broken.missing}`} missing, expected exactly one`)
+		assert(broken.missing[1] == "QA.hardening", `missing[1] is {broken.missing[1]}`)
+		assert(broken.covered == broken.total - 1, `covered {broken.covered}`)
+
+		-- A handler nobody can invoke is the mirror image (dead code / an unfinished rename).
+		local orphaned = table.clone(names)
+		table.insert(orphaned, "Economy.debug")
+		local extra = QACommandSet.handlerCoverage(orphaned)
+		assert(#extra.missing == 0 and #extra.unknown == 1, "an orphan must be reported once")
+		assert(extra.unknown[1] == "Economy.debug", `unknown[1] is {extra.unknown[1]}`)
+
+		-- Aliases never get their own handler: they resolve to the canonical name first.
+		local withAlias = QACommandSet.handlerCoverage({ "help", "setCash", "getCash" })
+		assert(#withAlias.missing == #names - 1, "only `help` is a canonical name here")
+		assert(#withAlias.unknown == 2, "aliases are not canonical commands")
+
+		-- QA.hardening specifically: it is advertised, handled, takes no args, and its report shape is
+		-- what the engine returns (validators 11/11, burst 60->6, the limiter window).
+		local hardening = QACommandSet.get("QA.hardening")
+		assert(hardening ~= nil, "QA.hardening must exist")
+		assert(QACommandSet.parseArgs(hardening, {}) ~= nil, "QA.hardening takes {}")
+		assert(
+			string.find(hardening.summary, "validator", 1, true) ~= nil,
+			"the summary must promise the validator fuzz: " .. hardening.summary
+		)
+	end)
+
+	-- ── round-05 #1 (continued): the hardening report's own coverage claim ──────────────────────
+	t:test("round-05: the hardening zoo is 11 probes and all 11 are refused", function()
+		local Net = m["game/Net"]
+		-- 10 stored probes + the `nil` probe the engine fires separately (a nil element would leave a
+		-- hole in the array and make the reported total a lie).
+		assert(
+			#QACommandSet.HOSTILE_PAYLOADS == 10,
+			`{#QACommandSet.HOSTILE_PAYLOADS} stored probes`
+		)
+		assert(
+			QACommandSet.HOSTILE_PAYLOAD_TOTAL == 11,
+			`total {QACommandSet.HOSTILE_PAYLOAD_TOTAL}`
+		)
+
+		-- The claim the printed line makes: every probe is refused by the narrowest numeric guard in
+		-- the game (Net.check.number 0.5..1.5 is the price-multiplier band).
+		local checked = 0
+		local refused = 0
+		for _, payload in QACommandSet.HOSTILE_PAYLOADS do
+			checked += 1
+			if not Net.check.number(payload, 0.5, 1.5) then
+				refused += 1
+			end
+		end
+		checked += 1
+		if not Net.check.number(nil, 0.5, 1.5) then
+			refused += 1
+		end
+		assert(checked == 11, `fired {checked} probes`)
+		assert(refused == 11, `{refused} of {checked} probes refused, expected 11`)
+
+		-- ... and the guard still ACCEPTS the legal band, so "11/11 refused" is not a broken check.
+		assert(Net.check.number(0.5, 0.5, 1.5) == true, "the low edge of the band is legal")
+		assert(Net.check.number(1, 0.5, 1.5) == true, "the nudge is legal")
+		assert(Net.check.number(1.5, 0.5, 1.5) == true, "the high edge of the band is legal")
+	end)
+
+	-- ── round-05 #2: Permits.walk is destructive and must be acknowledged ────────────────────────
+	t:test("round-05: Permits.walk refuses to wipe a live profile without confirm=true", function()
+		local spec = QACommandSet.get("Permits.walk")
+		assert(spec ~= nil, "Permits.walk must exist")
+		assert(#spec.args == 1, `Permits.walk takes the confirm flag, has {#spec.args} args`)
+		assert(spec.args[1].name == "confirm", `arg is {spec.args[1].name}`)
+		assert(spec.args[1].kind == "boolean", `arg kind is {spec.args[1].kind}`)
+		assert(spec.args[1].optional == true, "confirm is optional (a fresh profile needs none)")
+
+		-- Parsing: absent = nil, true = true, and a truthy-adjacent value is REFUSED on purpose.
+		local bare = QACommandSet.parseArgs(spec, {})
+		assert(bare ~= nil and bare.confirm == nil, "`{}` parses and confirms nothing")
+		local acked = QACommandSet.parseArgs(spec, { confirm = true })
+		assert(acked ~= nil and acked.confirm == true, "`{ confirm = true }` parses")
+		for _, junk in { "true", 1, 0, {} } do
+			assert(
+				QACommandSet.parseArgs(spec, { confirm = junk }) == nil,
+				`confirm = {tostring(junk)} must not parse as an acknowledgement`
+			)
+		end
+
+		-- The guard: nothing owned -> no acknowledgement needed.
+		assert(QACommandSet.permitWalkRefusal(nil, 0, 0) == nil, "a fresh profile needs no confirm")
+		assert(QACommandSet.permitWalkRefusal(true, 4, 2) == nil, "confirm=true always allows")
+
+		-- Anything at stake -> the verbatim refusal the critic asked for.
+		local refusal = QACommandSet.permitWalkRefusal(nil, 3, 1)
+		assert(refusal ~= nil, "owning slabs and a business must be refused")
+		assert(
+			string.find(refusal, "wipes your profile - pass confirm=true", 1, true) ~= nil,
+			`the refusal must say what it does: {tostring(refusal)}`
+		)
+		assert(
+			string.find(refusal, "3 slab(s)", 1, true) ~= nil,
+			`the refusal must state what is at stake: {tostring(refusal)}`
+		)
+		assert(QACommandSet.permitWalkRefusal(nil, 0, 1) ~= nil, "a business alone is enough")
+		-- `confirm = false` PARSES (it is a boolean) but is not an acknowledgement.
+		local declined = QACommandSet.parseArgs(spec, { confirm = false })
+		assert(declined ~= nil and declined.confirm == false, "`{ confirm = false }` parses")
+		assert(QACommandSet.permitWalkRefusal(false, 1, 0) ~= nil, "confirm=false is not a yes")
+
+		-- Junk counts heal to "nothing owned": a NaN must not read as "you own something".
+		assert(QACommandSet.permitWalkRefusal(nil, 0 / 0, 0 / 0) == nil, "NaN counts heal to 0")
+		assert(QACommandSet.permitWalkRefusal(nil, -5, -5) == nil, "negative counts heal to 0")
+	end)
+
+	-- ── round-05 #5: the asset scan contract (exhaustive roots + a count in every line) ─────────
+	t:test("round-05: the asset scan walks every named root and always prints a count", function()
+		local roots: { [string]: boolean } = {}
+		for _, path in QACommandSet.ASSET_SCAN_ROOTS do
+			roots[path] = true
+		end
+		for _, required in
+			{
+				"Workspace",
+				"Lighting",
+				"SoundService",
+				"StarterGui",
+				"StarterPlayer.StarterPlayerScripts",
+				"StarterPlayer.StarterCharacterScripts",
+				"PlayerGui",
+			}
+		do
+			assert(roots[required] == true, `the scan must walk {required}`)
+		end
+		assert(#QACommandSet.ASSET_CONTENT_PROPERTIES > 10, "the content-property list is broad")
+		assert(#QACommandSet.ASSET_SCAN_BOOT_HINTS == 3, "three boot-time hints, no more, no less")
+		for _, hint in QACommandSet.ASSET_SCAN_BOOT_HINTS do
+			assert(#hint > 20, `a hint must actually hint: {hint}`)
+		end
+
+		-- The matcher: whole numbers only, never a longer id that happens to contain it.
+		local id = tostring(QACommandSet.ASSET_SCAN_ID)
+		assert(QACommandSet.containsAssetId(id, id), "the bare id matches")
+		assert(QACommandSet.containsAssetId(`rbxassetid://{id}`, id), "the rbxassetid form matches")
+		assert(QACommandSet.containsAssetId(`rbxassetid://{id}?x=1`, id), "a query suffix matches")
+		assert(
+			QACommandSet.containsAssetId("1203785492", id) == false,
+			"a longer id must not answer for the short one"
+		)
+		assert(
+			QACommandSet.containsAssetId(`${id}0`, id) == false,
+			"the same id with a digit appended is a different asset"
+		)
+		assert(QACommandSet.containsAssetId("", id) == false, "empty text holds nothing")
+		assert(QACommandSet.containsAssetId(id, "") == false, "an empty needle matches nothing")
+
+		-- The printed line: the miss branch names the count and the roots; the hit branch names the
+		-- instance and still carries the count.
+		local rows = {
+			{ root = "Workspace", checked = 1200 },
+			{ root = "StarterGui", checked = 7 },
+			{ root = "PlayerGui", checked = 0 },
+		}
+		local miss = QACommandSet.assetScanStamp(QACommandSet.ASSET_SCAN_ID, rows, nil)
+		assert(string.find(miss, "rbxassetid://203785492", 1, true) == 1, `stamp: {miss}`)
+		assert(string.find(miss, "no consumer in DataModel", 1, true) ~= nil, `stamp: {miss}`)
+		assert(string.find(miss, "1207 instance(s) checked", 1, true) ~= nil, `stamp: {miss}`)
+		assert(string.find(miss, "3 root(s)", 1, true) ~= nil, `stamp: {miss}`)
+
+		local hit = QACommandSet.assetScanStamp(
+			QACommandSet.ASSET_SCAN_ID,
+			rows,
+			"StarterGui.Shop.Icon (Image = rbxassetid://203785492)"
+		)
+		assert(string.find(hit, "consumer StarterGui.Shop.Icon", 1, true) ~= nil, `stamp: {hit}`)
+		assert(string.find(hit, "1207 instance(s) checked", 1, true) ~= nil, `stamp: {hit}`)
+
+		local breakdown = QACommandSet.assetScanBreakdown(rows)
+		assert(breakdown == "Workspace 1200, StarterGui 7, PlayerGui 0", `breakdown: {breakdown}`)
+		-- A junk count can never print as NaN.
+		local junk = QACommandSet.assetScanBreakdown({ { root = "Workspace", checked = 0 / 0 } })
+		assert(junk == "Workspace 0", `junk breakdown: {junk}`)
 	end)
 
 	t:test("the input-action contract matches the client's §8 input map", function()

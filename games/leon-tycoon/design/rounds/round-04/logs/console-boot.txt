@@ -1,0 +1,35 @@
+== ROUND-04 BOOT (fresh playtest #1, kept visible; canary line is STALE — see transcript) ==
+[client] boot / [boot] DataSystem ok
+[profilestore]: Roblox API services unavailable - data will not be saved
+[CityStore] load failed, starting with an empty city: 502 ... Studio access to APIs is not allowed.
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, district look, un-owned muting, carpet-name cap floor)
+[BusinessSystem] ready / [StaffSystem] ready
+[SettlementSystem] ready - next settlement (day 1) in 10h 15m (catch-up + SettlementDigest)
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 26 commands; invoke "help")
+[QA] client relay ready (QAClientCommand: Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid run through the client's REAL remotes)
+[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report
+[QA] leaderboard evidence - see the client panel footer (row denominator) and the STUDIO PREVIEW banner when OrderedDataStore is unavailable
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] WorldGen ok
+[CityLife] 96 citizens, 54 cars, 3 buses (phase night, 1079 B/tick)
+[LightingSystem] rig ready: Atmosphere.Density=0.35, Bloom=0.30/24, stars=3000; cycle running (every 0.25s)
+[PlazaSystem] plaza ready - 151 props
+[LeaderboardSystem] OrderedDataStore unavailable (502) - boards stay IN MEMORY ... walls/panel show STUDIO PREVIEW
+[AuctionSystem] ready - 0 active auctions (AuctionStartRequest / AuctionBidRequest / AuctionReply / AuctionSync, R9)
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7
+[server] LeonTycoon boot complete
+[sync] code state round-03b-2026-12-02                 <<<< STALE CANARY on a round-04 build
+[QA] auction wiring: AuctionStartRequest=ok AuctionBidRequest=ok AuctionReply=ok AuctionSync=ok
+[SettlementSystem] digest for creatuluw77: 0 settlement line(s) over 0 day(s), net 0
+[QA] client relay ready (Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid)
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[LeaderboardSystem] creatuluw77 joined: boards count 12 / avg 12
+[LifeView] CityLife consumer draining batches - 153 actors, phase night, serverVisuals true
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   (x3)
+[asset-scan] rbxassetid://203785492: no consumer in DataModel (25661 instances, 19 content properties checked)
+[input] hud touch targets: 3/3 at least 56 px
+[Roblox][sabuiltin_Assistant...] Assistant plugin version changed from 93214a3 to 2be4918. This may cause instability ... Please restart Roblox Studio to fix.   (x2)

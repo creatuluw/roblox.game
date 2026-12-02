@@ -70,6 +70,24 @@
 -- fixture stays +100 at the suggested price. The machinery needs no new code path: settle a day at
 -- suggested price (profit, streak 1), raise the price to x1.5, settle again (revenue down 30-60%,
 -- fixed wages unchanged -> loss day -> streak 0 -> ADR-007 decline on the third loss day).
+--
+-- ── round-05: the capacity-bound exception, and the per-archetype exponent ─────────────────────
+-- ROUND-04 CRITIC: "a Grocer at max price with quality 3 still nets +175/day." Correct, and the
+-- arithmetic says it was structural, not a balance slip. For a capacity-bound shop
+--
+--   net_sug - net_max = capacity \[ (0.9*sp - c) - r*(1.35*sp - c) \],   r = 1.5^-e
+--
+-- so with the food exponent e = 1.2 (r = 0.615) the max-price day contributes MORE per unit than the
+-- suggested price and lands ~59 higher for a starter Grocer. Fixed costs cannot fix it (they move
+-- BOTH days equally), and neither can a stock rewrite: the gap is set only by `e`, `sp`, `c` and
+-- capacity. Making the price lever real therefore needed a steeper exponent for the archetype whose
+-- trade is price-led — and the Grocer is exactly that trade (a citizen walks to the next counter, the
+-- canal stalls or an NPC shop when it is dear). `Catalog.priceElasticity` carries it (Grocer = 4.0),
+-- `MarketLogic.effectiveElasticity` heals it into PRICE_ELASTICITY_MIN..MAX (1.2..4), and every
+-- archetype without an override keeps its commodity family's band entry byte for byte, so the Bakery
+-- anchor, the elasticity sweeps and every other fixture are untouched. The loss day is now reachable
+-- inside the live game (default staffing, max price -> -38.5/day; suggested price -> +77/day), with
+-- no QA command involved.
 
 local MarketLogic = {}
 
@@ -91,6 +109,9 @@ export type Business = {
 	campaignActive: boolean?, -- default false (legacy flag; prefer campaignUntil + nowUnix)
 	campaignUntil: number?, -- os.time-like end timestamp; wins over campaignActive when nowUnix is given
 	decliningFactor: number?, -- default 1; < 1 while declining (R6)
+	-- Per-archetype price elasticity override (Catalog.priceElasticity, round-05). Absent = the
+	-- commodity family's band entry below, which is what every fixture and every other archetype uses.
+	priceElasticity: number?,
 }
 
 export type CaptureResult = {
@@ -153,6 +174,12 @@ MarketLogic.CONSTANTS = {
 	-- Unknown / future commodity (content added ahead of this table): mid-band, never 1 (a zero
 	-- elasticity would silently restore the bug this feature removes).
 	PRICE_ELASTICITY_DEFAULT = 1.3,
+	-- Band a per-archetype override (Catalog.priceElasticity) is healed into. The floor is the band's
+	-- own minimum: an override can make a trade MORE price-led, never price-blind (that would put the
+	-- round-03b "revenue is just price x constant" bug back). The ceiling keeps a content typo from
+	-- turning one shop into an all-or-nothing vendor.
+	PRICE_ELASTICITY_MIN = 1.2,
+	PRICE_ELASTICITY_MAX = 4,
 }
 
 local BANDS = { "low", "mid", "high" }
@@ -301,6 +328,29 @@ function MarketLogic.elasticityFor(commodity: string): number
 		or MarketLogic.CONSTANTS.PRICE_ELASTICITY_DEFAULT
 end
 
+--- The exponent actually applied to one business: the archetype's override when it has one
+--- (Catalog.priceElasticity, round-05), otherwise its commodity family's entry. The override is
+--- healed into [PRICE_ELASTICITY_MIN, PRICE_ELASTICITY_MAX] and quantized to 1e-3, so a corrupted save
+--- or a hand-written fixture can neither restore the price-blind bug (e < 1.2) nor make a shop sell
+--- nothing at a 1.01 price.
+function MarketLogic.effectiveElasticity(commodity: string, override: number?): number
+	local family = MarketLogic.elasticityFor(commodity)
+	if override == nil then
+		return family
+	end
+	local value = override :: number
+	if value ~= value or value == math.huge or value == -math.huge then
+		return family
+	end
+	return quantize(
+		math.clamp(
+			value,
+			MarketLogic.CONSTANTS.PRICE_ELASTICITY_MIN,
+			MarketLogic.CONSTANTS.PRICE_ELASTICITY_MAX
+		)
+	)
+end
+
 --- A price multiplier as the rest of this module may use it. The R4 band is 0.5 .. 1.5
 --- (BusinessLogic.clampPriceMult), so anything NaN, zero or negative is a corrupted save rather than a
 --- price: it heals to 1 (the suggested price) instead of producing an infinite unit count or a
@@ -321,9 +371,16 @@ end
 --- every other float in this module. A junk multiplier (NaN, 0, negative — a corrupted save or a
 --- hand-written fixture) heals to "no response" instead of producing an infinite or negative unit
 --- count.
-function MarketLogic.priceResponse(priceMult: number, commodity: string): number
+--- `priceElasticity` is the optional per-archetype exponent (MarketLogic.effectiveElasticity); nil
+--- keeps the commodity family's band entry, which is the pre-round-05 arithmetic exactly.
+function MarketLogic.priceResponse(
+	priceMult: number,
+	commodity: string,
+	priceElasticity: number?
+): number
 	local safe = MarketLogic.safePriceMult(priceMult)
-	return quantize(safe ^ -MarketLogic.elasticityFor(commodity))
+	local exponent = MarketLogic.effectiveElasticity(commodity, priceElasticity)
+	return quantize(safe ^ -exponent)
 end
 
 export type UnitParams = {
@@ -339,6 +396,8 @@ export type UnitParams = {
 	-- R6 decline multiplier (default 1), applied last so a declining shop serves fewer of the units
 	-- it could otherwise move
 	decliningFactor: number?,
+	-- per-archetype elasticity override (Catalog.priceElasticity); nil = the commodity family's entry
+	priceElasticity: number?,
 }
 
 --- Units a shop sells in one day (R4 price x R14 capacity x R6 decline). This is the ONE place the
@@ -355,7 +414,8 @@ function MarketLogic.unitsSold(params: UnitParams): number
 		then math.max(0, params.available)
 		else 0
 	local served = math.clamp(
-		available * MarketLogic.priceResponse(params.priceMult, params.commodity),
+		available
+			* MarketLogic.priceResponse(params.priceMult, params.commodity, params.priceElasticity),
 		0,
 		capacity
 	)
@@ -634,6 +694,7 @@ function MarketLogic.captureFor(
 			commodity = biz.commodity,
 			priceMult = priceMult,
 			decliningFactor = biz.decliningFactor,
+			priceElasticity = biz.priceElasticity,
 		})
 		results[i] = {
 			unitsSold = units,
@@ -641,7 +702,7 @@ function MarketLogic.captureFor(
 			capacity = capacity[i],
 			capturedDemand = captured[i],
 			unitPrice = quantize(biz.suggestedPrice * priceMult),
-			elasticity = MarketLogic.elasticityFor(biz.commodity),
+			elasticity = MarketLogic.effectiveElasticity(biz.commodity, biz.priceElasticity),
 		}
 	end
 	return results

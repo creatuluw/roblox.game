@@ -341,49 +341,24 @@ local inputMap = InputMap.build({
 --
 -- On a live (non-Studio) server QACommands never creates the remote, so this block stays unarmed.
 local ASSET_SCAN_ID = QACommandSet.ASSET_SCAN_ID
--- Properties that can carry an `rbxassetid://` reference. Deliberately a list, not every property:
--- the error we are hunting is "Asset type does not match requested type", i.e. one of the content
--- properties (a Sound id on an Image, an image on a Sound, a mesh content).
-local ASSET_PROPERTIES: { string } = {
-	"SoundId",
-	"Texture",
-	"Image",
-	"MeshId",
-	"MeshContent",
-	"TextureContent",
-	"VideoContent",
-	"SoundContent",
-	"ColorMap",
-	"MetalnessMap",
-	"NormalMap",
-	"RoughnessMap",
-	"SkyboxUp",
-	"SkyboxDown",
-	"SkyboxLeft",
-	"SkyboxRight",
-	"SkyboxFront",
-	"SkyboxBack",
-	"CursorIcon",
-}
+-- The scan CONTRACT lives in src/shared/QACommandSet.luau (round-05): the root list, the content
+-- properties, the pure whole-number id matcher and the one line the scan prints. Round-04 kept a
+-- private copy here that walked `game:GetDescendants()` with no per-root accounting, so "no consumer"
+-- was unfalsifiable and the console error survived three more rounds. This file is now the thin
+-- ENGINE half: resolve each root, walk it, count it, print it.
 
---- True when `text` contains `needle` as a WHOLE number (not a longer id that happens to contain
---- it: `1203785492` must not answer for `203785492`).
-local function containsAssetId(text: string, needle: string): boolean
-	local startAt = 1
-	while true do
-		local at = string.find(text, needle, startAt, true)
-		if at == nil then
-			return false
+--- Resolve a dotted root path (`StarterPlayer.StarterPlayerScripts`) to the live instance, or nil
+--- when this client does not have it (a root that is missing prints as `0`, never as "skipped").
+local function resolveScanRoot(path: string): Instance?
+	local current: Instance? = game
+	for segment in string.gmatch(path, "[^%.]+") do
+		local parent = current
+		if parent == nil then
+			return nil
 		end
-		local before = if at > 1 then string.sub(text, at - 1, at - 1) else ""
-		local after = string.sub(text, at + #needle, at + #needle)
-		local beforeOk = before == "" or string.match(before, "%D") ~= nil
-		local afterOk = after == "" or string.match(after, "%D") ~= nil
-		if beforeOk and afterOk then
-			return true
-		end
-		startAt = at + 1
+		current = parent:FindFirstChild(segment)
 	end
+	return current
 end
 
 --- First property on `instance` whose string value names `needle`, as "Property = value".
@@ -392,9 +367,12 @@ end
 local function assetHit(instance: Instance, needle: string): string?
 	local ok, found = pcall(function(): string
 		local fields = (instance :: unknown) :: { [string]: unknown }
-		for _, property in ASSET_PROPERTIES do
+		for _, property in QACommandSet.ASSET_CONTENT_PROPERTIES do
 			local value = fields[property]
-			if type(value) == "string" and containsAssetId(value :: string, needle) then
+			if
+				type(value) == "string"
+				and QACommandSet.containsAssetId(value :: string, needle)
+			then
 				return `{property} = {value :: string}`
 			end
 		end
@@ -409,25 +387,91 @@ local function assetHit(instance: Instance, needle: string): string?
 	return nil
 end
 
---- Scan the client DataModel for the consumer of `assetId`. ALWAYS answers: either the instance path
---- (with the property that names the id) or `no consumer in DataModel (<n> instances checked)`.
---- Round-01..round-03b: the claim "boot runs a descendant scan" had no code at all; this is the code,
---- and it runs at boot + 2 s AND on demand (`Asset.scan`).
-local function scanAsset(assetId: number): string
+export type AssetScanOutcome = {
+	-- the one line the scan prints (QACommandSet.assetScanStamp)
+	line: string,
+	-- per-root instance counts, in scan order (QACommandSet.assetScanBreakdown)
+	breakdown: string,
+	-- true when some instance actually names the id
+	found: boolean,
+}
+
+--- Scan the client DataModel for the consumer of `assetId`, ROOT BY ROOT (round-05): the QACommandSet
+--- root list is walked first (Workspace, Lighting, SoundService, StarterGui, StarterPlayer's two
+--- script containers, PlayerGui, ReplicatedFirst, ReplicatedStorage, Players, MaterialService,
+--- Clouds), and then the REST of the DataModel is swept so nothing outside those roots is skipped.
+--- Every instance is visited once and every root reports its own count, so the printed total is
+--- exhaustive by construction rather than by claim.
+--- ALWAYS answers: the consumer path (with the property that names it) or "no consumer" PLUS the
+--- instance count and the per-root breakdown.
+local function scanAsset(assetId: number): AssetScanOutcome
 	local needle = tostring(assetId)
-	local checked = 0
+	local rows: { QACommandSet.AssetScanRow } = {}
+	local visited: { [Instance]: boolean } = {}
+	local hit: string? = nil
+
+	for _, path in QACommandSet.ASSET_SCAN_ROOTS do
+		local root = resolveScanRoot(path)
+		local checked = 0
+		if root ~= nil then
+			checked = 1
+			visited[root] = true
+			local rootHit = assetHit(root, needle)
+			if rootHit ~= nil and hit == nil then
+				hit = `{root:GetFullName()} ({rootHit})`
+			end
+			for _, instance in root:GetDescendants() do
+				visited[instance] = true
+				checked += 1
+				if hit == nil then
+					local found = assetHit(instance, needle)
+					if found ~= nil then
+						hit = `{instance:GetFullName()} ({found})`
+					end
+				end
+			end
+		end
+		table.insert(rows, { root = path, checked = checked })
+	end
+
+	-- The rest of the DataModel: anything the named roots did not already cover (a plugin's folder, a
+	-- service nobody listed, an instance created at run time under an unlisted parent).
+	local rest = 0
 	for _, instance in game:GetDescendants() do
-		checked += 1
-		local hit = assetHit(instance, needle)
-		if hit ~= nil then
-			return `consumer: {instance:GetFullName()} ({hit}) after {checked} instance(s)`
+		if not visited[instance] then
+			rest += 1
+			if hit == nil then
+				local found = assetHit(instance, needle)
+				if found ~= nil then
+					hit = `{instance:GetFullName()} ({found})`
+				end
+			end
 		end
 	end
-	return `no consumer in DataModel ({checked} instances, {#ASSET_PROPERTIES} content properties checked)`
+	table.insert(rows, { root = "DataModel (rest)", checked = rest })
+
+	return {
+		line = QACommandSet.assetScanStamp(assetId, rows, hit),
+		breakdown = QACommandSet.assetScanBreakdown(rows),
+		found = hit ~= nil,
+	}
+end
+
+--- Print one scan: the verdict line, the per-root instance counts, and - only when nothing was found -
+--- the three boot-time hints that say where the error's consumer must be hiding (round-05).
+local function reportAssetScan(assetId: number): ()
+	local outcome = scanAsset(assetId)
+	print(`[asset-scan] {outcome.line}`)
+	print(`[asset-scan] roots: {outcome.breakdown}`)
+	if not outcome.found then
+		for _, hint in QACommandSet.ASSET_SCAN_BOOT_HINTS do
+			print(`[asset-scan] {hint}`)
+		end
+	end
 end
 
 task.delay(2, function()
-	print(`[asset-scan] rbxassetid://{ASSET_SCAN_ID}: {scanAsset(ASSET_SCAN_ID)}`)
+	reportAssetScan(ASSET_SCAN_ID)
 end)
 
 --- The Remotes folder the server owns (same folder Net.remote/remoteFunction resolve through).
@@ -498,7 +542,7 @@ local function onQACommand(action: unknown, args: unknown): ()
 	if name == "Asset.scan" then
 		local requested = payloadNumber(body, "id")
 		local assetId = if requested ~= nil then math.floor(requested :: number) else ASSET_SCAN_ID
-		print(`[asset-scan] rbxassetid://{assetId}: {scanAsset(assetId)}`)
+		reportAssetScan(assetId)
 		return
 	end
 

@@ -38,6 +38,15 @@ export type Archetype = {
 	buildCost: number,
 	-- Minimum permit chain slot that unlocks this archetype (1..8).
 	unlockPermit: number,
+	-- OPTIONAL price elasticity override (round-05), as the exponent in units ∝ price^-e. When absent
+	-- the archetype uses its commodity family's band entry (MarketLogic.PRICE_ELASTICITY: 1.2..1.5),
+	-- which is what every fixture and every other archetype does. It exists because ONE archetype has
+	-- to make the §6 promise real - "healthy at the suggested price, breakable by bad pricing (\u00b150%)":
+	-- with a capacity-bound shop and a 1.2 exponent a max-price day earns MORE than the suggested
+	-- price (the round-04 critic measured +175 against +117), so the price lever was decorative for
+	-- the shop every new player owns first. A steeper exponent is what makes a gouging shop LOSE money.
+	-- MarketLogic.effectiveElasticity heals it into [PRICE_ELASTICITY_MIN, PRICE_ELASTICITY_MAX].
+	priceElasticity: number?,
 }
 
 export type QualityTier = {
@@ -92,6 +101,11 @@ local MIN_PERMIT = 1
 local MAX_PERMIT = 8
 local BAND_MIX_TOLERANCE = 0.001
 local EXPECTED_ARCHETYPE_COUNT = 12
+-- The band a per-archetype `priceElasticity` override may live in (round-05). Mirrors
+-- MarketLogic.PRICE_ELASTICITY_MIN/MAX (this module stays require-free, so the numbers are
+-- duplicated on purpose and tests/catalog.spec.luau cross-checks them against MarketLogic).
+local ELASTICITY_MIN = 1.2
+local ELASTICITY_MAX = 4
 -- 12 game archetypes + 6 ambience-only ids (the small NPC shops WorldGenPlan sprinkles over the
 -- city, plus three the ambience family can grow into). Every one of them must carry an identity.
 local EXPECTED_IDENTITY_COUNT = 18
@@ -137,10 +151,25 @@ local ARCHETYPES: { [string]: Archetype } = {
 		suggestedPrice = 6,
 		stockCap = 80,
 		staffSlots = 3,
-		wagePerStaff = 20,
-		utilityPerDay = 15,
+		-- ROUND-05 ECONOMY TUNING (the loss-day lever; the arithmetic is pinned by "round-05: a
+		-- max-price Grocer day is a real loss" in tests/market_logic.spec.luau, and the module header
+		-- of src/shared/MarketLogic.luau derives why a capacity-bound shop NEEDS its own exponent).
+		-- The Grocer is the reference "thin grocery trade": three shifts on the floor (30/staff, not
+		-- the 20 of a two-person Bakery) plus refrigeration/lighting at 25/day, so the fixed bill is
+		-- 115/day and does NOT fall when a high price drives volume down.
+		-- Its demand response is steeper than the food baseline (4.0 vs 1.2) because a citizen has a
+		-- substitute within walking distance (the next grocer, the canal market stalls §7): a grocer
+		-- that over-prices loses the CUSTOMER, not just the margin.
+		-- Arithmetic at default staffing (3) and full shelf, Old Town scale:
+		--   suggested 6.00 -> 80 units, revenue 480, stock 240, wages 90, utilities 25, rent 48  = +77
+		--   max       9.00 -> 15 units, revenue 135, stock  45, wages 90, utilities 25, rent 13.5 = -38.5
+		-- The per-instance charm/upkeep pair (x0.95..1.05 / x0.97..1.03) cannot flip either verdict:
+		-- the worst roll still loses at max price and still keeps +44 at the suggested one.
+		wagePerStaff = 30,
+		utilityPerDay = 25,
 		buildCost = 1000,
 		unlockPermit = 1,
+		priceElasticity = 4,
 	},
 	Cafe = {
 		id = "Cafe",
@@ -529,6 +558,8 @@ Catalog.archetypes = ARCHETYPES
 Catalog.qualityTiers = QUALITY_TIERS
 Catalog.districts = DISTRICTS
 Catalog.palette = PALETTE
+Catalog.PRICE_ELASTICITY_MIN = ELASTICITY_MIN
+Catalog.PRICE_ELASTICITY_MAX = ELASTICITY_MAX
 
 --- The archetype with this content id, or nil when the id is unknown.
 function Catalog.get(id: string): Archetype?
@@ -650,6 +681,19 @@ local function validate(): ()
 		end
 		if archetype.unlockPermit < MIN_PERMIT or archetype.unlockPermit > MAX_PERMIT then
 			error(`Catalog: archetype "{id}" unlockPermit {archetype.unlockPermit} is out of range`)
+		end
+		local elasticity = archetype.priceElasticity
+		if elasticity ~= nil then
+			if
+				elasticity ~= elasticity
+				or elasticity < ELASTICITY_MIN
+				or elasticity > ELASTICITY_MAX
+			then
+				error(
+					`Catalog: archetype "{id}" priceElasticity {elasticity} is outside `
+						.. `[{ELASTICITY_MIN}, {ELASTICITY_MAX}]`
+				)
+			end
 		end
 	end
 

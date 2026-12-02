@@ -17,6 +17,11 @@
 --   * round-04 added the evidence families the round-03b critic could not drive: `Auction.*`
 --     (start/bid/settle), `Input.fire`, `Map.select`, `Permits.walk`, `QA.hardening`, `Asset.scan`.
 --     Their ARGUMENT contracts live here; the client-side execution is the relay in QACommands.
+--   * round-05 closed three holes that module found: `QA.hardening` had no engine handler (the
+--     registry/contract split is now checked by `handlerCoverage`), `Permits.walk` wiped a live
+--     profile (it now requires `confirm = true` once the caller owns anything - `permitWalkRefusal`),
+--     and the asset scan walked the DataModel without accounting for it (`ASSET_SCAN_ROOTS`,
+--     `ASSET_CONTENT_PROPERTIES`, `assetScanStamp` - every line carries its instance count).
 --   * nothing here touches the engine: no game:GetService, no require, no RNG, no clock read.
 --     QACommands.luau is the thin engine shell that maps each canonical name onto a system call.
 
@@ -29,6 +34,7 @@ export type ArgKind =
 	| "soundGroup"
 	| "inputAction"
 	| "auctionId"
+	| "boolean"
 	| "string"
 
 export type ArgSpec = {
@@ -53,9 +59,10 @@ export type CommandSpec = {
 	example: string,
 }
 
--- A parsed argument value. `boolean` is never produced today (no boolean arguments yet) but it
--- keeps `parseArgs` a total function for the kinds the QA surface may grow into.
-export type ArgValue = number | string
+-- A parsed argument value. `boolean` arrived with `Permits.walk { confirm = true }` (round-05): the
+-- walk wipes the caller's live profile, so the one destructive command in the surface takes an
+-- explicit acknowledgement instead of looking like a harmless report.
+export type ArgValue = number | string | boolean
 export type ParsedArgs = { [string]: ArgValue }
 
 -- Argument bounds, shared with QACommands.luau so the remote and the help text can never drift.
@@ -96,6 +103,72 @@ end
 -- One number, owned here, so the client boot scan and the `Asset.scan` QA command cannot drift.
 local ASSET_SCAN_ID = 203785492
 
+-- ── asset scan contract (round-05) ─────────────────────────────────────────────────────────────
+-- The round-04 scan walked `game:GetDescendants()` on the client and said "no consumer" while the
+-- console still showed the error 3x at boot. Two reasons it could not answer: (a) the walk had no
+-- per-root accounting, so "we looked" was unverifiable, and (b) it printed no count of what it
+-- actually touched. This block owns the contract the CLIENT walker (src/client/init.client.luau)
+-- consumes, so the scan is exhaustive BY CONSTRUCTION and every line it prints is testable headless:
+--   * ASSET_SCAN_ROOTS         the services/containers a saved instance could live in, in the order
+--                              the report prints them (a dotted path = resolve segment by segment),
+--   * ASSET_CONTENT_PROPERTIES every content property that can carry an `rbxassetid://` reference,
+--   * assetScanStamp()         the ONE line the scan prints (hit OR miss, always with its count),
+--   * ASSET_SCAN_BOOT_HINTS    the three hints printed when the scan finds nothing (the error fires
+--                              before PlayerGui is populated, so a runtime setter is the suspect).
+local ASSET_SCAN_ROOTS: { string } = {
+	"Workspace",
+	"Lighting",
+	"SoundService",
+	"StarterGui",
+	"StarterPlayer.StarterPlayerScripts",
+	"StarterPlayer.StarterCharacterScripts",
+	"PlayerGui",
+	"ReplicatedFirst",
+	"ReplicatedStorage",
+	"Players",
+	"MaterialService",
+	"Clouds",
+}
+
+-- Properties that can carry an `rbxassetid://` reference. Deliberately a LIST, not every property:
+-- the error being hunted is "Asset type does not match requested type", i.e. one of the content
+-- properties (a Sound id on an Image, an image on a Sound, a mesh content).
+local ASSET_CONTENT_PROPERTIES: { string } = {
+	"SoundId",
+	"Texture",
+	"TextureID",
+	"Image",
+	"MeshId",
+	"MeshContent",
+	"TextureContent",
+	"VideoContent",
+	"SoundContent",
+	"ColorMap",
+	"MetalnessMap",
+	"NormalMap",
+	"RoughnessMap",
+	"SkyboxUp",
+	"SkyboxDown",
+	"SkyboxLeft",
+	"SkyboxRight",
+	"SkyboxFront",
+	"SkyboxBack",
+	"CursorIcon",
+}
+
+-- The three hints printed when the exhaustive scan still finds nothing. The error fires 3x in the
+-- first second of client boot (before PlayerGui is populated), so a saved instance is the LESS likely
+-- culprit: the consumer is a script that assigns a content property at run time, or an id built from
+-- a variable (which a literal `script_grep 203785492` can never find).
+local ASSET_SCAN_BOOT_HINTS: { string } = {
+	"hint 1/3: read the Output window at the moment of Play - the three errors are grouped x3 and "
+		.. "each row's stack line names the setter (expand the group, then the row)",
+	"hint 2/3: the id may be built at run time (`..` / a table), so a literal id grep can miss it - "
+		.. "grep the source for `rbxasset` and for the property names above instead",
+	"hint 3/3: a saved instance would fail on REPLICATION (before any script runs), so check the "
+		.. "place's StarterGui/StarterPlayer/ReplicatedFirst trees and assets/CREDITS.md next",
+}
+
 -- The rate-limiter window every `Net.limiter` uses (src/shared/Net.luau, WINDOW_SECONDS). Mirrored
 -- here so the QA log can print the window it is actually measured against, and so a spec pins it:
 -- 6/min is a SLIDING 60 s window, not a calendar-minute bucket (the round-03b "+7s/+12s refused"
@@ -111,6 +184,30 @@ for _, name in SOUND_GROUPS do
 	SOUND_GROUP_SET[name] = true
 end
 
+-- ── LTY-22 hostile-payload zoo (round-04, made honest in round-05) ────────────────────────────
+-- The values a management remote can actually receive, fired at the narrowest numeric guard in the
+-- game (`Net.check.number(value, 0.5, 1.5)` — the price-multiplier band). They live HERE, not in the
+-- engine shell, so tests/qa_commands.spec.luau can prove the report's own claim: 11 probes, 11
+-- refusals.
+--
+-- `nil` is NOT an element of the list: an array constructor with a nil element has a HOLE, so `#` and
+-- `next` disagree about it and the round-04 report could count its own fuzz as 10 (or 9). The nil probe
+-- is fired separately by the engine shell; HOSTILE_PAYLOAD_TOTAL is the published size of the zoo, so a
+-- report that under-counts itself is caught instead of printed.
+local HOSTILE_PAYLOADS: { unknown } = {
+	0 / 0,
+	math.huge,
+	-math.huge,
+	-1,
+	1e9,
+	"1",
+	"",
+	string.rep("9", 4096),
+	true,
+	{},
+}
+local HOSTILE_PAYLOAD_TOTAL = #HOSTILE_PAYLOADS + 1 -- + the nil probe
+
 local SECONDS_PER_DAY = 24 * 60 * 60
 
 local QACommandSet = {}
@@ -123,6 +220,11 @@ QACommandSet.MAX_SIMULATE_HOURS = MAX_SIMULATE_HOURS
 QACommandSet.SOUND_GROUPS = SOUND_GROUPS
 QACommandSet.INPUT_ACTIONS = INPUT_ACTIONS
 QACommandSet.ASSET_SCAN_ID = ASSET_SCAN_ID
+QACommandSet.ASSET_SCAN_ROOTS = ASSET_SCAN_ROOTS
+QACommandSet.ASSET_CONTENT_PROPERTIES = ASSET_CONTENT_PROPERTIES
+QACommandSet.ASSET_SCAN_BOOT_HINTS = ASSET_SCAN_BOOT_HINTS
+QACommandSet.HOSTILE_PAYLOADS = HOSTILE_PAYLOADS
+QACommandSet.HOSTILE_PAYLOAD_TOTAL = HOSTILE_PAYLOAD_TOTAL
 QACommandSet.LIMITER_WINDOW_SECONDS = LIMITER_WINDOW_SECONDS
 
 -- ── clock stamp ────────────────────────────────────────────────────────────────────────────────
@@ -187,6 +289,11 @@ end
 --- Optional string argument validated by one of the id patterns.
 local function optionalId(kind: ArgKind, name: string, description: string): ArgSpec
 	return argSpec(kind, name, description, 0, 0, true)
+end
+
+--- Optional boolean flag (an acknowledgement, e.g. `Permits.walk { confirm = true }`).
+local function optionalBool(name: string, description: string): ArgSpec
+	return argSpec("boolean", name, description, 0, 0, true)
 end
 
 -- Declaration order IS the `help` listing order, so it follows the CORE-05 feature order
@@ -414,11 +521,16 @@ local COMMANDS: { CommandSpec } = {
 	-- ── round-04: permit walk + hardening + the lost asset scan ─────────────────────────────────
 	{
 		name = "Permits.walk",
-		summary = "From a FRESH profile, walk the permit chain 1 -> 2 -> ... -> Hotel unlock, "
-			.. "printing each gate result (refused at streak 0, then profitable-complete).",
-		args = {},
+		summary = "Walk the permit chain 1 -> 2 -> ... -> Hotel unlock. DESTRUCTIVE: it starts from a "
+			.. "fresh profile, so it needs { confirm = true } once the caller owns anything.",
+		args = {
+			optionalBool(
+				"confirm",
+				"pass true to acknowledge that the walk wipes the caller's live profile"
+			),
+		},
 		aliases = {},
-		example = "Permits.walk {}",
+		example = "Permits.walk { confirm = true }",
 	},
 	{
 		name = "QA.hardening",
@@ -528,6 +640,13 @@ function QACommandSet.checkArg(spec: ArgSpec, value: unknown): (ArgValue?, strin
 			return nil, `is outside [{spec.min}, {spec.max}]`
 		end
 		return numeric, nil
+	elseif spec.kind == "boolean" then
+		-- A flag, not a number: `confirm = 1` or `confirm = "true"` is refused on purpose. An
+		-- acknowledgement that can be truthy-by-accident is not an acknowledgement.
+		if type(value) ~= "boolean" then
+			return nil, "is not a boolean - pass confirm = true"
+		end
+		return value :: boolean, nil
 	elseif spec.kind == "slabId" then
 		if type(value) ~= "string" or string.match(value :: string, SLAB_PATTERN) == nil then
 			return nil, 'is not a slab id like "B12:S34"'
@@ -637,6 +756,9 @@ local function formatArg(argument: ArgSpec): string
 		return `  args.{argument.name} ({marker} {argument.kind} in [{argument.min}, `
 			.. `{argument.max}]) - {argument.description}`
 	end
+	if argument.kind == "boolean" then
+		return `  args.{argument.name} ({marker} boolean flag) - {argument.description}`
+	end
 	return `  args.{argument.name} ({marker} {argument.kind}) - {argument.description}`
 end
 
@@ -682,6 +804,149 @@ function QACommandSet.help(topic: string?): string
 	table.insert(lines, "")
 	table.insert(lines, 'call help { command = "Cash.grant" } for one command\'s arguments')
 	return table.concat(lines, "\n")
+end
+
+-- ── handler coverage (round-05) ─────────────────────────────────────────────────────────────────
+-- ROUND-04 CRITIC: `QA.hardening` answered `QA command "QA.hardening" has no handler`. The command
+-- was advertised by help, carried its argument spec, and the engine shell simply never had an entry
+-- for it in its handler table (the closure was declared BELOW the table literal, so the entry was
+-- `nil` at construction time - a silent, untyped hole).
+--
+-- The handler table is engine-side (it closes over RemoteFunctions, profile access and the services),
+-- so Lune cannot read it. This function is the pure CONTRACT instead: QACommands.Luau reports the
+-- canonical names it actually registered, and this answers what is missing or orphaned. A spec can
+-- therefore prove the contract with a table it builds itself, and the boot log prints the real one.
+export type HandlerCoverage = {
+	-- canonical commands the help text advertises
+	total: number,
+	-- of those, how many the caller registered
+	covered: number,
+	-- advertised but unregistered (a command that can only ever answer "no handler")
+	missing: { string },
+	-- registered but not advertised (dead code, or a rename someone forgot to finish)
+	unknown: { string },
+}
+
+--- Compare a handler registry (canonical names) against the command table. Pure: the caller passes
+--- the list, so the engine shell's real registry and a spec's fabricated one go through one rule.
+--- Order is stable (command order for `missing`, registration order for `unknown`), so two runs of
+--- the same registry print the same line.
+function QACommandSet.handlerCoverage(registered: { string }): HandlerCoverage
+	local isRegistered: { [string]: boolean } = {}
+	for _, name in registered do
+		if type(name) == "string" then
+			isRegistered[name] = true
+		end
+	end
+
+	local missing: { string } = {}
+	local covered = 0
+	for _, name in canonicalNames do
+		if isRegistered[name] then
+			covered += 1
+		else
+			table.insert(missing, name)
+		end
+	end
+
+	local isCanonical: { [string]: boolean } = {}
+	for _, name in canonicalNames do
+		isCanonical[name] = true
+	end
+	local unknown: { string } = {}
+	for _, name in registered do
+		if type(name) == "string" and not isCanonical[name] then
+			table.insert(unknown, name)
+		end
+	end
+
+	return { total = #canonicalNames, covered = covered, missing = missing, unknown = unknown }
+end
+
+-- ── Permits.walk guard (round-05) ─────────────────────────────────────────────────────────────────
+-- ROUND-04 CRITIC: `Permits.walk` wiped the caller's live profile mid-round. It is the only command in
+-- the surface that destroys state (it starts from a fresh profile so every permit rung is judged from
+-- a known baseline), so it now requires an explicit `confirm = true` whenever there is anything to
+-- lose. The refusal text lives here, pure, so the engine shell and the spec cannot drift.
+QACommandSet.PERMITS_WALK_CONFIRM_MESSAGE = "wipes your profile - pass confirm=true"
+
+--- Why `Permits.walk` must refuse right now, or nil when it may run. `ownedSlabs` / `ownedBusinesses`
+--- are the caller's LIVE counts (0 / 0 on a fresh profile), and `confirm` is the parsed `args.confirm`
+--- flag. A caller with nothing to lose needs no acknowledgement; a caller with a business, a slab or
+--- cash at stake must say so out loud.
+function QACommandSet.permitWalkRefusal(
+	confirm: boolean?,
+	ownedSlabs: number,
+	ownedBusinesses: number
+): string?
+	if confirm == true then
+		return nil
+	end
+	local slabs = math.max(0, math.floor(finiteNumber(ownedSlabs, 0)))
+	local businesses = math.max(0, math.floor(finiteNumber(ownedBusinesses, 0)))
+	if slabs == 0 and businesses == 0 then
+		return nil
+	end
+	return `Permits.walk {QACommandSet.PERMITS_WALK_CONFIRM_MESSAGE} (you own {slabs} slab(s), `
+		.. `{businesses} business(es) right now)`
+end
+
+-- ── asset scan (round-05) ───────────────────────────────────────────────────────────────────────
+
+--- True when `text` contains `needle` as a WHOLE number (not a longer id that happens to contain it:
+--- `1203785492` must not answer for `203785492`). Pure and engine-free, so the scan's matcher is
+--- pinned by tests/qa_commands.spec.luau instead of only by a playtest.
+function QACommandSet.containsAssetId(text: string, needle: string): boolean
+	if #needle == 0 then
+		return false
+	end
+	local startAt = 1
+	while true do
+		local at = string.find(text, needle, startAt, true)
+		if at == nil then
+			return false
+		end
+		local before = if at > 1 then string.sub(text, at - 1, at - 1) else ""
+		local after = string.sub(text, at + #needle, at + #needle)
+		local beforeOk = before == "" or string.match(before, "%D") ~= nil
+		local afterOk = after == "" or string.match(after, "%D") ~= nil
+		if beforeOk and afterOk then
+			return true
+		end
+		startAt = at + 1
+	end
+end
+
+export type AssetScanRow = {
+	-- the dotted root path from QACommandSet.ASSET_SCAN_ROOTS that was walked
+	root: string,
+	-- how many descendants that root contributed (0 when the root does not exist here)
+	checked: number,
+}
+
+--- `root: count, root: count, ...` in scan order - the per-root half of the scan line, so "we looked
+--- everywhere" is readable instead of asserted. Roots that do not exist on this client print as `0`.
+function QACommandSet.assetScanBreakdown(rows: { AssetScanRow }): string
+	local parts: { string } = {}
+	for _, row in rows do
+		table.insert(parts, `{row.root} {math.max(0, math.floor(row.checked))}`)
+	end
+	return table.concat(parts, ", ")
+end
+
+--- The ONE line the asset scan prints, hit or miss. Both branches carry the instance count (round-04
+--- critic: the scan could say "no consumer" without ever saying what it had looked at).
+function QACommandSet.assetScanStamp(assetId: number, rows: { AssetScanRow }, hit: string?): string
+	local total = 0
+	for _, row in rows do
+		total += math.max(0, math.floor(finiteNumber(row.checked, 0)))
+	end
+	local printedId = string.format("%d", math.floor(finiteNumber(assetId, ASSET_SCAN_ID)))
+	if hit ~= nil and #hit > 0 then
+		return `rbxassetid://{printedId}: consumer {hit} after {total} instance(s) checked`
+	end
+	return `rbxassetid://{printedId}: no consumer in DataModel ({total} instance(s) checked across `
+		.. `{#rows} root(s), {#ASSET_CONTENT_PROPERTIES} content properties)`
 end
 
 return QACommandSet

@@ -659,6 +659,9 @@ local function runSettlement(
 			stars = stars,
 			campaignActive = record.campaignUntil > now,
 			decliningFactor = decline,
+			-- Round-05: the archetype's own price sensitivity (Catalog.priceElasticity), so one shop in
+			-- the city can be price-led without touching the commodity family's band entry for the rest.
+			priceElasticity = archetype.priceElasticity,
 		})
 		table.insert(prepared, {
 			index = #market,

@@ -34,6 +34,17 @@ local space = Theme.Space
 local radius = Theme.Radius
 local TAP = Theme.Touch
 
+-- Round-05 typography: the same one-swap font tokens every other panel reads (Theme.fonts, BuilderSans
+-- for words / RobotoMono for numbers). The round-04 build left this panel on the legacy `Enum.Font`
+-- families (GothamMedium/GothamBold), so the boards rendered in a different typeface than the map,
+-- the manage panel and the HUD around them. Names/headings/captions are words -> sans; ranks, values
+-- and the "YOU #n OF m" footer are numbers -> mono.
+local fonts = Theme.fonts
+local FONT_LABEL = fonts.sans(Enum.FontWeight.Medium)
+local FONT_STRONG = fonts.sans(Enum.FontWeight.Bold)
+local FONT_NUMBER = fonts.mono(Enum.FontWeight.SemiBold)
+local FONT_NUMBER_STRONG = fonts.mono(Enum.FontWeight.Bold)
+
 -- ── Layout ──────────────────────────────────────────────────────────────────────────────────────
 
 local PANEL_Z = 30
@@ -177,7 +188,7 @@ local function label(
 	element.Text = contents
 	element.TextSize = size
 	element.TextColor3 = colour
-	element.Font = Enum.Font.GothamMedium
+	element.FontFace = FONT_LABEL
 	element.TextXAlignment = Enum.TextXAlignment.Left
 	element.TextYAlignment = Enum.TextYAlignment.Center
 	element.Parent = parent
@@ -220,7 +231,7 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 	chip.Name = "BoardsChip"
 	chip.Text = "Boards"
 	chip.TextSize = text.chip
-	chip.Font = Enum.Font.GothamBold
+	chip.FontFace = FONT_STRONG
 	chip.TextColor3 = colours.ink
 	chip.BackgroundColor3 = colours.brass
 	chip.BorderSizePixel = 0
@@ -245,12 +256,12 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 	outline(frame, colours.slate, 2)
 
 	local heading = label(frame, "Title", "LEADERBOARDS", text.heading, colours.ink)
-	heading.Font = Enum.Font.GothamBold
+	heading.FontFace = FONT_STRONG
 	heading.Position = UDim2.fromOffset(space.md, 0)
 	heading.Size = UDim2.new(1, -space.md * 2 - 70, 0, HEADER_H)
 
 	local studioTag = label(frame, "StudioTag", "", text.chip, colours.brass)
-	studioTag.Font = Enum.Font.GothamBold
+	studioTag.FontFace = FONT_STRONG
 	studioTag.TextXAlignment = Enum.TextXAlignment.Right
 	studioTag.AnchorPoint = Vector2.new(1, 0)
 	studioTag.Position = UDim2.new(1, -space.md, 0, 0)
@@ -276,7 +287,7 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		outline(root, colours.slate, 1)
 
 		local title = label(root, "Header", LeaderboardLogic.header(kind), text.chip, colours.ink)
-		title.Font = Enum.Font.GothamBold
+		title.FontFace = FONT_STRONG
 		title.Position = UDim2.fromOffset(space.sm, 2)
 		title.Size = UDim2.new(1, -space.sm * 2, 0, 22)
 		title.ZIndex = PANEL_Z + 2
@@ -301,7 +312,7 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		listLayout.Parent = list
 
 		local footer = label(root, "Footer", "", text.chip - 0, colours.slate)
-		footer.Font = Enum.Font.GothamMedium
+		footer.FontFace = FONT_NUMBER
 		footer.AnchorPoint = Vector2.new(0, 1)
 		footer.Position = UDim2.new(0, space.sm, 1, -2)
 		footer.Size = UDim2.new(1, -space.sm * 2, 0, 22)
@@ -356,7 +367,7 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		round(row, 4)
 
 		local rank = label(row, "Rank", "", text.chip, colours.slate)
-		rank.Font = Enum.Font.GothamBold
+		rank.FontFace = FONT_NUMBER_STRONG
 		rank.Position = UDim2.fromOffset(space.xs, 0)
 		rank.Size = UDim2.fromOffset(ROW_RANK_W, ROW_H)
 		rank.ZIndex = PANEL_Z + 3
@@ -368,7 +379,7 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		name.ZIndex = PANEL_Z + 3
 
 		local value = label(row, "Value", "", text.chip, colours.ink)
-		value.Font = Enum.Font.GothamBold
+		value.FontFace = FONT_NUMBER_STRONG
 		value.TextXAlignment = Enum.TextXAlignment.Right
 		value.AnchorPoint = Vector2.new(1, 0)
 		value.Position = UDim2.new(1, -space.xs, 0, 0)
