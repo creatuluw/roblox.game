@@ -36,6 +36,15 @@
 -- addition that would make it exact is `nextSettlementAt = ClockLogic.nextSettlementAt(now)` on
 -- the CitySync payload (CitySystem, M2 scope); bind it here and the estimate can go.
 
+-- ROUND-06 FIXES (round-05 critic, the two HUD side bugs):
+--   1. The streak chip's tick/cross rendered as a TOFU BOX in live play: BuilderSans has no
+--      U+2713/U+2717 and neither does the bundled GothamSSm family the chip swapped to. The chip is
+--      ASCII now (mono Bold "OK" / "X" / "-") so no family can fail to draw it, and the accent
+--      outline stays as the second cue (§8: colour is never the only one).
+--   2. A brand new business wore a cross on day one. The chip is three-state now (up / down /
+--      fresh — `Hud.chipGlyph`), and the client feeds it server truth from the CitySync and
+--      SettlementDigest `streaks` maps instead of guessing.
+--
 --- The slice of ClockLogic this HUD formats with (injected, so the file stays headless-testable).
 export type ClockLogicModule = {
 	DAY_SECONDS: number,
@@ -67,7 +76,8 @@ export type ThemeModule = {
 		FAMILIES: { sans: string, mono: string },
 		sans: (weight: Enum.FontWeight?) -> Font,
 		mono: (weight: Enum.FontWeight?) -> Font,
-		glyph: (weight: Enum.FontWeight?) -> Font,
+		-- ROUND-06: no `glyph` maker — the chip glyphs are ASCII in the mono family, so no
+		-- GothamSSm dependency exists to fail into a tofu box again.
 	},
 }
 
@@ -88,9 +98,9 @@ export type ClockFace = {
 export type StreakChip = {
 	label: string,
 	detail: string,
-	-- Positive chips show a check glyph, negative ones a cross (colour is never the only cue).
+	-- Positive chips show a check, negative ones a cross (colour is never the only cue).
 	positive: boolean,
-	-- A muted chip is the empty state ("No business yet"): dash glyph, no ✓/✗ claim.
+	-- A muted chip is the no-verdict state (fresh business / "No business yet"): dash, no claim.
 	muted: boolean?,
 }
 
@@ -137,15 +147,15 @@ local PHASE_COLOUR_KEY: { [string]: string } = {
 	closed = "slate",
 }
 
--- Glyph escapes (kept as escapes so the file stays plain ASCII on disk). U+2713 / U+2717 are in
--- the Gotham atlas — they are the §8/LTY-10 streak cue; the clock chip uses NO glyph at all.
--- BuilderSans (the UI sans) lacks U+2713/U+2717 (they render as tofu), so the glyph label alone
--- pins the bundled GothamSSm family that HAS them. Everything else stays on Theme.fonts.
--- BuilderSans (the UI sans) lacks U+2713/U+2717 (they render as tofu), so the glyph label alone
--- uses Theme.fonts.glyph (the bundled GothamSSm family that HAS them). One-swap point stays in
--- Theme. NOTE: no Font.new at module scope — this module must stay Lune-loadable (spec loads it).
-local GLYPH_OK = "\u{2713}"
-local GLYPH_BAD = "\u{2717}"
+-- ── STREAK CHIP GLYPHS (ROUND-06) ──────────────────────────────────────────────
+-- ASCII, and painted in the MONO family, on purpose. U+2713 / U+2717 are not in BuilderSans and not
+-- in the GothamSSm family Roblox bundles — the round-04 "swap to the glyph atlas" fix rendered a
+-- tofu box in live play (round-05 critic bug 1). RobotoMono is a bundled family with plain ASCII, so
+-- "OK" / "X" can never fall back to a box, and the letters still carry the meaning when the colour
+-- does not (§8: colour is never the only cue).
+-- NOTE: no Font.new at module scope — this module must stay Lune-loadable (spec loads it).
+local GLYPH_OK = "OK"
+local GLYPH_BAD = "X"
 local GLYPH_MUTED = "-"
 local GLYPH_CASH = "$"
 
@@ -164,6 +174,17 @@ local function bucketPhase(bucket: string): string?
 end
 
 local Hud = {}
+
+--- The chip's glyph for one row: dash while there is no verdict (fresh business / empty state), the
+--- check only after a profitable day, the cross only after a settled loss day.
+function Hud.chipGlyph(chip: StreakChip): string
+	if chip.muted == true then
+		return GLYPH_MUTED
+	elseif chip.positive then
+		return GLYPH_OK
+	end
+	return GLYPH_BAD
+end
 
 --- The whole clock chip as plain text — the piece that used to render a tofu box and clip the
 --- time. Two inputs, both already replicated to the client:
@@ -318,12 +339,21 @@ function Hud.build(deps: Deps): HudApi
 	cashLabel.Position = UDim2.fromOffset(0, 20)
 	cashLabel.Size = UDim2.new(1, 0, 1, -20)
 
-	-- Streak chips: left of the second row, one chip per locally known business.
+	-- Streak chips: left of the second row, one chip per business the SERVER has told us about.
 	local streakPanel = panel(root, "StreakPanel", colours.cream)
 	streakPanel.BackgroundTransparency = 1
 	streakPanel.AnchorPoint = Vector2.new(0, 0)
 	streakPanel.Position = UDim2.fromOffset(space.lg, 100)
-	streakPanel.Size = UDim2.fromOffset(220, 0)
+	-- ROUND-06: the chip carries a name AND a detail line now ("streak 2, last +$48"), so it wants
+	-- ~264 px on a desktop — but it shares this row with the 196 px clock chip, and a 390 px phone
+	-- leaves only ~158 px for it. The panel therefore takes exactly the room that is free and a
+	-- UISizeConstraint caps it at 264: the two panels can never overlap on any screen width, and the
+	-- detail line truncates instead (§8 mobile-first; a 220 px chip overlapped the clock even before).
+	streakPanel.Size = UDim2.new(1, -(196 + space.lg * 3), 0, 0)
+	local chipWidth = Instance.new("UISizeConstraint")
+	chipWidth.Name = "MaxWidth"
+	chipWidth.MaxSize = Vector2.new(264, 100000)
+	chipWidth.Parent = streakPanel
 	streakPanel.AutomaticSize = Enum.AutomaticSize.Y
 	streakPanel.ZIndex = 6
 
@@ -508,8 +538,8 @@ function Hud.build(deps: Deps): HudApi
 				child:Destroy()
 			end
 		end
-		-- Empty state instead of an empty column: one muted chip, no ✓/✗ claim about a business
-		-- the player does not have yet (round-02: "scaffold otherwise, no mojibake").
+		-- Empty state instead of an empty column: one muted chip, no claim about a business the player
+		-- does not have yet (round-02: "scaffold otherwise, no mojibake").
 		local rows: { StreakChip } = chips
 		if #rows == 0 then
 			rows = { { label = "No business yet", detail = "", positive = false, muted = true } }
@@ -521,40 +551,56 @@ function Hud.build(deps: Deps): HudApi
 				elseif chip.positive then colours.park
 				else colours.brick
 			local chipFrame = panel(streakPanel, `Chip{index}`, colours.cream)
-			chipFrame.Size = UDim2.new(1, 0, 0, 36)
+			chipFrame.Size = UDim2.new(1, 0, 0, 44)
 			chipFrame.LayoutOrder = index
 			chipFrame.ZIndex = 6
 			round(chipFrame, radius.chip)
 			outline(chipFrame, accent, 2)
 
-			local glyphText = if muted
-				then GLYPH_MUTED
-				elseif chip.positive then GLYPH_OK
-				else GLYPH_BAD
-			local glyph =
-				label(chipFrame, "Glyph", glyphText, text.chip, accent, fontFor(theme, "strong"))
-			-- Swap the glyph to the atlas that actually contains ✓/✗ (BuilderSans renders tofu).
-			local glyphMaker = (theme.fonts :: any).glyph
-			if glyphMaker ~= nil then
-				glyph.FontFace = glyphMaker(Enum.FontWeight.Bold)
-			end
+			-- ASCII glyph in the MONO family: "OK" / "X" / "-". Never a tick/cross code point, and
+			-- never a font swap to a family that may not carry one (that was the tofu bug).
+			local glyph = label(
+				chipFrame,
+				"Glyph",
+				Hud.chipGlyph(chip),
+				text.chip,
+				accent,
+				fontFor(theme, "numberStrong")
+			)
 			glyph.AnchorPoint = Vector2.new(0, 0.5)
 			glyph.Position = UDim2.new(0, space.sm, 0.5, 0)
-			glyph.Size = UDim2.fromOffset(22, 22)
+			glyph.Size = UDim2.fromOffset(30, 22)
+			glyph.TextWrapped = false
 
-			local detail = if chip.detail == "" then "" else ` {chip.detail}`
+			-- Row 1: the business name (sans bold). Row 2: the server's streak line (mono, slate).
 			local chipLabel = label(
 				chipFrame,
 				"Text",
-				`{chip.label}{detail}`,
+				chip.label,
 				text.chip,
-				colours.slate,
-				fontFor(theme, "label")
+				colours.ink,
+				fontFor(theme, "strong")
 			)
-			chipLabel.Position = UDim2.fromOffset(34, 0)
-			chipLabel.Size = UDim2.new(1, -38, 1, 0)
+			chipLabel.Position = UDim2.fromOffset(40, 2)
+			chipLabel.Size = UDim2.new(1, -46, 0, 20)
 			chipLabel.TextXAlignment = Enum.TextXAlignment.Left
 			chipLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+			local detailLabel = label(
+				chipFrame,
+				"Detail",
+				chip.detail,
+				text.chip,
+				colours.slate,
+				fontFor(theme, "number")
+			)
+			detailLabel.Position = UDim2.fromOffset(40, 22)
+			detailLabel.Size = UDim2.new(1, -46, 0, 20)
+			detailLabel.TextXAlignment = Enum.TextXAlignment.Left
+			detailLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			if chip.detail == "" then
+				detailLabel.Visible = false
+			end
 		end
 	end
 

@@ -74,10 +74,11 @@
 --   CityBuySlabRequest(slabId)        server validates, then replies
 --   CityBuySlabReply({ok, reason?})   { ok = false, reason = <code> } on refusal
 --   CitySync({slabs = {[slabId]: true}, cash, ownerBlockColors, ownerBlocks, counts, slabCount,
---   released, revision}) — the receiving player's owned-slab snapshot plus the city's block
---   ownership map (LTY-26) and the city tallies counted from the live registry (round-04). Sent on
---   join, after each claim, and to every player after every registry change; the full-city slab
---   sync is M2 scope (one authoritative server per city).
+--   released, revision, streaks}) — the receiving player's owned-slab snapshot plus the city's block
+--   ownership map (LTY-26), the city tallies counted from the live registry (round-04) and, since
+--   round-06, the streak truth for every business he owns (`streaks`, ManageViewModel.StreakEntry).
+--   Sent on join, after each claim, and to every player after every registry change; the full-city
+--   slab sync is M2 scope (one authoritative server per city).
 --
 -- Block rent (R8 / LTY-14) — `settleBlockRent(day)`:
 --   Every business already pays 10% of its GROSS revenue as rent inside its own settlement ledger
@@ -104,6 +105,9 @@ local Game = ReplicatedStorage:WaitForChild("Game")
 local Net = require(Game:WaitForChild("Net"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local CityStoreLogic = require(Game:WaitForChild("CityStoreLogic"))
+-- ROUND-06: the streak wire shape (StreakEntry / streakEntryForRecord) is a view-model contract, so the
+-- server builds it with the same pure function the client reads it with. One definition, no drift.
+local ManageViewModel = require(Game:WaitForChild("ManageViewModel"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -184,6 +188,11 @@ export type SyncPayload = {
 	-- Slab ids this player held in the previous snapshot and no longer holds: a client that keeps a
 	-- monotonically-growing owned set prunes with this instead of showing released land as "yours".
 	released: { string },
+	-- ROUND-06: slabId -> streak truth for EVERY business this player owns, built from the persisted
+	-- profile on this send (ManageViewModel.streakEntryForRecord). The HUD chip used to show a number the
+	-- client guessed because nothing carried a streak; now the chip renders this and only this.
+	-- A player with no businesses ships `{}`, never nil.
+	streaks: { [string]: ManageViewModel.StreakEntry },
 	-- Bumped on every city change. A client drops any payload older than the newest it has seen
 	-- (reliable-remote ordering, but a stale handler replay must not repaint a newer map).
 	revision: number,
@@ -832,6 +841,18 @@ local function cityState(): CityState
 	}
 end
 
+--- ROUND-06: this player's streak truth, slab id -> StreakEntry, straight off the persisted profile.
+--- Built record by record because Luau array types are invariant on their element type: a
+--- `{BusinessRecord}` cannot flow into an array-shaped helper, and a helper that took the records
+--- would need an adapter that duplicates the healing rule.
+local function streaksFor(data: ProfileData): { [string]: ManageViewModel.StreakEntry }
+	local streaks: { [string]: ManageViewModel.StreakEntry } = {}
+	for _, record in data.businesses do
+		streaks[record.slabId] = ManageViewModel.streakEntryForRecord(record)
+	end
+	return streaks
+end
+
 --- One player's CitySync from a prepared city state. Per-player fields are his own slab set, his
 --- cash, his tallies (`yours`) and the prune list.
 local function sendSync(player: Player, state: CityState): ()
@@ -869,6 +890,8 @@ local function sendSync(player: Player, state: CityState): ()
 		counts = CityLogic.cityTallies(state.byBlock, player.UserId, state.businessSlabs),
 		slabCount = state.slabCount,
 		released = released,
+		-- ROUND-06: per-player (this is HIS profile), counted on this send like the tallies above.
+		streaks = streaksFor(data),
 		revision = state.revision,
 	}
 	event:FireClient(player, payload)

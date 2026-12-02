@@ -201,6 +201,38 @@ return function(t, m)
 		assert(unknown.phase == ClockLogic.phaseAt(now), `unknown bucket phase {unknown.phase}`)
 	end)
 
+	-- ── Hud.chipGlyph (ROUND-06: the tofu fix) ────────────────────────────────────────
+
+	t:test("streak chip glyphs are ASCII, and the three states read differently", function()
+		local fresh = Hud.chipGlyph({
+			label = "Bakery",
+			detail = "not settled yet",
+			positive = false,
+			muted = true,
+		})
+		local up =
+			Hud.chipGlyph({ label = "Bakery", detail = "streak 2, last +$48", positive = true })
+		local down =
+			Hud.chipGlyph({ label = "Bakery", detail = "streak 0, last -$12", positive = false })
+		for _, glyph in { fresh, up, down } do
+			assert(#glyph > 0, "an empty glyph is not a cue")
+			assert(isAscii(glyph), `chip glyph "{glyph}" is not plain ASCII (round-05 tofu bug)`)
+		end
+		-- No tick/cross code point may come back: no bundled family here carries one.
+		assert(
+			fresh ~= up and up ~= down and fresh ~= down,
+			"the states must differ without colour"
+		)
+		assert(fresh == "-", `the no-verdict glyph is {fresh}`)
+		assert(up == "OK", `the profitable glyph is {up}`)
+		assert(down == "X", `the loss glyph is {down}`)
+		-- muted wins over positive: an explicit empty state never claims a profit.
+		assert(
+			Hud.chipGlyph({ label = "x", detail = "", positive = true, muted = true }) == "-",
+			"a muted chip must stay neutral even if a payload sets positive"
+		)
+	end)
+
 	-- ── LifeView cache (the CityLife consumer) ─────────────────────────────────────────────────
 
 	local function roster(serverVisuals: boolean)

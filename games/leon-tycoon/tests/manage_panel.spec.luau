@@ -11,7 +11,11 @@
 --   * the price band: heal junk (nil/NaN/±inf), clamp to 0.5..1.5, snap to the 0.05 step grid,
 --   * the §6 healthy Bakery day reproduced exactly by estimateDay (300 − 120 − 40 − 10 − 30 = +100),
 --   * the 7-day ledger table: always 7 rows, placeholders (never errors) for unknown days,
---     ✓/✗ glyphs per day so colour is never the only cue,
+--     a glyph per day so colour is never the only cue,
+--   * ROUND-06: the streak wire shape (StreakEntry / streakEntryForRecord / streakEntry) and the
+--     three-state chip
+--     (fresh / down / up) — a brand new business must never wear a cross, and the glyphs must be
+--     plain ASCII because no bundled font carries U+2713 (the round-05 tofu bug),
 --   * the economy constants cannot drift from BusinessLogic / SettlementLogic.
 --
 -- Run: `lune run tools/test.luau leon-tycoon`.
@@ -27,6 +31,17 @@ return function(t, m)
 	--- Plain (non-pattern) substring test: ids and money text carry Lua pattern magic (b-03, $40).
 	local function has(text: string, needle: string): boolean
 		return string.find(text, needle, 1, true) ~= nil
+	end
+
+	--- Plain ASCII only: no byte above 0x7F. This is the whole point of the round-06 glyph change —
+	--- a code point a bundled family may not carry is a tofu box waiting to happen.
+	local function isAscii(text: string): boolean
+		for index = 1, #text do
+			if string.byte(text, index) > 127 then
+				return false
+			end
+		end
+		return true
 	end
 
 	--- A complete, minimal client-side business record (§5 subset the client can know).
@@ -468,5 +483,159 @@ return function(t, m)
 			VM.staff(Catalog.get("Grocer"), bare).canFire == false,
 			"VM.staff(Catalog.get('Grocer'), bare).canFire == false"
 		)
+	end)
+
+	-- ── Streak truth (ROUND-06) ───────────────────────────────────────────────
+
+	t:test("streak glyphs are ASCII: no bundled font can turn them into tofu", function()
+		local glyphs = { VM.GLYPH_OK, VM.GLYPH_BAD, VM.GLYPH_NONE }
+		for _, glyph in glyphs do
+			assert(#glyph > 0, "an empty glyph is not a cue")
+			assert(isAscii(glyph), `glyph "{glyph}" is not plain ASCII (round-05 tofu bug)`)
+		end
+		-- The three states are distinguishable without colour (§8): three different glyphs.
+		assert(VM.GLYPH_OK ~= VM.GLYPH_BAD, "OK and X must differ")
+		assert(
+			VM.GLYPH_NONE ~= VM.GLYPH_OK and VM.GLYPH_NONE ~= VM.GLYPH_BAD,
+			"the dash is its own state"
+		)
+	end)
+
+	t:test("streakEntry heals a record into the wire shape", function()
+		local fresh = VM.streakEntryForRecord(state())
+		assert(fresh.settledDays == 0, "a new record has no settled days")
+		assert(fresh.streak == 0 and fresh.decliningDays == 0, "a new record has no counts")
+		assert(fresh.lastNet == nil, "no ledger means no last net")
+
+		local ledger = { { day = 1, net = 40 }, { day = 2, net = -12.5 } }
+		local settled =
+			VM.streakEntryForRecord(state({ streak = 2.9, decliningDays = -3, ledger = ledger }))
+		assert(settled.streak == 2, `streak floors to 2, got {settled.streak}`)
+		assert(settled.decliningDays == 0, "a negative counter heals to 0")
+		assert(settled.settledDays == 2, `settledDays should be 2, got {settled.settledDays}`)
+		assert(
+			type(settled.lastNet) == "number" and settled.lastNet == -12.5,
+			`lastNet should be -12.5, got {tostring(settled.lastNet)}`
+		)
+
+		local junk = VM.streakEntryForRecord(
+			state({ streak = 0 / 0, decliningDays = math.huge, ledger = 7 })
+		)
+		assert(junk.streak == 0 and junk.decliningDays == 0, "NaN and inf heal to 0")
+		assert(junk.settledDays == 0, "a ledger that is not a table means no history")
+	end)
+
+	t:test("the wire entry carries exactly the fields the client reads", function()
+		-- The payload contract itself: CitySystem (CitySync) and SettlementSystem (SettlementDigest)
+		-- each build their `streaks` map with this entry, and the client's applyStreaks reads exactly
+		-- these keys. A rename on either side fails here instead of silently emptying a chip.
+		local entry =
+			VM.streakEntryForRecord(state({ streak = 1, ledger = { { day = 1, net = 3 } } }))
+		local expected = {
+			archetype = "string",
+			streak = "number",
+			decliningDays = "number",
+			settledDays = "number",
+			lastNet = "number",
+		}
+		local seen = 0
+		for key, kind in expected do
+			local value = entry[key]
+			assert(value ~= nil, `wire field {key} is missing`)
+			assert(type(value) == kind, `wire field {key} is a {type(value)}, not a {kind}`)
+			seen += 1
+		end
+		local count = 0
+		for key in entry do
+			assert(expected[key] ~= nil, `unexpected wire field {key}`)
+			count += 1
+		end
+		assert(count == seen, `the entry carries {count} fields, expected {seen}`)
+	end)
+	t:test("the wire entry round-trips through the client rebuild", function()
+		-- The client heals the WIRE entry it receives (no ledger: the count and the net are already on
+		-- it). That must round-trip exactly, or every CitySync would reset the chips to "not settled".
+		local wire = VM.streakEntryForRecord(
+			state({ streak = 3, ledger = { { day = 1, net = 7 }, { day = 2, net = 48 } } })
+		)
+		local rebuilt = VM.streakEntry({
+			slabId = "b-03-04-02",
+			archetype = wire.archetype,
+			streak = wire.streak,
+			decliningDays = wire.decliningDays,
+			settledDays = wire.settledDays,
+			lastNet = wire.lastNet,
+		})
+		assert(rebuilt.settledDays == 2, `settledDays round-trips as {rebuilt.settledDays}`)
+		assert(rebuilt.streak == 3, `streak round-trips as {rebuilt.streak}`)
+		assert(rebuilt.lastNet == 48, `lastNet round-trips as {tostring(rebuilt.lastNet)}`)
+		-- A junk payload can only cost detail, never state.
+		local junk = VM.streakEntry({
+			slabId = "b-03-04-02",
+			archetype = "Bakery",
+			streak = 0 / 0,
+			decliningDays = math.huge,
+			settledDays = -4,
+			lastNet = math.huge,
+		})
+		assert(junk.streak == 0 and junk.decliningDays == 0, "NaN/inf heal to 0")
+		assert(junk.settledDays == 0, "a negative count heals to 0")
+		assert(junk.lastNet == nil, "a non-finite net heals to nil")
+		assert(VM.streakChip("Bakery", junk).state == VM.STREAK_FRESH, "junk reads as no verdict")
+		-- The state is still right for a real entry: the count is what separates fresh from down.
+		assert(
+			VM.streakChip("Bakery", rebuilt).state == VM.STREAK_UP,
+			"a healed wire entry stays up"
+		)
+	end)
+
+	t:test("chip is NEUTRAL for a fresh business, never a cross", function()
+		local fresh = VM.streakChip("Bakery", VM.streakEntryForRecord(state()))
+		assert(fresh.state == VM.STREAK_FRESH, `fresh state is {fresh.state}`)
+		assert(fresh.muted == true and fresh.positive == false, "a fresh chip claims nothing")
+		assert(fresh.glyph == VM.GLYPH_NONE, `fresh glyph is {fresh.glyph}`)
+		assert(has(fresh.detail, "not settled yet"), fresh.detail)
+		-- An entry that never arrived is the same state: a guess is worse than no claim.
+		local missing = VM.streakChip("Bakery", nil)
+		assert(missing.state == VM.STREAK_FRESH and missing.muted == true, "nil entry is fresh")
+		-- An unknown name still renders something a player can read.
+		assert(VM.streakChip("", nil).label == "Business", "an unnamed chip falls back")
+	end)
+
+	t:test("chip is a cross only after a settled loss day", function()
+		local down = VM.streakChip(
+			"Bakery",
+			VM.streakEntryForRecord(
+				state({ streak = 0, decliningDays = 1, ledger = { { day = 1, net = -12 } } })
+			)
+		)
+		assert(down.state == VM.STREAK_DOWN, `down state is {down.state}`)
+		assert(down.positive == false and down.muted == false, "down is a claim, not a mute")
+		assert(down.glyph == VM.GLYPH_BAD, `down glyph is {down.glyph}`)
+		assert(has(down.detail, "streak 0"), down.detail)
+		assert(has(down.detail, "-$12"), `the loss must be named: {down.detail}`)
+	end)
+
+	t:test("chip is a check from the first profitable day", function()
+		local up = VM.streakChip(
+			"Bakery",
+			VM.streakEntryForRecord(
+				state({ streak = 2, ledger = { { day = 1, net = 40 }, { day = 2, net = 48 } } })
+			)
+		)
+		assert(up.state == VM.STREAK_UP, `up state is {up.state}`)
+		assert(up.positive == true and up.muted == false, "up is a positive claim")
+		assert(up.glyph == VM.GLYPH_OK, `up glyph is {up.glyph}`)
+		assert(has(up.detail, "streak 2"), up.detail)
+		assert(has(up.detail, "+$48"), `the newest net must be named: {up.detail}`)
+	end)
+
+	t:test("header is neutral before the first settlement, a cross after a loss", function()
+		local fresh = VM.header(bakery, state())
+		assert(has(fresh.subtitle, "streak 0 " .. VM.GLYPH_NONE), fresh.subtitle)
+		local lost = VM.header(bakery, state({ ledger = { { day = 1, net = -5 } } }))
+		assert(has(lost.subtitle, "streak 0 " .. VM.GLYPH_BAD), lost.subtitle)
+		local won = VM.header(bakery, state({ streak = 2, ledger = { { day = 1, net = 5 } } }))
+		assert(has(won.subtitle, "streak 2 " .. VM.GLYPH_OK), won.subtitle)
 	end)
 end

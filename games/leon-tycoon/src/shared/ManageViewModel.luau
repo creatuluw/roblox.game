@@ -8,10 +8,14 @@
 -- Instances and forwards taps. That split is what makes the screen headless-testable
 -- (tests/manage_panel.spec.luau): strings in, strings out, no require().
 --
--- Staleness is a first-class state, not an error: the server replicates business records but NOT
--- the §5 `ledger` array (no SettlementDigest remote in v1), so `ledgerRows` always returns exactly
--- seven rows and fills the unknown ones with a muted "-" placeholder. The panel therefore renders a
--- full table on a fresh join instead of an error or a blank box.
+-- Staleness is a first-class state, not an error: `ledgerRows` always returns exactly seven rows
+-- and fills the unknown ones with a muted "-" placeholder, so the panel renders a full table on a
+-- fresh join instead of an error or a blank box.
+--
+-- ROUND-06: the streak TRUTH lives here as well (StreakEntry / streakEntry / streakChip),
+-- because the wire, the manage header and the HUD chip have to agree on what
+-- "streak 0" means. They did not: the server never sent a streak at all, the chip showed a number
+-- the client guessed, and a brand new business wore a cross on day one.
 --
 -- Money model mirrors SettlementLogic/BusinessLogic (rent 10% of revenue, manager flat 60/day) and
 -- the spec asserts the constants are equal, so this view-model can never drift from the ledger the
@@ -172,10 +176,13 @@ local CHARM_MAX = 1.05
 local QUIRK_MIN = 0.97
 local QUIRK_MAX = 1.03
 
--- Glyphs verified to exist in the Gotham atlas (U+2713 / U+2717, same pair the HUD streak chips
--- use). The unknown-slot glyph is ASCII so a missing glyph can never render as a tofu box.
-local GLYPH_OK = "\u{2713}"
-local GLYPH_BAD = "\u{2717}"
+-- ROUND-06 (round-05 critic bug 1): these are ASCII ON PURPOSE. U+2713 / U+2717 are not in the
+-- bundled families this UI paints with — BuilderSans has no tick or cross, and the GothamSSm family
+-- the chip used to swap to renders a tofu box in live play. A glyph that may not exist is not a
+-- glyph: "OK" and "X" exist in every bundled family, so the cue can never degrade into a box.
+-- Colour stays the second cue, never the only one (§8): carrier outline + letter carry the state.
+local GLYPH_OK = "OK"
+local GLYPH_BAD = "X"
 local GLYPH_NONE = "-"
 
 local ManageViewModel = {}
@@ -467,6 +474,16 @@ local function streakOf(state: BusinessState): number
 	return math.max(0, math.floor(finite(state.streak) or 0))
 end
 
+--- Settled days this record carries. The §5 history is a 7-day ring, so this saturates at 7: it
+--- answers "has this business ever settled?", never "how old is it?". 0 is the no-verdict state.
+local function settledDaysOf(state: BusinessState): number
+	local ledger = state.ledger
+	if type(ledger) ~= "table" then
+		return 0
+	end
+	return math.min(#(ledger :: { unknown }), LEDGER_DAYS)
+end
+
 --- Title + one-line identity. Unknown archetype (a content id this client cannot resolve) still
 --- renders — the raw id is better than an error box.
 function ManageViewModel.header(archetype: ArchetypeView?, state: BusinessState): HeaderModel
@@ -476,10 +493,14 @@ function ManageViewModel.header(archetype: ArchetypeView?, state: BusinessState)
 	end
 	local windowText = if archetype ~= nil then archetype.window else "unknown"
 	local streak = streakOf(state)
-	-- Round-04 (round-03b B9: "subtitle 'streak 0 -' dangles a dash"): the placeholder dash read as a
-	-- broken sentence. A zero streak now wears the same ✗ the HUD chip and the manage-streak row
-	-- use, so the segment says what it means instead of trailing off.
-	local streakText = if streak > 0 then `streak {streak} {GLYPH_OK}` else `streak 0 {GLYPH_BAD}`
+	-- ROUND-06 (round-05 critic bug 3): "streak 0" is a verdict only once a settlement has run. A
+	-- brand new business wears the muted dash (no history), a loss day wears the cross, a profitable
+	-- run wears the check — the same three states as the HUD chip (ManageViewModel.streakChip), and
+	-- the same three the server now sends instead of leaving the client to guess.
+	local streakText = if streak > 0
+		then `streak {streak} {GLYPH_OK}`
+		elseif settledDaysOf(state) > 0 then `streak 0 {GLYPH_BAD}`
+		else `streak 0 {GLYPH_NONE}`
 	return {
 		title = title,
 		subtitle = `{state.slabId} / trades {windowText} / {streakText}`,
@@ -741,5 +762,187 @@ function ManageViewModel.ledgerCaption(state: BusinessState, archetype: Archetyp
 		estimate.net
 	)}`
 end
+
+-- ── Streak truth (ROUND-06) ───────────────────────────────────────────────────────────────────
+--
+-- ONE shape, three readers: the server payloads (CitySync + SettlementDigest), the manage header
+-- and the HUD chip. "streak 0" used to mean three different things to three code paths, which is
+-- how a brand new business ended up wearing a cross and how the chip ended up showing a streak the
+-- server never sent. Now the wire, the panel and the chip all read StreakEntry, and exactly one
+-- function (`streakChip`) decides what a player is told.
+
+--- The wire shape of one business's streak. Built by the server from the persisted record, and
+--- REBUILT (never trusted) by the client, so a payload that lies about a type cannot paint a claim.
+export type StreakEntry = {
+	archetype: string,
+	-- consecutive profitable settlements; a losing or break-even day resets it to 0
+	streak: number,
+	-- consecutive losing settlements (3 => declining, ADR-007)
+	decliningDays: number,
+	-- settled days this record carries. The §5 history is a 7-day ring, so this saturates at 7: it
+	-- answers "has this business ever settled?", never "how old is it?".
+	settledDays: number,
+	-- net of the newest settled day, once there is one
+	lastNet: number?,
+}
+
+--- One line of the §5 ledger ring as the view model reads it: the seven numbers DataSystem persists.
+--- This is a structural MIRROR of DataSystem.LedgerLine on purpose — Luau compares array element
+--- types exactly, so a stored `{LedgerLine}` is only assignable to `{StreakLedgerLine}` when the two
+--- element shapes are identical. Mirroring is what lets the server pass its own records here with no
+--- adapter and no `any`; if the persisted line ever changes, this type fails the gate instead of
+--- quietly reading a stale field.
+export type StreakLedgerLine = {
+	day: number,
+	revenue: number,
+	stock: number,
+	wages: number,
+	rent: number,
+	utilities: number,
+	net: number,
+}
+
+--- What the SERVER persists for one business, narrowed to the fields a streak needs. A structural
+--- mirror of DataSystem.BusinessRecord again (a Luau record type must have the key PRESENT even when
+--- its value is nullable, so this cannot be written as "the same record with fewer optional keys").
+--- Every key here exists on BusinessRecord, so `streakEntryForRecord(record)` type-checks with no
+--- adapter and no `any`.
+export type PersistedStreakRecord = {
+	slabId: string,
+	archetype: string,
+	streak: number?,
+	decliningDays: number?,
+	ledger: { StreakLedgerLine }?,
+}
+
+--- What the CLIENT receives for one business: a complete entry, no ledger. Sent in the `streaks` map
+--- of CitySync and SettlementDigest. Every key is required so a truncated payload cannot look like a
+--- business that has simply never settled (that confusion is exactly round-05 bug 3).
+export type WireStreakEntry = {
+	slabId: string,
+	archetype: string,
+	streak: number?,
+	decliningDays: number?,
+	settledDays: number?,
+	lastNet: number?,
+}
+
+local STREAK_UP = "up"
+local STREAK_DOWN = "down"
+local STREAK_FRESH = "fresh"
+
+--- A count from a value that may be junk: nil / NaN / ±inf / negative all mean 0. Never raises.
+local function countOf(value: number?): number
+	local safe = finite(value)
+	if safe == nil or safe < 0 then
+		return 0
+	end
+	return math.floor(safe)
+end
+
+--- The one place a StreakEntry is constructed. Junk in (nil / NaN / ±inf / negative / a count past
+--- the ring) can only cost a detail line: it never raises and never invents a profitable day.
+local function makeEntry(
+	archetype: string,
+	streak: number?,
+	decliningDays: number?,
+	settledDays: number?,
+	lastNet: number?
+): StreakEntry
+	return {
+		archetype = archetype,
+		streak = countOf(streak),
+		decliningDays = countOf(decliningDays),
+		settledDays = math.min(countOf(settledDays), LEDGER_DAYS),
+		lastNet = finite(lastNet),
+	}
+end
+
+--- SERVER side: one business's wire entry, derived from the persisted §5 record. The 7-day ledger
+--- ring is the only history the profile keeps, so `settledDays` saturates at 7 — it answers "has
+--- this business ever settled?", never "how old is it?".
+function ManageViewModel.streakEntryForRecord(record: PersistedStreakRecord): StreakEntry
+	local settledDays = 0
+	local lastNet: number? = nil
+	local ledger = record.ledger
+	-- `type()` as well as `~= nil`: this sits on the profile boundary, and a save that says
+	-- "ledger = 7" must cost a detail line rather than raise inside a settlement pass.
+	if ledger ~= nil and type(ledger) == "table" and #ledger > 0 then
+		-- The record's own ring is the store the settlement wrote into: it wins over any count.
+		settledDays = #ledger
+		lastNet = ledger[#ledger].net
+	end
+	return makeEntry(record.archetype, record.streak, record.decliningDays, settledDays, lastNet)
+end
+
+--- CLIENT side: heal one received wire entry before the chip renders it. A payload that lies about a
+--- type can cost a chip its detail line, never invent a claim.
+function ManageViewModel.streakEntry(entry: WireStreakEntry): StreakEntry
+	return makeEntry(
+		entry.archetype,
+		entry.streak,
+		entry.decliningDays,
+		entry.settledDays,
+		entry.lastNet
+	)
+end
+
+--- The §8 chip for one business: a name, one detail line, and the state that decides the glyph AND
+--- the accent colour. `entry == nil` is legal and means "the client has not been told yet": a muted
+--- chip, exactly like a fresh business, because a guess is worse than no claim.
+export type StreakChipModel = {
+	label: string,
+	-- ASCII one-liner: "streak 2, last +$48" / "streak 0, last -$12" / "not settled yet"
+	detail: string,
+	-- "up" | "down" | "fresh"
+	state: string,
+	-- true only for a settled, profitable streak: the check case
+	positive: boolean,
+	-- true while there is no verdict: the chip must make no claim at all
+	muted: boolean,
+	-- ASCII glyph, painted in mono Bold: GLYPH_OK / GLYPH_BAD / GLYPH_NONE
+	glyph: string,
+}
+
+--- The three-state chip. `fresh` is the state that used to be wrong (a first-day business read as
+--- a failure), `down` needs an actual settled loss day, `up` needs at least one profitable day.
+function ManageViewModel.streakChip(name: string, entry: StreakEntry?): StreakChipModel
+	local label = if name ~= "" then name else "Business"
+	if entry == nil or countOf(entry.settledDays) <= 0 then
+		return {
+			label = label,
+			detail = "not settled yet",
+			state = STREAK_FRESH,
+			positive = false,
+			muted = true,
+			glyph = GLYPH_NONE,
+		}
+	end
+	local streak = countOf(entry.streak)
+	local lastNet = finite(entry.lastNet)
+	local tail = if lastNet ~= nil then `, last {ManageViewModel.amount(lastNet)}` else ""
+	if streak > 0 then
+		return {
+			label = label,
+			detail = `streak {streak}{tail}`,
+			state = STREAK_UP,
+			positive = true,
+			muted = false,
+			glyph = GLYPH_OK,
+		}
+	end
+	return {
+		label = label,
+		detail = `streak 0{tail}`,
+		state = STREAK_DOWN,
+		positive = false,
+		muted = false,
+		glyph = GLYPH_BAD,
+	}
+end
+
+ManageViewModel.STREAK_UP = STREAK_UP
+ManageViewModel.STREAK_DOWN = STREAK_DOWN
+ManageViewModel.STREAK_FRESH = STREAK_FRESH
 
 return ManageViewModel

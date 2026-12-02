@@ -48,9 +48,13 @@
 --
 -- Settlement digest (§11 / LTY-16): `digestForPlayer` reads each business's PERSISTED ledger line,
 -- so the digest is derived, never a second copy of the money. It is pushed on join through the
--- `SettlementDigest` RemoteEvent (`{lastSettledDay, cash, days, settlements, totalNet}`), fired on
--- every join (nothing replayed included: §11 "every join shows yesterday's summary") and again
--- when a background continuation finishes. The client binds that remote; this module only sends.
+-- `SettlementDigest` RemoteEvent (`{lastSettledDay, cash, days, settlements, totalNet, streaks}`),
+-- fired on every join (nothing replayed included: §11 "every join shows yesterday's summary"),
+-- again when a background continuation finishes, and — round-06 — to every affected online owner
+-- right after a settlement writes a day. That last push is what makes the HUD streak chip move
+-- while a player is standing in the city: before it, a settlement changed the streak in the profile
+-- and told nobody, so the chip showed whatever the client had guessed.
+-- The client binds both that remote and the CitySync `streaks` map; this module only sends.
 --
 -- Not here yet (M2): MemoryStore/cross-server single-authority settlement.
 --
@@ -71,6 +75,9 @@ local ClockLogic = require(Game:WaitForChild("ClockLogic"))
 local MarketLogic = require(Game:WaitForChild("MarketLogic"))
 local BusinessLogic = require(Game:WaitForChild("BusinessLogic"))
 local SettlementLogic = require(Game:WaitForChild("SettlementLogic"))
+-- ROUND-06: the `streaks` half of the digest payload, built by the same pure view-model function the
+-- client reads it with (ManageViewModel.streakEntryForRecord), so the wire and the chip cannot drift.
+local ManageViewModel = require(Game:WaitForChild("ManageViewModel"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -208,6 +215,11 @@ local settling: { [string]: boolean } = {}
 local staticCache: MarketStatic? = nil
 local digestRemote: RemoteEvent? = nil
 local inited = false
+
+--- ROUND-06 forward declaration: the settlement pass below pushes a fresh digest to each affected
+--- owner, and `deliverDigest` is defined further down (it needs buildDigest, which needs the
+--- profile readers). Declared here so the pass can call it without moving either function.
+local deliverDigest: (player: Player, data: ProfileData) -> SettlementLogic.Digest
 
 --- Seconds added to os.time() by Studio QA (QACommands.state.timeOffset); 0 when absent.
 local function qaTimeOffset(): number
@@ -824,6 +836,24 @@ local function runSettlement(
 		routeRent(day)
 	end
 
+	-- ROUND-06: a settlement is the ONLY thing that writes a streak, so without this push the HUD
+	-- chips would keep rendering whatever the client guessed at join time. One digest per affected
+	-- online owner, carrying the fresh `streaks` map and the new cash — fired AFTER the cash and the
+	-- permit chain are written, so a player never sees a streak newer than his balance.
+	-- Scoped passes skip it: catchUpPlayer delivers its own digest when the replay ends.
+	if onlyUserId == nil then
+		for _, userId in ownerOrder do
+			local owner = Players:GetPlayerByUserId(userId)
+			if owner == nil then
+				continue
+			end
+			local ownerData = DataSystem.get(owner)
+			if ownerData ~= nil then
+				deliverDigest(owner, ownerData)
+			end
+		end
+	end
+
 	settling[key] = nil
 
 	return {
@@ -1013,9 +1043,20 @@ local function buildDigest(data: ProfileData): SettlementLogic.Digest
 	)
 end
 
+--- ROUND-06: this profile's streak truth, slab id -> StreakEntry. Built record by record because
+--- Luau array types are invariant on their element type (a `{BusinessRecord}` cannot flow into an
+--- array- or dictionary-shaped helper without an adapter that duplicates the healing rule).
+local function streaksFor(data: ProfileData): { [string]: ManageViewModel.StreakEntry }
+	local streaks: { [string]: ManageViewModel.StreakEntry } = {}
+	for _, record in data.businesses do
+		streaks[record.slabId] = ManageViewModel.streakEntryForRecord(record)
+	end
+	return streaks
+end
+
 --- Push the digest to the client (§11: every join shows it, catch-up or not) and print one line of
 --- evidence for a playtest log.
-local function deliverDigest(player: Player, data: ProfileData): SettlementLogic.Digest
+function deliverDigest(player: Player, data: ProfileData): SettlementLogic.Digest
 	local digest = buildDigest(data)
 	local event = digestRemote
 	if event ~= nil then
@@ -1025,6 +1066,9 @@ local function deliverDigest(player: Player, data: ProfileData): SettlementLogic
 			days = digest.days,
 			settlements = digest.settlements,
 			totalNet = digest.totalNet,
+			-- ROUND-06: the streak truth the HUD chip renders. Derived from the persisted ledger on
+			-- this send, like every other field of this payload.
+			streaks = streaksFor(data),
 		})
 	end
 	print(

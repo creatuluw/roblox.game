@@ -24,16 +24,15 @@
 -- from reply payloads the server already pushes. Nothing here trusts or sends anything the
 -- server does not re-validate (AGENTS.md security rules).
 --
--- SYNC GAPS in v1 (no server edits were allowed for this task; document, do not work around):
---   1. No ProfileSync / SettlementDigest remote. Cash is refreshed only by payloads that carry
---      `cash`: CitySync, CityBuySlabReply, BusinessPlaceReply, BusinessConfigReply. StaffReply,
---      permit unlocks and settlement digests carry no cash, so the HUD can lag a settlement
---      until the next reply that includes it.
---   2. No business-list sync. The client learns records only from BusinessPlaceReply (new
---      placement) and then keeps them up to date from BusinessConfigReply / StaffReply, so on a
---      fresh join (before placing anything) the manage panel has no record to open — the
---      building prompt's ManageOpen payload covers that case with a default record (see
---      onManageOpen).
+-- SYNC GAPS in v1 (document, do not work around):
+--   1. No ProfileSync. Cash is refreshed only by payloads that carry `cash`: CitySync,
+--      SettlementDigest (round-06: now consumed, so a settlement refreshes the balance in the same
+--      frame it lands), CityBuySlabReply, BusinessPlaceReply, BusinessConfigReply. StaffReply and
+--      permit unlocks still carry no cash, so the HUD can lag those until the next such payload.
+--   2. No business-LIST remote, but since round-06 both CitySync and SettlementDigest carry
+--      `streaks` (slabId -> ManageViewModel.StreakEntry), so a fresh join knows which businesses
+--      the player owns, what they are called and what their streak is — the chip no longer waits for
+--      the player to place something. price/staff/quality still only arrive on their own replies.
 --   3. No permit count in any payload, so the "permits: N" chip from §8 is omitted rather than
 --      guessed. Add it to setStreaks here once a payload carries it.
 --   4. The 7-day ledger is not replicated — ManagePanel shows its placeholder block.
@@ -98,6 +97,10 @@ type BusinessView = {
 	manager: boolean,
 	streak: number?,
 	decliningDays: number?,
+	-- ROUND-06: which settlement state the chip is in — `settledDays` is 0 until the first
+	-- settlement, which is what separates "no verdict yet" from "a loss day".
+	settledDays: number?,
+	lastNet: number?,
 }
 
 type Payload = { [string]: unknown }
@@ -201,6 +204,9 @@ local function defaultRecord(slabId: string, archetypeId: string): BusinessView
 		manager = false,
 		streak = 0,
 		decliningDays = 0,
+		-- A business that has just been placed has no verdict yet: the chip reads "not settled yet",
+		-- not a cross (round-05 critic bug 3).
+		settledDays = 0,
 	}
 end
 
@@ -766,7 +772,24 @@ local function refreshAdvice(): ()
 	hud.showAdvice({ suggestion = advice.suggestion, budget = advice.budget }, ADVISOR_SECONDS)
 end
 
---- Rebuild the top-left chips from the locally known businesses (§8: ✓/✗ glyphs, no colour-only).
+--- The server's streak truth for one record, in the shape the chip model reads (round-06). Built
+--- with the SAME pure heal the server built the payload with, so a payload that lies about a type
+--- can cost a chip its detail line but never invent a profitable day.
+local function streakEntryFor(record: BusinessView): ManageViewModel.StreakEntry
+	return ManageViewModel.streakEntry({
+		slabId = record.slabId,
+		archetype = record.archetype,
+		streak = record.streak,
+		decliningDays = record.decliningDays,
+		settledDays = record.settledDays,
+		lastNet = record.lastNet,
+	})
+end
+
+--- Rebuild the top-left chips from what the SERVER has told this client (§8: a letter cue per state,
+--- a colour second, never colour alone). Round-06: the streak and the state come from the server's
+--- own record (CitySync / SettlementDigest `streaks`), not from a guess, and a business with no
+--- settlement yet reads neutral instead of wearing a cross on day one.
 local function refreshChips(): ()
 	local chips: { Hud.StreakChip } = {}
 	for _, slabId in businessOrder do
@@ -774,14 +797,69 @@ local function refreshChips(): ()
 		if record ~= nil then
 			local archetype = Catalog.get(record.archetype)
 			local name = if archetype ~= nil then archetype.name else record.archetype
-			local streak = record.streak or 0
-			table.insert(chips, { label = name, detail = `streak {streak}`, positive = streak > 0 })
+			local chip = ManageViewModel.streakChip(name, streakEntryFor(record))
+			table.insert(chips, {
+				label = chip.label,
+				detail = chip.detail,
+				positive = chip.positive,
+				muted = chip.muted,
+			})
 		end
 	end
 	-- Permits chip from §8: omitted in v1 — no payload carries the permit count (gap 3 above).
 	hud.setStreaks(chips)
 	-- LTY-21: a config/staff/placement reply changes what is worth doing next.
 	refreshAdvice()
+end
+
+--- Both CitySync and SettlementDigest carry `streaks` (slabId -> ManageViewModel.StreakEntry) since
+--- round-06. This folds that map into the local records and CREATES the record for a business the
+--- client has never seen a reply for — which is what makes the chips right on a fresh join (gap 2)
+--- and what makes them move while the player stands in the city (the 06:00 settlement pushes a
+--- digest to every affected owner). Every field is validated: the payload may be old or hostile.
+local function applyStreaks(payload: Payload): ()
+	local streaks = payload.streaks
+	if type(streaks) ~= "table" then
+		return
+	end
+	local discovered = false
+	for slabId, raw in streaks :: { [string]: unknown } do
+		if type(slabId) ~= "string" or not Net.check.slabId(slabId) then
+			continue
+		end
+		local body = asPayload(raw)
+		if body == nil then
+			continue
+		end
+		local record = businesses[slabId]
+		if record == nil then
+			local archetypeId = payloadString(body, "archetype")
+			if archetypeId == nil then
+				continue
+			end
+			record = defaultRecord(slabId, archetypeId)
+			businesses[slabId] = record
+			table.insert(businessOrder, slabId)
+			trackOwnedSlab(slabId)
+			discovered = true
+		end
+		local healed = ManageViewModel.streakEntry({
+			slabId = slabId,
+			archetype = record.archetype,
+			streak = payloadNumber(body, "streak"),
+			decliningDays = payloadNumber(body, "decliningDays"),
+			settledDays = payloadNumber(body, "settledDays"),
+			lastNet = payloadNumber(body, "lastNet"),
+		})
+		record.streak = healed.streak
+		record.decliningDays = healed.decliningDays
+		record.settledDays = healed.settledDays
+		record.lastNet = healed.lastNet
+	end
+	if discovered then
+		refreshMap()
+	end
+	refreshChips()
 end
 
 -- Boot the streak stack's empty state ("No business yet") instead of an invisible blank column:
@@ -823,6 +901,11 @@ local remotes = {
 	staffReply = Net.remote("StaffReply"),
 	-- Fired by a building's ProximityPrompt on the server (LTY-23): "open the manage panel".
 	manageOpen = Net.remote("ManageOpen"),
+	-- ROUND-06: the §11 settlement digest. It was already fired on every join, but nothing on the
+	-- client listened — the payload went nowhere (and an unheard RemoteEvent is the round-02 console
+	-- flood in slow motion). It now carries `streaks`, so this is the payload that moves the chips
+	-- after a settlement.
+	digest = Net.remote("SettlementDigest"),
 }
 
 --- CitySync: { slabs: { [slabId]: true }, cash } — ownership snapshot on join and after a purchase.
@@ -861,6 +944,8 @@ local function onCitySync(payload: unknown): ()
 		ownerBlocks = parsed
 		refreshMap()
 	end
+	-- ROUND-06: the server's streak truth for every business this player owns (chips + header).
+	applyStreaks(body)
 end
 
 --- CityBuySlabReply: { ok, reason?, slabId?, price?, cash? }.
@@ -990,7 +1075,20 @@ local function onManageOpen(slabId: unknown, archetypeName: unknown): ()
 	managePanel.open(defaultRecord(slabId, archetypeId))
 end
 
+--- SettlementDigest: { lastSettledDay, cash, days, settlements, totalNet, streaks } — §11's summary
+--- plus the streak truth and the balance. Sent on every join, after a background catch-up finishes,
+--- and (round-06) to every affected online owner right after a settlement writes a day.
+local function onDigest(payload: unknown): ()
+	local body = asPayload(payload)
+	if body == nil then
+		return
+	end
+	setCashFrom(body)
+	applyStreaks(body)
+end
+
 remotes.citySync.OnClientEvent:Connect(onCitySync)
+remotes.digest.OnClientEvent:Connect(onDigest)
 remotes.cityBuyReply.OnClientEvent:Connect(onCityBuyReply)
 remotes.placeReply.OnClientEvent:Connect(onPlaceReply)
 remotes.configReply.OnClientEvent:Connect(onConfigReply)

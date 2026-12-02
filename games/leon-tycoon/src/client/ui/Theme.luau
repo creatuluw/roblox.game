@@ -79,8 +79,9 @@ export type Fonts = {
 	FAMILIES: FontFamilies,
 	sans: FontMaker,
 	mono: FontMaker,
-	-- Bundled family that HAS the ✓/✗ glyphs (BuilderSans does not); streak chips only.
-	glyph: FontMaker,
+	-- ROUND-06: the old `glyph` maker (GothamSSm, for the ✓/✗ streak chips) is gone — the chips
+	-- are ASCII ("OK" / "X" / "-") in the mono family now, so no third family is needed and the
+	-- tofu failure mode (round-05 critic bug 1) has no dependency left to fail on.
 }
 
 local Theme = {}
@@ -113,7 +114,6 @@ Theme.fonts = {
 	},
 	sans = maker(SANS_FAMILY),
 	mono = maker(MONO_FAMILY),
-	glyph = maker("rbxasset://fonts/families/GothamSSm.json"),
 } :: Fonts
 
 --- §7 art direction, verbatim: brick red, cream, slate roof, canal teal, park green, brass
