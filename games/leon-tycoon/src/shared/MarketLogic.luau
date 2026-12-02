@@ -13,6 +13,12 @@
 --  - A business joins the pools matching its window ("day", "night", or both for "all")
 --    and captures pool * w_i / (SUM(w_j) + 1): the +1 leaves unrealized demand so more
 --    shops mean thinner shares (pooled competition, ADR-009) instead of more demand.
+--  - Campaigns (R12 / ADR-016, LTY-17) are TIMED, never permanent: an active campaign
+--    multiplies the business's store-choice weight by CAMPAIGN_MULTIPLIER (1.25). The price
+--    (100 x district stars) and the 24 h window live here so the purchase guard and the
+--    demand pass read one contract; the caller owns the cash and the stored `campaignUntil`.
+--    Expiry is a pure comparison against the settlement clock, never a scheduled task, so a
+--    replayed offline day sees exactly the campaign state that day had (ADR-002).
 
 local MarketLogic = {}
 
@@ -31,7 +37,8 @@ export type Business = {
 	blockRow: number,
 	blockCol: number,
 	stars: number, -- district prestige of the business's block
-	campaignActive: boolean?, -- default false
+	campaignActive: boolean?, -- default false (legacy flag; prefer campaignUntil + nowUnix)
+	campaignUntil: number?, -- os.time-like end timestamp; wins over campaignActive when nowUnix is given
 	decliningFactor: number?, -- default 1; < 1 while declining (R6)
 }
 
@@ -67,6 +74,8 @@ MarketLogic.CONSTANTS = {
 	DECAY_MAX_BLOCKS = 6,
 	DECAY_MAX_BLOCKS_LOW = 8,
 	CAMPAIGN_MULTIPLIER = 1.25,
+	CAMPAIGN_DURATION_SECONDS = 24 * 60 * 60,
+	CAMPAIGN_COST_PER_STAR = 100,
 	PREFERRED_STARS = { low = 1, mid = 3, high = 5 } :: { [string]: number },
 	PRESTIGE_SIGMA = 1.5,
 }
@@ -205,15 +214,156 @@ local function affinityFor(priceMult: number): number
 	return math.clamp(1.25 - 0.5 * priceMult, 0, 1)
 end
 
+-- ── Campaigns (R12 / ADR-016 / LTY-17) ───────────────────────────────────────────────────────
+-- Marketing is the demand-side lever: it shifts a share of the FIXED city pool toward the business
+-- that advertises (it never creates demand — ADR-016), and it is bounded in time because a
+-- permanent boost would let one player corner the pool forever. Everything below is pure: the
+-- caller passes `cash`, the district `stars` and the clock, and gets back the charge + the window.
+--
+-- A purchase is a one-off cash sink charged at request time (R12 cost `100 x district stars`); the
+-- daily ledger carries no marketing line because nothing is owed after the day is paid for, which
+-- keeps the ADR-005 `net` formula unchanged. Expiry costs nothing to run: a campaign is over the
+-- moment `campaignUntil <= now`, which is the same comparison the settlement clock makes.
+
+local CAMPAIGN_MULTIPLIER = MarketLogic.CONSTANTS.CAMPAIGN_MULTIPLIER
+local CAMPAIGN_DURATION_SECONDS = MarketLogic.CONSTANTS.CAMPAIGN_DURATION_SECONDS
+local CAMPAIGN_COST_PER_STAR = MarketLogic.CONSTANTS.CAMPAIGN_COST_PER_STAR
+-- §3 districts are rated ★1..★5; the price follows the stars, clamped into that band.
+local CAMPAIGN_MIN_STARS = 1
+local CAMPAIGN_MAX_STARS = 5
+
+--- The end of a campaign bought at `nowUnix` (R12: 24 h).
+function MarketLogic.campaignEndsAt(nowUnix: number): number
+	return nowUnix + CAMPAIGN_DURATION_SECONDS
+end
+
+--- Whether a stored `campaignUntil` is still running at `nowUnix` (R12). nil, 0 or NaN = never
+--- bought / unreadable, and a campaign is never active in the past.
+function MarketLogic.campaignActive(campaignUntil: number?, nowUnix: number): boolean
+	if campaignUntil == nil then
+		return false
+	end
+	if campaignUntil ~= campaignUntil then
+		return false
+	end
+	return campaignUntil > nowUnix
+end
+
+--- Seconds left on a stored campaign (0 when none is running), for the panel countdown.
+function MarketLogic.campaignRemainingSeconds(campaignUntil: number?, nowUnix: number): number
+	if not MarketLogic.campaignActive(campaignUntil, nowUnix) then
+		return 0
+	end
+	return quantize((campaignUntil :: number) - nowUnix)
+end
+
+--- Price of one campaign for a business in a district of `stars` prestige (R12: 100 x stars).
+--- Docks ★1 = 100 (LTY-17-AC1), Parkside ★5 = 500. Junk input is clamped into ★1..★5 (and NaN to
+--- ★1) rather than producing a free or negative campaign.
+function MarketLogic.campaignCost(stars: number): number
+	local safe = if stars == stars then stars else CAMPAIGN_MIN_STARS
+	local tier = math.clamp(math.floor(safe + 0.5), CAMPAIGN_MIN_STARS, CAMPAIGN_MAX_STARS)
+	return CAMPAIGN_COST_PER_STAR * tier
+end
+
+--- The demand-weight multiplier a business earns while its campaign runs (R11/R12): 1.25 or 1.
+function MarketLogic.campaignShareMultiplier(campaignUntil: number?, nowUnix: number): number
+	return if MarketLogic.campaignActive(campaignUntil, nowUnix) then CAMPAIGN_MULTIPLIER else 1
+end
+
+export type CampaignStartParams = {
+	-- the caller's profile balance, server mirror only (never a client number)
+	cash: number,
+	-- prestige of the district the business stands in (§3)
+	stars: number,
+	-- the record's current `campaignUntil`; nil or 0 when the business never advertised
+	campaignUntil: number?,
+	-- the settlement clock (os.time() + the QA offset), so QA can expire a campaign instantly
+	nowUnix: number,
+}
+
+export type CampaignStartResult = {
+	ok: boolean,
+	-- "active" (a campaign is already running) | "cash" (balance below the price)
+	reason: string?,
+	-- price of the campaign the caller asked for, refused or not (the panel shows it either way)
+	cost: number,
+	-- the value to store in `record.campaignUntil`; the OLD value when refused
+	campaignUntil: number,
+	-- cash after the charge; the OLD balance when refused
+	cash: number,
+	-- demand multiplier in force: 1.25 for a running campaign, 1 otherwise
+	multiplier: number,
+	-- seconds left on the running campaign (0 when idle), for the refusal message
+	runningSeconds: number,
+}
+
+--- Validate + apply one `CampaignStartRequest(businessId)` (R12, LTY-17-AC1/AC2). Pure: the
+--- caller writes `result.cash` / `result.campaignUntil` into the profile only when `result.ok`.
+---
+--- At most ONE campaign per business (an active one is refused, never extended or re-charged), and
+--- an expired campaign does not block the next purchase — expiry is implied by the clock, so the
+--- multiplier reverts to 1 and the guard lets a new campaign through in the same statement.
+function MarketLogic.startCampaign(params: CampaignStartParams): CampaignStartResult
+	local cost = MarketLogic.campaignCost(params.stars)
+	local stored = params.campaignUntil or 0
+	local running = MarketLogic.campaignActive(params.campaignUntil, params.nowUnix)
+	-- A NaN balance (impossible from a settled profile, possible from a corrupted save) must never
+	-- read as "infinitely rich": every comparison against NaN is false, so it is healed to 0 here.
+	local cash = if params.cash == params.cash then params.cash else 0
+
+	local result: CampaignStartResult = {
+		ok = false,
+		reason = nil,
+		cost = cost,
+		campaignUntil = stored,
+		cash = cash,
+		multiplier = if running then CAMPAIGN_MULTIPLIER else 1,
+		runningSeconds = MarketLogic.campaignRemainingSeconds(params.campaignUntil, params.nowUnix),
+	}
+
+	if running then
+		result.reason = "active"
+		return result
+	end
+	if cash < cost then
+		result.reason = "cash"
+		return result
+	end
+
+	result.ok = true
+	result.campaignUntil = MarketLogic.campaignEndsAt(params.nowUnix)
+	result.cash = quantize(cash - cost)
+	result.multiplier = CAMPAIGN_MULTIPLIER
+	return result
+end
+
+--- Campaign weight for one business inside a capture pass. When the caller passes the settlement
+--- clock (`nowUnix`), the stored `campaignUntil` is the single source of truth — that is what makes
+--- an expired campaign revert on its own, online and in a replayed offline day alike. Without a
+--- clock the caller's pre-computed `campaignActive` flag is honoured (compatibility call sites).
+local function campaignMultiplier(biz: Business, nowUnix: number?): number
+	if nowUnix ~= nil and biz.campaignUntil ~= nil then
+		return MarketLogic.campaignShareMultiplier(biz.campaignUntil, nowUnix)
+	end
+	if biz.campaignActive == true then
+		return CAMPAIGN_MULTIPLIER
+	end
+	return 1
+end
+
 --- Deterministic capture for every business against every district's day/night pools.
 --- businesses: array (index = position). districtPops / bandMixes / districtCenters:
 --- keyed by district id (centers = representative block of the district).
+--- nowUnix: optional settlement clock; when given, each business's campaign is evaluated from its
+--- stored `campaignUntil`, so an expired campaign scores at 1.0 with no bookkeeping pass.
 --- Returns table keyed by business position.
 function MarketLogic.captureFor(
 	businesses: { Business },
 	districtPops: { [string]: number },
 	bandMixes: { [string]: BandMix },
-	districtCenters: { [string]: { row: number, col: number } }
+	districtCenters: { [string]: { row: number, col: number } },
+	nowUnix: number?
 ): { [number]: CaptureResult }
 	local tourists = MarketLogic.CONSTANTS.TOURISTS_PER_DAY
 
@@ -295,9 +445,7 @@ function MarketLogic.captureFor(
 				for i, biz in businesses do
 					if biz.commodity == commodity and servesWindow(biz.window, poolWindow) then
 						local affinity = affinityFor(biz.priceMult)
-						local campaign = if biz.campaignActive
-							then MarketLogic.CONSTANTS.CAMPAIGN_MULTIPLIER
-							else 1
+						local campaign = campaignMultiplier(biz, nowUnix)
 						local s = affinity
 							* (1 + biz.qualityBonus)
 							* campaign

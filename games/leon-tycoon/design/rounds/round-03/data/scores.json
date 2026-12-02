@@ -1,0 +1,27 @@
+{
+  "round": "round-03",
+  "date": "2026-12-02",
+  "streetFidelityPercent": 58,
+  "aerialFidelityPercent": 60,
+  "pieces": {
+    "worldgen_aerial_composition":   {"score": 5, "verdict": "REJECT", "was_round02": 5},
+    "LTY-23_kit_quality":            {"score": 5, "verdict": "REJECT", "was_round02": 5},
+    "CORE-07_LTY-25_lighting":       {"score": 7, "verdict": "REJECT", "was_round02": 7},
+    "LTY-26_districts_ownership":    {"score": 6, "verdict": "REJECT", "was_round02": 6},
+    "LTY-20-world_plaza":            {"score": 8, "verdict": "REJECT", "was_round02": 8},
+    "CORE-05_10_11_QA_analytics_audio": {"score": 6, "verdict": "REJECT", "was_round02": 6},
+    "LTY-24_ADR-009_city_life":      {"score": 7, "verdict": "REJECT", "was_round02": 6},
+    "UI_LifeView_HUD_clock_chip":    {"score": 3, "verdict": "REJECT", "new_round03": true},
+    "UI_ManagePanel_ledger":         {"score": 5, "verdict": "REJECT", "new_round03": true},
+    "UI_CityMap":                    {"score": 6, "verdict": "REJECT", "new_round03": true},
+    "UI_Camera_Input_Settings":      {"score": 1, "verdict": "REJECT", "new_round03": true}
+  },
+  "accepts": 0,
+  "abPairs": {
+    "p1_avenueA_vs_mt09":      {"winner": "REF",  "margin": "clear (4 vs 3)", "fidelity": 50, "was_round02": {"winner": "REF", "fidelity": 40}},
+    "p2_businessRow_vs_mt10":  {"winner": "TIE",  "margin": "tie 3v3, edge REF (readable band)", "fidelity": 55, "was_round02": {"winner": "REF", "fidelity": 45}},
+    "p3_bakeryCorner_vs_mt11": {"winner": "OURS", "margin": "clear (3 vs 2)", "fidelity": 70, "was_round02": {"winner": "OURS", "fidelity": 70}},
+    "p4_aerial_vs_mt12":       {"winner": "REF",  "margin": "clear (3 vs 2)", "fidelity": 60, "was_round02": {"winner": "OURS", "fidelity": 80, "caveat": "round-02 dominant read does not survive a fresh blind judge"}}
+  },
+  "note": "Scores 1-10: 9 = would ship, 7 = good prototype, 5 = placeholder. ACCEPT requires >=9/10 AND >=90% fidelity. Street fidelity = mean(p1,p2,p3) = (50+55+70)/3 = 58%. The night-staging fix (city life) and the night-readability fix (lighting) are the only verified round-03 gains; worldgen/kit/districts claims are not visible in pixels."
+}

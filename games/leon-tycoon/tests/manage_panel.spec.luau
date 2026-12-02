@@ -306,7 +306,8 @@ return function(t, m)
 			"rows[1].track == 'supplier' and rows[2].track == 'training' and rows[3"
 		)
 		assert(rows[1].label == "Supplier tier 0 / 3", "rows[1].label == 'Supplier tier 0 / 3'")
-		assert(has(rows[1].detail, "$5,000"), rows[1].detail)
+		-- §6 ladder: the first purchase of a track is 1,000 (tier 2 is 5,000, tier 3 20,000).
+		assert(has(rows[1].detail, "$1,000"), rows[1].detail)
 		for _, row in rows do
 			assert(row.canBuy == false, "no UpgradeRequest remote exists in v1 (M2)")
 		end

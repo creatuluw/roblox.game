@@ -79,9 +79,6 @@ type ProfileData = DataSystem.ProfileData
 type BusinessRecord = DataSystem.BusinessRecord
 
 local MAX_QA_CALLS_PER_MINUTE = 120
--- The offline catch-up window: more missed days than this collapse to the most recent window
--- (SettlementSystem.MAX_CATCH_UP_DAYS — a month of missed days must not stall the server).
-local MAX_OFFLINE_DAYS = 30
 local SECONDS_PER_DAY = 86400
 local CASH_WINDOW = QACommandSet.MAX_CASH
 local MAX_PERMITS = QACommandSet.MAX_PERMITS
@@ -526,15 +523,17 @@ local function settlementRun(player: Player, _parsed: ParsedArgs): Response
 	if data == nil then
 		return fail("profile not loaded")
 	end
-	local ran, result = callSibling("SettlementSystem", "runSettlement", player, data)
+	local ran, result = callSibling("SettlementSystem", "runSettlement", player)
 	if not ran then
 		return fail(`settlement failed: {result}`)
 	end
 	return ok(result)
 end
 
---- Pretend the caller was away N hours: advance the shared clock, then replay the settlement days
---- the city missed (bounded by MAX_OFFLINE_DAYS, the same cap as the join catch-up).
+--- Pretend the caller was away N hours: advance the shared clock, then run the SAME join catch-up
+--- the rejoin path uses (`SettlementSystem.catchUpPlayer` — deterministic, chunked, idempotent per
+--- day and per user), so a QA run and a real rejoin cannot diverge (LTY-16-AC1).
+--- Returns { hours, days, totalNet, scoped, deferred, seed, cash, digest }.
 local function offlineSimulate(player: Player, parsed: ParsedArgs): Response
 	local data = requireData(player)
 	if data == nil then
@@ -545,56 +544,34 @@ local function offlineSimulate(player: Player, parsed: ParsedArgs): Response
 	shiftOffset(hours * 3600)
 	reportClock("Offline.simulate", "after")
 
-	local currentDay = ClockLogic.dayIndexAt(clockNow())
-	local firstDay = math.max(data.lastSettledDay + 1, currentDay - MAX_OFFLINE_DAYS + 1)
-	if firstDay > currentDay then
+	local ran, result = callSibling("SettlementSystem", "catchUpPlayer", player)
+	if not ran or type(result) ~= "table" then
 		return ok({
 			hours = hours,
 			days = 0,
 			cash = data.cash,
-			note = "clock advanced, no settlement day was missed",
+			note = `clock advanced only, SettlementSystem.catchUpPlayer unavailable: {result}`,
 		})
 	end
 
-	local ran, report = callSibling("SettlementSystem", "runSettlement", firstDay)
-	if not ran then
-		return ok({
-			hours = hours,
-			days = 0,
-			cash = data.cash,
-			note = `clock advanced only, SettlementSystem unavailable: {report}`,
-		})
+	local report = result :: { [string]: unknown }
+	if report.ok ~= true then
+		return fail("catch-up did not start: the profile was not loaded")
 	end
-
-	-- The first pass above proved the runner works; replay the remaining days through it.
-	local replayed = 0
-	local totalNet = 0
-	local function accumulate(result: unknown)
-		if type(result) == "table" then
-			local net = (result :: { [string]: unknown }).totalNet
-			if type(net) == "number" then
-				totalNet += net :: number
-			end
-		end
-		replayed += 1
-	end
-	accumulate(report)
-	for day = firstDay + 1, currentDay do
-		local dayRan, dayReport = callSibling("SettlementSystem", "runSettlement", day)
-		if not dayRan then
-			return fail(`offline settlement of day {day} failed: {dayReport}`)
-		end
-		accumulate(dayReport)
-	end
-
 	syncCity(player)
+
 	return ok({
 		hours = hours,
-		days = replayed,
-		firstDay = firstDay,
-		lastDay = currentDay,
-		totalNet = totalNet,
+		days = report.days,
+		firstDay = report.firstDay,
+		lastDay = report.lastDay,
+		totalNet = report.totalNet,
+		scoped = report.scoped,
+		deferred = report.deferred,
+		seed = report.seed,
 		cash = data.cash,
+		-- §11 digest lines: one per business per settled day, newest day last.
+		digest = report.digest,
 	})
 end
 
@@ -776,6 +753,71 @@ local function handle(player: Player, command: string, args: Args): Response
 	return handler(player, parsed)
 end
 
+-- ── LTY-22 evidence hook ──────────────────────────────────────────────────────────────────────
+
+--- The hostile-payload zoo: the same values tests/exploit_hardening.spec.luau fires at the pure
+--- validators. A server cannot fire OnServerEvent on itself (see the header), so a live Studio
+--- session proves the OTHER half of LTY-22-AC1 from the server's own modules: every payload a
+--- remote handler would range-check is refused, the 6/min management budget cuts a 60-call burst
+--- exactly at 6, and the `Net.guard` counters say whether any handler actually threw.
+--- Read-only: it mutates nothing (no cash, no slab, no business, no permit).
+local HOSTILE_PAYLOADS: { unknown } = {
+	0 / 0,
+	math.huge,
+	-math.huge,
+	-1,
+	1e9,
+	"1",
+	"",
+	string.rep("9", 4096),
+	true,
+	nil,
+	{},
+}
+
+--- The handlers wrapped by `Net.guard` (the management surface LTY-22 covers in this game).
+local GUARDED_HANDLERS: { string } = {
+	"CityBuySlabRequest",
+	"BusinessPlaceRequest",
+	"BusinessConfigRequest",
+	"PermitClaimRequest",
+	"CampaignStartRequest",
+	"UpgradeBuyRequest",
+}
+
+--- LTY-22 evidence in one call:
+---   require(game.ServerScriptService.Server.systems.QACommands).hardening()
+local function hardeningReport(): { [string]: unknown }
+	local refused = 0
+	for _, payload in HOSTILE_PAYLOADS do
+		-- The price-multiplier band is the narrowest numeric guard a handler applies, so the whole
+		-- zoo (NaN, +-inf, -1, 1e9, "1", {}, true, nil, a 4 KB string) must be refused by it.
+		if not Net.check.number(payload, 0.5, 1.5) then
+			refused += 1
+		end
+	end
+
+	local allowed = 0
+	local probe = Net.limiter(6)
+	for _ = 1, 60 do
+		if probe:allow("qa-hardening") then
+			allowed += 1
+		end
+	end
+
+	local guards: { [string]: { failures: number, suppressed: number } } = {}
+	for _, name in GUARDED_HANDLERS do
+		local report = Net.guardReport(name)
+		guards[name] = { failures = report.failures, suppressed = report.suppressed }
+	end
+
+	return {
+		validators = { checked = #HOSTILE_PAYLOADS, refused = refused },
+		burst = { calls = 60, allowed = allowed, budgetPerMinute = 6 },
+		guards = guards,
+	}
+end
+
 local function onServerInvoke(player: Player, command: unknown, args: unknown): Response
 	if not calls:allow(tostring(player.UserId)) then
 		return fail("rate limited")
@@ -801,6 +843,8 @@ local function init()
 		`[QACommands] Studio QA surface ready (RemoteFunction QACommand, `
 			.. `{#QACommandSet.names()} commands; invoke "help")`
 	)
+	-- LTY-22: the exploit audit is a call, not a command (it touches no state and needs no args).
+	print("[QA] hardening hook ready - QACommands.hardening() prints the fuzz + guard report")
 	-- Baseline clock evidence: the offset every consumer starts from (0 = real time).
 	print(`[QA] {QACommandSet.clockStamp(state.timeOffset)}`)
 end
@@ -811,6 +855,8 @@ local QACommands = {
 	-- Exposed for server-side callers (and future cloud tests) that run a command without a remote.
 	invoke = handle,
 	commandSet = QACommandSet,
+	-- LTY-22: the live-server half of the exploit audit (validators + limiter + guard counters).
+	hardening = hardeningReport,
 }
 
 return QACommands

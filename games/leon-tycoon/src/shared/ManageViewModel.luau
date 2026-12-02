@@ -56,6 +56,11 @@ export type BusinessState = {
 	upgrades: Upgrades?,
 	campaignUntil: number?,
 	ledger: { unknown }?,
+	-- Per-instance economics (BusinessLogic.economicsFor): the spot's charm on gross revenue and the
+	-- building's upkeep quirk on the cost block. Absent = x1, which is what a leg of the wire that does
+	-- not carry them yet means — the estimate then equals the pre-feature arithmetic exactly.
+	charm: number?,
+	upkeepQuirk: number?,
 }
 
 export type HeaderModel = {
@@ -109,12 +114,31 @@ export type UpgradeModel = {
 
 export type DayEstimate = {
 	units: number,
+	-- takings after charm
 	revenue: number,
+	-- takings before charm (`revenue = gross x charm`), so the panel can show the adjustment
+	gross: number,
 	stock: number,
 	wages: number,
 	rent: number,
 	utilities: number,
 	net: number,
+	-- the modifiers this estimate used (x1 when the caller did not carry them)
+	charm: number,
+	upkeepQuirk: number,
+}
+
+--- The "this spot is different from every other spot" line of the panel: the two modifiers as numbers
+--- plus the sentence a player reads. Purely descriptive — the money lives in DayEstimate.
+export type EconomicsModel = {
+	charm: number,
+	upkeepQuirk: number,
+	-- "Spot: charming +2.1%"
+	label: string,
+	-- "takings +2.1% / upkeep +0.8% of the standard shop"
+	detail: string,
+	-- "charming corner spot +2.1%" — the one-line flavour note
+	flavor: string,
 }
 
 --- One row of the 7-day ledger table. `placeholder` is the "no history for this day" state; it is
@@ -141,6 +165,12 @@ local LEDGER_DAYS = 7
 local MANAGER_WAGE = 60
 local RENT_RATE = 0.10
 local MONEY_EPSILON = 1000
+-- Per-instance economics bands, mirrored from BusinessLogic.CHARM_MIN..MAX / QUIRK_MIN..MAX (the
+-- spec asserts the four constants are equal, the same way RENT_RATE and MANAGER_WAGE are).
+local CHARM_MIN = 0.95
+local CHARM_MAX = 1.05
+local QUIRK_MIN = 0.97
+local QUIRK_MAX = 1.03
 
 -- Glyphs verified to exist in the Gotham atlas (U+2713 / U+2717, same pair the HUD streak chips
 -- use). The unknown-slot glyph is ASCII so a missing glyph can never render as a tofu box.
@@ -161,6 +191,10 @@ ManageViewModel.RENT_RATE = RENT_RATE
 ManageViewModel.GLYPH_OK = GLYPH_OK
 ManageViewModel.GLYPH_BAD = GLYPH_BAD
 ManageViewModel.GLYPH_NONE = GLYPH_NONE
+ManageViewModel.CHARM_MIN = CHARM_MIN
+ManageViewModel.CHARM_MAX = CHARM_MAX
+ManageViewModel.QUIRK_MIN = QUIRK_MIN
+ManageViewModel.QUIRK_MAX = QUIRK_MAX
 
 local TRACKS: { { key: string, label: string } } = {
 	{ key = "supplier", label = "Supplier" },
@@ -292,38 +326,138 @@ ManageViewModel.SUGGESTED_RATIO = ManageViewModel.ratioOf(1)
 
 -- ── Day estimate ─────────────────────────────────────────────────────────────────────────────
 
+--- One per-instance modifier, healed into its band (nil / NaN / inf = "not carried" = x1).
+local function modifier(value: number?, min: number, max: number): number
+	local safe = finite(value)
+	if safe == nil then
+		return 1
+	end
+	return money(math.clamp(safe, min, max))
+end
+
+--- The charm multiplier this estimate applies to gross takings.
+function ManageViewModel.charmFactor(value: number?): number
+	return modifier(value, CHARM_MIN, CHARM_MAX)
+end
+
+--- The upkeep quirk this estimate applies to the cost block.
+function ManageViewModel.upkeepFactor(value: number?): number
+	return modifier(value, QUIRK_MIN, QUIRK_MAX)
+end
+
 --- "If this shop sells its whole stock at the chosen price" — the only day estimate the client can
 --- derive honestly from data it already holds (catalogue price/wholesale/cap + config). Demand is
 --- per-citizen market share (MarketLogic, server), so this is a ceiling, and the panel labels it as
 --- an estimate. At suggested prices with full staff it reproduces the §6 healthy Bakery day
 --- exactly: revenue 300 − stock 120 − wages 40 − utilities 10 − rent 30 = net +100.
+---
+--- Per-instance economics are applied in the SAME order as SettlementLogic.settleBusiness (charm on
+--- gross, quirk on the cost block, rent on the charmed revenue), so the panel can never quote a day the
+--- 06:00 settlement will not reproduce. With `charm`/`upkeepQuirk` absent the factors are x1 and every
+--- number above is unchanged to the last decimal.
 function ManageViewModel.estimateDay(archetype: ArchetypeView?, state: BusinessState): DayEstimate?
 	if archetype == nil then
 		return nil
 	end
 	local mult = ManageViewModel.healMult(state.priceMult)
 	local units = math.max(0, math.floor(archetype.stockCap))
+	local charm = ManageViewModel.charmFactor(state.charm)
+	local quirk = ManageViewModel.upkeepFactor(state.upkeepQuirk)
 	local upgrades = state.upgrades
 	local supplier = if upgrades ~= nil then finite(upgrades.supplier) or 0 else 0
 	local training = if upgrades ~= nil then finite(upgrades.training) or 0 else 0
 	local utilitiesTier = if upgrades ~= nil then finite(upgrades.utilities) or 0 else 0
 
-	local revenue = money(archetype.suggestedPrice * mult * units)
-	local stock = money(units * archetype.wholesale * (1 - 0.1 * supplier))
+	local gross = money(archetype.suggestedPrice * mult * units)
+	local revenue = money(gross * charm)
+	local stock = money(units * archetype.wholesale * (1 - 0.1 * supplier) * quirk)
 	local staff = math.max(0, state.staff)
 	local managerWage = if state.manager then MANAGER_WAGE else 0
-	local wages = money(archetype.wagePerStaff * staff * (1 - 0.1 * training) + managerWage)
+	local wages =
+		money((archetype.wagePerStaff * staff * (1 - 0.1 * training) + managerWage) * quirk)
 	local rent = money(RENT_RATE * math.max(0, revenue))
-	local utilities = money(archetype.utilityPerDay * (1 - 0.15 * utilitiesTier))
+	local utilities = money(archetype.utilityPerDay * (1 - 0.15 * utilitiesTier) * quirk)
 
 	return {
 		units = units,
 		revenue = revenue,
+		gross = gross,
 		stock = stock,
 		wages = wages,
 		rent = rent,
 		utilities = utilities,
 		net = money(revenue - stock - wages - utilities - rent),
+		charm = charm,
+		upkeepQuirk = quirk,
+	}
+end
+
+-- ── Per-instance economics (the "every shop is different" line) ───────────────────────────────
+
+--- One decimal of a percent delta, without the float noise a raw `(factor - 1) * 100` carries.
+local function percentText(delta: number): string
+	local magnitude = math.abs(delta)
+	if magnitude % 1 == 0 then
+		return string.format("%d", magnitude)
+	end
+	return string.format("%.1f", magnitude)
+end
+
+--- "+2.1%" / "-1.4%" / "0%" — the signed percentage one modifier adds to its base.
+function ManageViewModel.deltaText(factor: number): string
+	local delta = money((factor - 1) * 100)
+	if delta == 0 then
+		return "0%"
+	end
+	local sign = if delta > 0 then "+" else "-"
+	return `{sign}{percentText(delta)}%`
+end
+
+--- The flavour half of the same fact, in the panel's voice: the spot pulls a little more or less
+--- trade, and the whole line stays short enough for the detail column.
+---   "charming corner spot +3.4%, upkeep +1.2%"
+---   "perfectly ordinary spot, standard upkeep"   (both modifiers neutral)
+local function flavorOf(charm: number, quirk: number): string
+	local delta = money((charm - 1) * 100)
+	local upkeep = money((quirk - 1) * 100)
+	if delta == 0 and upkeep == 0 then
+		return "perfectly ordinary spot, standard upkeep"
+	end
+	local spot: string
+	if delta >= 3 then
+		spot = "charming corner spot"
+	elseif delta > 0 then
+		spot = "pleasant spot"
+	elseif delta == 0 then
+		spot = "ordinary spot"
+	elseif delta <= -3 then
+		spot = "awkward spot"
+	else
+		spot = "middling spot"
+	end
+	if upkeep == 0 then
+		return `{spot} {ManageViewModel.deltaText(charm)}`
+	end
+	local upkeepSign = if upkeep > 0 then "+" else "-"
+	return `{spot} {ManageViewModel.deltaText(charm)}, upkeep {upkeepSign}{percentText(upkeep)}%`
+end
+
+--- The panel's per-instance economics row (ADR-002 "no two businesses earn exactly the same"): the
+--- two modifiers, the effective percentage on takings and upkeep, and the flavour line.
+function ManageViewModel.economics(state: BusinessState): EconomicsModel
+	local charm = ManageViewModel.charmFactor(state.charm)
+	local quirk = ManageViewModel.upkeepFactor(state.upkeepQuirk)
+	local exact = money((charm - 1) * 100) == 0 and money((quirk - 1) * 100) == 0
+	return {
+		charm = charm,
+		upkeepQuirk = quirk,
+		label = if exact
+			then "Spot: standard"
+			else `Spot: {ManageViewModel.deltaText(charm)} takings`,
+		detail = `takings {ManageViewModel.deltaText(charm)} / upkeep {ManageViewModel.deltaText(
+			quirk
+		)} of the standard shop`,
+		flavor = flavorOf(charm, quirk),
 	}
 end
 

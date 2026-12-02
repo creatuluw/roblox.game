@@ -17,6 +17,15 @@
 --                            board, >= 5.6 x 1.05 studs, readable from 15..25 studs down the street
 --   * "BladeSign" (+ frame)    the cross-street board a corner shop hangs on its side wall; both
 --                            faces carry the name. Only drawn on intersection-adjacent slabs
+--   * "FasciaBand"           the archetype ACCENT stripe capping the name board: the constant colour
+--                            cue a player learns (brick = oven trade, canal teal = goods, park green =
+--                            fresh, brass = hospitality/night, slate = service/craft)
+--   * "MarkerCore", "MarkerFrame" (+ bars/steps)  the archetype's signature mark in a brass plate,
+--                            centered over the fascia: ring / cube / wedge / sphere / diamond /
+--                            chevron. The plan carries shape + roll for them; this module turns a
+--                            "Ball" into a Part.Shape and rolls the raked marks into the facade plane
+--   * model attributes `identityMarker` / `identityAccent`: the constant identity, for QA and for any
+--                            later system (cosmetics skins) that must not parse part names
 --   * model attributes `yaw` / `bladeSign` / `doorOffset` mirror what the kit decided about the
 --                            street read, so QA and later systems never parse part names
 --   * oriented      the whole list is turned about the slab centre by the plan's facade yaw, so the
@@ -109,6 +118,13 @@ local MATERIALS: { [string]: Enum.Material } = {
 	WoodPlanks = Enum.Material.WoodPlanks,
 }
 
+-- Part shapes the plan can ask for. Only the identity marker asks (its sphere mark); an unknown or
+-- absent name stays a Block, so a drawer that ignores the field still builds a building.
+local SHAPES: { [string]: Enum.PartType } = {
+	Ball = Enum.PartType.Ball,
+	Block = Enum.PartType.Block,
+}
+
 export type BuildingsSystemModule = {
 	init: () -> (),
 	-- Build (or rebuild) the model for one business. Returns nil when the archetype is unknown.
@@ -172,6 +188,10 @@ end
 --- spec's CFrame is CFrame.new(slabCentre) * yaw * CFrame.new(offset relative to the slab centre),
 --- which rotates the part's POSITION about the slab centre and turns the part itself. Without this
 --- every street pose showed the back wall of the building (round-02 critic gap #1).
+---
+--- Two optional fields serve the identity layer (LTY-23 extension): `shape` (the marker's sphere) and
+--- `roll` (the diamond and chevron marks are boxes raked in the facade plane — rolled about the part's
+--- own Z axis AFTER the yaw, so the mark always faces the street the shop faces).
 local function createPart(spec: BuildingKit.PartSpec, origin: Vector3): BasePart
 	local part = Instance.new("Part")
 	part.Name = spec.name
@@ -179,10 +199,19 @@ local function createPart(spec: BuildingKit.PartSpec, origin: Vector3): BasePart
 	part.CanCollide = spec.name == BODY_PART_NAME
 	part.CastShadow = true
 	part.Size = Vector3.new(spec.sx, spec.sy, spec.sz)
+	local shapeName = spec.shape
+	if shapeName ~= nil then
+		part.Shape = SHAPES[shapeName] or Enum.PartType.Block
+	end
 	local rotation = CFrame.Angles(0, math.rad(spec.yaw or 0), 0)
-	part.CFrame = CFrame.new(origin)
+	local cframe = CFrame.new(origin)
 		* rotation
 		* CFrame.new(spec.x - origin.X, spec.y, spec.z - origin.Z)
+	local roll = spec.roll
+	if roll ~= nil and roll ~= 0 then
+		cframe = cframe * CFrame.Angles(0, 0, math.rad(roll))
+	end
+	part.CFrame = cframe
 	part.Color = Color3.fromRGB(spec.color.r, spec.color.g, spec.color.b)
 	part.Material = materialFor(spec.material)
 	part.TopSurface = Enum.SurfaceType.Smooth
@@ -378,6 +407,11 @@ local function modelName(slabId: string): string
 	return MODEL_PREFIX .. slabId
 end
 
+--- "#RRGGBB" of a plan colour, for the model attributes QA reads (the plan itself stays numeric).
+local function hexOf(color: BuildingKit.Rgb): string
+	return string.format("#%02X%02X%02X", color.r, color.g, color.b)
+end
+
 local BuildingsSystem = {} :: BuildingsSystemModule
 
 --- Re-apply the window look to every building. Cheap: it only touches models when the phase flips,
@@ -493,6 +527,10 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 	model:SetAttribute("yaw", plan.meta.yaw)
 	model:SetAttribute("bladeSign", plan.meta.bladeSign)
 	model:SetAttribute("doorOffset", plan.meta.doorOffset)
+	-- The archetype's constant visual identity, readable without parsing part names: the signature mark
+	-- (ring / cube / wedge / sphere / diamond / chevron) and the accent colour of the fascia band.
+	model:SetAttribute("identityMarker", plan.meta.marker)
+	model:SetAttribute("identityAccent", hexOf(plan.meta.identityAccent))
 	model.Parent = target
 	CollectionService:AddTag(model, BUILDING_TAG)
 	CollectionService:AddTag(model, BIZ_MODEL_TAG)

@@ -2,7 +2,8 @@
 -- src/server/systems/BusinessSystem.luau
 -- Business placement and per-business configuration (GAME_SPEC §4 BusinessSystem, R3/R4/R13/R15).
 --
--- Owns: BusinessPlaceRequest / BusinessConfigRequest and the BusinessRecord lifecycle on a slab.
+-- Owns: BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest and the BusinessRecord
+-- lifecycle on a slab.
 -- The record shape is the locked §5 schema (exported by DataSystem as `BusinessRecord`), so the
 -- profile, the city index and the settlement loop all agree on one table.
 --
@@ -16,6 +17,40 @@
 --   BusinessConfigRequest(slabId, field, value) -> BusinessConfigReply
 --     field "priceMult" (0.5..1.5), "quality" (1..3, upgrade only, costs Catalog tier price),
 --     "stockAuto" (boolean). Anything else is refused.
+--   PermitClaimRequest(slot)                    -> PermitClaimReply
+--     R4 / ADR-006: slot N+1 unlocks only after the business on slot N posted 3 consecutive
+--     profitable NET settlements. The judgement itself is pure (BusinessLogic.claimPermit); this
+--     file only gathers the server facts (profile, records) and writes back `permits`. The first
+--     successful claim also walks the §12 funnel step `PermitUnlocked2` (target: ≤ 3.5 days).
+--   CampaignStartRequest(businessId)            -> CampaignStartReply
+--     R12 / ADR-016 (LTY-17): 24 h campaign, price `100 x district stars`, +25% demand weight,
+--     at most one running per business. The whole guard is MarketLogic.startCampaign; this file
+--     supplies the server facts (own record, cash, the slab's district stars, the OFFSET-AWARE
+--     clock) and writes back `cash` + `campaignUntil`. Expiry needs no code: the multiplier is a
+--     comparison against the settlement clock, so a campaign ends by itself and the next request
+--     is accepted (LTY-17-AC2).
+--   UpgradeBuyRequest(businessId, track)        -> UpgradeBuyReply
+--     R13 / ADR-016 (LTY-18): permanent, tier-capped cost cuts on one of the three tracks
+--     (supplier / utilities / training). Guard is BusinessLogic.buyUpgrade: unknown track,
+--     non-tier values, the tier-3 cap (`"cap"`) and a short balance all refuse. Prices come from
+--     §6 (1,000 / 5,000 / 20,000) and are read from BusinessLogic so client and server agree.
+--
+-- Clock: both new handlers price a *timed* thing, so they read the shared QA clock
+-- (`QACommands.state.timeOffset`, the same pattern SettlementSystem uses) instead of raw os.time().
+-- QA can therefore advance the clock and watch a campaign expire, exactly as the settlement grid
+-- does; in production the offset is simply 0.
+--
+-- Exploit hardening (LTY-22, R15 / AGENTS.md "never trust the client"):
+--   * every argument is shape-checked BEFORE the limiter (a forged id costs no profile read) and
+--     every value that reaches state is finite and in range — NaN / ±inf / fractional / oversized /
+--     wrong-type payloads are refused with a reason code, never clamped into the record;
+--   * `field` is bounded too (`FIELD_MAX_LENGTH`): it is echoed back in the reply and compared in
+--     the apply branch, so an unbounded string is a memory + echo amplifier for a hostile client;
+--   * the park guard is passed to BusinessLogic.validatePlace here as well (defense in depth: the
+--     ownership side already refuses park land, but a healed profile from an older save must not be
+--     the one path that skips it);
+--   * every connection is wrapped in `Net.guard`, so a payload that still makes a handler throw is
+--     ONE deduped warning instead of a stack trace per call (no console error spam, AC1).
 --
 -- Building visuals (models/props on placement) belong to BuildingsSystem (LTY-23): after a
 -- record is registered this system asks it to draw the model, wrapped in pcall so a cosmetic
@@ -31,6 +66,7 @@ local Net = require(Game:WaitForChild("Net"))
 local Catalog = require(Game:WaitForChild("Catalog"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local BusinessLogic = require(Game:WaitForChild("BusinessLogic"))
+local MarketLogic = require(Game:WaitForChild("MarketLogic"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -42,13 +78,25 @@ type BusinessRecord = DataSystem.BusinessRecord
 -- R15: 10 placement attempts and 6 management actions per player per rolling minute.
 local PLACE_LIMIT_PER_MINUTE = 10
 local CONFIG_LIMIT_PER_MINUTE = 6
+-- Permit claims are once-per-3-real-days events; the limiter only exists to stop spam.
+local PERMIT_LIMIT_PER_MINUTE = 6
+-- R15: campaigns and upgrade purchases are management actions too (6 per business per minute).
+-- The window is per player here, like the config limiter, so the shared cap can never be dodged by
+-- spreading requests across a player's businesses.
+local CAMPAIGN_LIMIT_PER_MINUTE = 6
+local UPGRADE_LIMIT_PER_MINUTE = 6
 local PROFILE_WAIT_SECONDS = 10
 local MAX_QUALITY_TIER = 3
+-- R13 track ids are short ("supplier" / "utilities" / "training"); longer strings are junk.
+local TRACK_MAX_LENGTH = 16
+-- BusinessConfigRequest field ids are the same kind of thing ("priceMult" / "quality" / "stockAuto"):
+-- bounded so a forged 10 MB field name is refused instead of echoed back in the reply.
+local FIELD_MAX_LENGTH = 16
 
 export type PlaceReply = {
 	ok: boolean,
 	-- "bad-slab" | "bad-archetype" | "rate" | "no-profile" | "unknown-archetype" | "not-owned"
-	-- | "slab-occupied" | "locked" | "cash" | "cap"
+	-- | "slab-occupied" | "chain" | "locked" | "cash" | "cap"
 	reason: string?,
 	slabId: string?,
 	archetype: string?,
@@ -68,19 +116,83 @@ export type ConfigReply = {
 	cash: number?,
 }
 
+export type PermitClaimReply = {
+	ok: boolean,
+	-- "slot" (out of order) | "cap" (chain exhausted) | "chain" (3 profitable days missing)
+	-- | "rate" | "no-profile"
+	reason: string?,
+	slot: number?,
+	-- permits after the claim (unchanged when refused)
+	permits: number?,
+	-- the gating business's streak vs the requirement, so the client can say "2/3 profitable days"
+	streak: number?,
+	required: number?,
+	slabId: string?,
+}
+
+export type CampaignReply = {
+	ok: boolean,
+	-- "bad-slab" | "rate" | "no-profile" | "not-owned" | "active" | "cash"
+	reason: string?,
+	slabId: string?,
+	-- price of the campaign that was (or would have been) bought: 100 x district stars
+	cost: number?,
+	-- district prestige the price came from (§3), so the panel can explain the number
+	stars: number?,
+	-- os.time-like end of the campaign now stored on the record; the OLD value when refused
+	campaignUntil: number?,
+	-- demand multiplier in force after the call: 1.25 for a running campaign, 1 otherwise
+	multiplier: number?,
+	-- seconds left on the running campaign (0 when idle), for the "already running" message
+	runningSeconds: number?,
+	cash: number?,
+}
+
+export type UpgradeReply = {
+	ok: boolean,
+	-- "bad-slab" | "rate" | "no-profile" | "not-owned" | "track" | "tier" | "cap" | "cash"
+	reason: string?,
+	slabId: string?,
+	-- the track that was (or would have been) upgraded
+	track: string?,
+	-- tier held after the call; the OLD tier when refused (tier 3 + "cap" is the maxed state)
+	tier: number?,
+	-- price charged (0 when refused)
+	cost: number?,
+	-- cost factor the new tier applies to that track (supplier tier 2 -> 0.8, utilities 3 -> 0.55)
+	discount: number?,
+	cash: number?,
+}
+
 type BusinessSystemModule = {
 	init: () -> (),
 	findBusiness: (data: ProfileData, slabId: string) -> BusinessRecord?,
+	-- R4/ADR-006 consistency hook: mark already-claimed chain slots profitable-complete. For QA
+	-- (`Permits.set`) and for a join that restored a save written before the chain existed.
+	healPermitChain: (data: ProfileData) -> number,
+	-- R12/LTY-17 and R13/LTY-18 server bodies, exported so a Studio playtest can fire the exact
+	-- remote path server-side (no client script) and read the reply payload back.
+	startCampaign: (player: Player, slabId: string) -> CampaignReply,
+	buyUpgrade: (player: Player, slabId: string, track: string) -> UpgradeReply,
 }
 
 local inited = false
 local placeLimiter = Net.limiter(PLACE_LIMIT_PER_MINUTE)
 local configLimiter = Net.limiter(CONFIG_LIMIT_PER_MINUTE)
+local permitLimiter = Net.limiter(PERMIT_LIMIT_PER_MINUTE)
+local campaignLimiter = Net.limiter(CAMPAIGN_LIMIT_PER_MINUTE)
+local upgradeLimiter = Net.limiter(UPGRADE_LIMIT_PER_MINUTE)
 
 local placeRequest: RemoteEvent? = nil
 local placeReply: RemoteEvent? = nil
 local configRequest: RemoteEvent? = nil
 local configReply: RemoteEvent? = nil
+local permitRequest: RemoteEvent? = nil
+local permitReply: RemoteEvent? = nil
+local campaignRequest: RemoteEvent? = nil
+local campaignReply: RemoteEvent? = nil
+local upgradeRequest: RemoteEvent? = nil
+local upgradeReply: RemoteEvent? = nil
 
 --- The caller's own record for a slab, or nil. Ownership is decided by the profile, never by the
 --- client: a forged slab id simply finds no record.
@@ -117,10 +229,124 @@ local function denyConfig(player: Player, reason: string, slabId: string?, field
 	replyConfig(player, { ok = false, reason = reason, slabId = slabId, field = field })
 end
 
+--- §12 funnel step, fired through AnalyticsSystem when it is present. pcall'd: analytics must
+--- never be the reason a permit claim fails.
+local function analyticsFunnel(player: Player, step: string): ()
+	local sibling = script.Parent:FindFirstChild("AnalyticsSystem")
+	if sibling == nil or not sibling:IsA("ModuleScript") then
+		return
+	end
+	local loaded, module = pcall(require, sibling :: ModuleScript)
+	if not loaded or type(module) ~= "table" then
+		return
+	end
+	local send = (module :: { [string]: unknown }).funnel
+	if type(send) ~= "function" then
+		return
+	end
+	pcall(send :: (Player, string) -> boolean, player, step)
+end
+
+local function replyClaim(player: Player, payload: PermitClaimReply): ()
+	local event = permitReply
+	if event == nil then
+		return
+	end
+	event:FireClient(player, payload)
+end
+
+local function replyCampaign(player: Player, payload: CampaignReply): ()
+	local event = campaignReply
+	if event == nil then
+		return
+	end
+	event:FireClient(player, payload)
+end
+
+local function replyUpgrade(player: Player, payload: UpgradeReply): ()
+	local event = upgradeReply
+	if event == nil then
+		return
+	end
+	event:FireClient(player, payload)
+end
+
+--- Seconds added to os.time() by Studio QA (QACommands.state.timeOffset); 0 when absent.
+--- Same read SettlementSystem makes, so the campaign clock and the settlement clock are ONE clock:
+--- advancing QA time expires a campaign for the buyer AND for the demand pass that prices it.
+local function qaTimeOffset(): number
+	local sibling = script.Parent:FindFirstChild("QACommands")
+	if sibling == nil or not sibling:IsA("ModuleScript") then
+		return 0
+	end
+	local loaded, module = pcall(require, sibling :: ModuleScript)
+	if not loaded or type(module) ~= "table" then
+		return 0
+	end
+	local qaState = (module :: { [string]: unknown }).state
+	if type(qaState) ~= "table" then
+		return 0
+	end
+	local offset = (qaState :: { [string]: unknown }).timeOffset
+	if type(offset) ~= "number" then
+		return 0
+	end
+	return offset
+end
+
+--- The management clock: real time plus the Studio QA offset (QA only ever accelerates).
+local function nowSeconds(): number
+	return os.time() + qaTimeOffset()
+end
+
+--- Prestige (§3) of the district the slab stands in: the R12 campaign price input. A malformed id
+--- can never reach here (Net.check.slabId + CityLogic.isValidSlabId), but a default of ★1 keeps the
+--- price finite instead of erroring inside a remote handler.
+local function starsFor(slabId: string): number
+	local row, col = CityLogic.parseSlabId(slabId)
+	if row == nil or col == nil then
+		return 1
+	end
+	local district = CityLogic.districtData(CityLogic.districtForBlock(row, col))
+	if district == nil then
+		return 1
+	end
+	return district.stars
+end
+
+--- R13 tier owned on one track. Explicit branches on purpose: the §5 `upgrades` table is a fixed
+--- shape, so a string index would not type-check under --!strict (and a client key never gets here).
+local function tierOf(record: BusinessRecord, track: string): number
+	if track == "supplier" then
+		return record.upgrades.supplier
+	elseif track == "utilities" then
+		return record.upgrades.utilities
+	elseif track == "training" then
+		return record.upgrades.training
+	end
+	return 0
+end
+
+local function setTier(record: BusinessRecord, track: string, tier: number): ()
+	if track == "supplier" then
+		record.upgrades.supplier = tier
+	elseif track == "utilities" then
+		record.upgrades.utilities = tier
+	elseif track == "training" then
+		record.upgrades.training = tier
+	end
+end
+
 --- A fresh BusinessRecord exactly as design/GAME_SPEC.md §5 types it. Build-time defaults:
 --- suggested price (mult 1), auto-stock on, quality tier 1, tier-0 upgrades, no manager.
+---
+--- §5 schema note (per-instance economics, ADR-002): a record also carries `charm` and `upkeepQuirk`,
+--- derived from (archetypeId, slabId) by BusinessLogic.economicsFor and stamped once here. Both are
+--- optional in the §5 `BusinessRecord` type (a save written before the feature has no such keys) and
+--- every reader heals the absence, so an old profile trades exactly like the same business placed
+--- today instead of breaking.
 local function newRecord(slabId: string, archetypeId: string, staffSlots: number): BusinessRecord
-	return {
+	local record: BusinessRecord = {
 		slabId = slabId,
 		archetype = archetypeId,
 		priceMult = 1,
@@ -134,6 +360,10 @@ local function newRecord(slabId: string, archetypeId: string, staffSlots: number
 		decliningDays = 0,
 		ledger = {},
 	}
+	-- Deterministic, never re-rolled: the same slab rebuilt by the same archetype trades identically,
+	-- and two slabs can never be economic twins by accident (the block lattice guarantees it).
+	BusinessLogic.stampEconomics(record, archetypeId, slabId)
+	return record
 end
 
 --- Drop the decorative filler building the purchased slab started with (WorldGenPlan "Filler_*",
@@ -147,6 +377,39 @@ local function clearFiller(slabId: string): ()
 	if not cleared then
 		warn(`[BusinessSystem] filler on {slabId} not cleared: {err}`)
 	end
+end
+
+--- Keep the stored permit chain consistent with `permits` (R4 / ADR-006). A slot that has already
+--- been BOUGHT must not still read as "pending": QA `Permits.set` writes `permits` directly, so a
+--- chain that is not healed would show five unearned rungs and read as a broken gate (round-03
+--- critic: "Permits.set 5 still does not claim the Hotel slot").
+---
+--- Two guards keep the heal honest:
+---   * only slots BELOW `permits` are patched (a bought rung), never the business standing on
+---     `permits` — that one gates the next claim and keeps its real streak so a loss day reads ✗;
+---   * only businesses with an EMPTY ledger are patched. A business that has settled even once has
+---     a real history, and overwriting its streak would make a loss day (streak 0) read as earned at
+---     the next join — the HUD would lie about the gate (ADR-007).
+--- Per-slot judgement is pure (BusinessLogic.claimedSlotStreak); the loop is here because the
+--- records belong to the profile (§5).
+local function healPermitChain(data: ProfileData): number
+	local changed = 0
+	for index, record in data.businesses do
+		if #record.ledger == 0 then
+			local patched = BusinessLogic.claimedSlotStreak(index, record.streak, data.permits)
+			if patched ~= nil then
+				record.streak = patched
+				changed += 1
+			end
+		end
+	end
+	if changed > 0 then
+		print(
+			`[BusinessSystem] permit chain healed: {changed} claimed slot(s) marked profitable at `
+				.. `permits {data.permits} (R4/ADR-006)`
+		)
+	end
+	return changed
 end
 
 local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unknown): ()
@@ -182,6 +445,10 @@ local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unkn
 		return
 	end
 
+	-- A QA/grant path may have moved `permits` on its own: heal the claimed rungs before the gate
+	-- reads them, so a slot that was already bought can never block its own placement.
+	healPermitChain(data)
+
 	-- Real server-side facts, not client claims: registry + profile both must say "mine", and
 	-- the slab must be free in both places (one business per slab, R3).
 	local slabOwned = CityStore.ownerOf(id) == player.UserId and data.slabs[id] == true
@@ -196,6 +463,9 @@ local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unkn
 		archetypeUnlocked = archetypeUnlocked,
 		buildCost = archetype.buildCost,
 		businessesCount = #data.businesses,
+		-- LTY-22 defense in depth: the layout owns the answer, and a profile healed from an older
+		-- save must not be the one path that builds inside the central park.
+		parkBlock = CityLogic.isParkSlab(id),
 	})
 	if not ok then
 		denyPlace(player, reason or "invalid", id)
@@ -209,9 +479,18 @@ local function onPlaceRequest(player: Player, slabId: unknown, archetypeId: unkn
 
 	-- LTY-23: draw the building the new record describes. Visuals are cosmetic, so a failure is
 	-- logged and never blocks (or rolls back) a placement that has already charged the player.
-	local drawn, drawErr = pcall(BuildingsSystem.placeBusiness, id, record)
-	if not drawn then
-		warn(`[BusinessSystem] building for {id} not drawn: {drawErr}`)
+	local drawn, modelOrErr = pcall(BuildingsSystem.placeBusiness, id, record)
+	if drawn then
+		local model = modelOrErr :: Model?
+		if model ~= nil then
+			-- QA affordance, next to BuildingsSystem's `identityMarker` / `identityAccent` stamps: the two
+			-- per-instance modifiers are readable straight off `Biz_<slabId>` in Explorer, so a playtest can
+			-- prove two bakeries trade differently WITHOUT reading the profile (ADR-002 uniqueness).
+			model:SetAttribute("charm", record.charm)
+			model:SetAttribute("upkeepQuirk", record.upkeepQuirk)
+		end
+	else
+		warn(`[BusinessSystem] building for {id} not drawn: {modelOrErr}`)
 	end
 
 	-- The real building replaces the filler that shipped with the slab, so the two never overlap.
@@ -300,36 +579,225 @@ local function onConfigRequest(
 		return
 	end
 	local id = businessId :: string
-	if type(field) ~= "string" then
+	-- LTY-22: bounded BEFORE the apply branch and before the echo in the reply. Unknown but short
+	-- fields still take the "unknown-field" path, which is the refusal the caller deserves.
+	if not Net.check.string(field, FIELD_MAX_LENGTH) then
 		denyConfig(player, "unknown-field", id, nil)
 		return
 	end
+	local fieldName = field :: string
 
 	if not configLimiter:allow(tostring(player.UserId)) then
-		denyConfig(player, "rate", id, field)
+		denyConfig(player, "rate", id, fieldName)
 		return
 	end
 
 	local data = DataSystem.waitReady(player, PROFILE_WAIT_SECONDS)
 	if data == nil then
-		denyConfig(player, "no-profile", id, field)
+		denyConfig(player, "no-profile", id, fieldName)
 		return
 	end
 
 	-- Ownership: the record must be in the CALLER's profile.
 	local record = findBusiness(data, id)
 	if record == nil then
-		denyConfig(player, "not-owned", id, field)
+		denyConfig(player, "not-owned", id, fieldName)
 		return
 	end
 
-	applyConfig(player, data, record, field, value)
+	applyConfig(player, data, record, fieldName, value)
+end
+
+--- `PermitClaimRequest(slot)` — R4 / ADR-006. The whole judgement is the pure
+--- BusinessLogic.claimPermit; this handler only fetches the server-side facts (the caller's own
+--- profile + records, never a client-claimed streak) and writes `permits` back on success.
+local function onPermitClaim(player: Player, slot: unknown): ()
+	-- 11 is a legal ARGUMENT on purpose: a claim past the cap must be refused with the cap reason
+	-- (LTY-11-AC3), not with a shape error that reads like a client bug.
+	if not Net.check.int(slot, 1, BusinessLogic.MAX_PERMITS + 1) then
+		replyClaim(player, { ok = false, reason = "slot", slot = nil })
+		return
+	end
+	local requested = slot :: number
+
+	if not permitLimiter:allow(tostring(player.UserId)) then
+		replyClaim(player, { ok = false, reason = "rate", slot = requested })
+		return
+	end
+
+	local data = DataSystem.waitReady(player, PROFILE_WAIT_SECONDS)
+	if data == nil then
+		replyClaim(player, { ok = false, reason = "no-profile", slot = requested })
+		return
+	end
+
+	healPermitChain(data)
+
+	-- The rung that proves this claim: the business standing on `requested - 1`. A missing record
+	-- (empty chain) passes streak 0, so "no business yet" and "no streak yet" refuse identically.
+	local gating = data.businesses[requested - 1]
+	local result = BusinessLogic.claimPermit({
+		permits = data.permits,
+		slot = requested,
+		streak = if gating ~= nil then gating.streak else 0,
+		slabId = if gating ~= nil then gating.slabId else nil,
+	})
+	if result.ok then
+		data.permits = result.permits
+		if result.permits == 2 then
+			analyticsFunnel(player, "PermitUnlocked2")
+		end
+	end
+
+	replyClaim(player, {
+		ok = result.ok,
+		reason = result.reason,
+		slot = requested,
+		permits = result.permits,
+		streak = result.streak,
+		required = result.required,
+		slabId = result.slabId,
+	})
+end
+
+--- The `CampaignStartRequest` body (R12 / ADR-016 / LTY-17), minus the argument-shape check and
+--- the rate limiter — the remote handler owns both. Pure guard in MarketLogic.startCampaign: price
+--- 100 x district stars, 24 h, one at a time. This function only gathers the server facts (the
+--- caller's OWN record, the slab's district stars, the shared clock) and writes the charge + the
+--- window back. A refusal leaves cash and `campaignUntil` untouched.
+---
+--- Exported on the module table so a Studio playtest can drive the EXACT server path without a
+--- client script (`require(...).startCampaign(player, "B1:S1")`) and read the reply payload back —
+--- the same reason healPermitChain is exported for QA. It is not a second code path.
+local function startCampaign(player: Player, id: string): CampaignReply
+	local data = DataSystem.waitReady(player, PROFILE_WAIT_SECONDS)
+	if data == nil then
+		return { ok = false, reason = "no-profile", slabId = id }
+	end
+
+	-- Ownership is decided by the profile: a forged slab id simply finds no record.
+	local record = findBusiness(data, id)
+	if record == nil then
+		return { ok = false, reason = "not-owned", slabId = id }
+	end
+
+	local stars = starsFor(id)
+	local result = MarketLogic.startCampaign({
+		cash = data.cash,
+		stars = stars,
+		campaignUntil = record.campaignUntil,
+		nowUnix = nowSeconds(),
+	})
+
+	if result.ok then
+		data.cash = result.cash
+		record.campaignUntil = result.campaignUntil
+		analyticsFunnel(player, "CampaignStarted")
+		print(
+			`[BusinessSystem] campaign on {id} ({stars} star district): cost {result.cost}, `
+				.. `multiplier x{result.multiplier} until {result.campaignUntil}, cash {result.cash}`
+		)
+	else
+		print(`[BusinessSystem] campaign on {id} refused: {result.reason}`)
+	end
+
+	return {
+		ok = result.ok,
+		reason = result.reason,
+		slabId = id,
+		cost = result.cost,
+		stars = stars,
+		campaignUntil = result.campaignUntil,
+		multiplier = result.multiplier,
+		runningSeconds = result.runningSeconds,
+		cash = result.cash,
+	}
+end
+
+local function onCampaignStart(player: Player, businessId: unknown): ()
+	if not Net.check.slabId(businessId) then
+		replyCampaign(player, { ok = false, reason = "bad-slab" })
+		return
+	end
+	local id = businessId :: string
+	if not campaignLimiter:allow(tostring(player.UserId)) then
+		replyCampaign(player, { ok = false, reason = "rate", slabId = id })
+		return
+	end
+	replyCampaign(player, startCampaign(player, id))
+end
+
+--- The `UpgradeBuyRequest` body (R13 / ADR-016 / LTY-18), minus the argument shape check and the
+--- rate limiter. Pure guard in BusinessLogic.buyUpgrade: unknown track, non-tier values, the tier-3
+--- cap and a short balance all refuse, and nothing is charged on a refusal. The tier comes from the
+--- SERVER record, never from the client, so a request can only ever buy exactly the next tier of a
+--- business the caller owns. Exported for the same playtest reason as `startCampaign`.
+local function buyUpgrade(player: Player, id: string, trackName: string): UpgradeReply
+	local data = DataSystem.waitReady(player, PROFILE_WAIT_SECONDS)
+	if data == nil then
+		return { ok = false, reason = "no-profile", slabId = id, track = trackName }
+	end
+
+	local record = findBusiness(data, id)
+	if record == nil then
+		return { ok = false, reason = "not-owned", slabId = id, track = trackName }
+	end
+
+	local result = BusinessLogic.buyUpgrade({
+		track = trackName,
+		tier = tierOf(record, trackName),
+		cash = data.cash,
+	})
+
+	if result.ok then
+		data.cash = result.cash
+		setTier(record, trackName, result.tier)
+		analyticsFunnel(player, "UpgradeBought")
+		print(
+			`[BusinessSystem] upgrade on {id}: {trackName} tier {result.tier} (cost {result.cost}, `
+				.. `cost factor x{result.discount}), cash {result.cash}`
+		)
+	else
+		print(`[BusinessSystem] upgrade on {id} refused: {result.reason} ({trackName})`)
+	end
+
+	return {
+		ok = result.ok,
+		reason = result.reason,
+		slabId = id,
+		track = trackName,
+		tier = result.tier,
+		cost = result.cost,
+		discount = result.discount,
+		cash = result.cash,
+	}
+end
+
+local function onUpgradeBuy(player: Player, businessId: unknown, track: unknown): ()
+	if not Net.check.slabId(businessId) then
+		replyUpgrade(player, { ok = false, reason = "bad-slab" })
+		return
+	end
+	local id = businessId :: string
+	if not Net.check.string(track, TRACK_MAX_LENGTH) then
+		replyUpgrade(player, { ok = false, reason = "track", slabId = id })
+		return
+	end
+	local trackName = track :: string
+	if not upgradeLimiter:allow(tostring(player.UserId)) then
+		replyUpgrade(player, { ok = false, reason = "rate", slabId = id, track = trackName })
+		return
+	end
+	replyUpgrade(player, buyUpgrade(player, id, trackName))
 end
 
 --- Re-index the player's saved businesses into the city on join. The profile owns the records
 --- (§5); the city index only mirrors them so settlement can see the whole city in one pass. The
 --- slab's filler is cleared here too, so a rejoin does not draw a building inside its filler.
 local function restoreBusinesses(player: Player, data: ProfileData): ()
+	-- A save that bought slots without storing the streaks (QA `Permits.set`, or a migration) is
+	-- healed before anything reads the chain, so the HUD never shows a bought slot as pending.
+	healPermitChain(data)
 	for _, record in data.businesses do
 		if data.slabs[record.slabId] == true then
 			if CityStore.ownerOf(record.slabId) == nil then
@@ -354,14 +822,32 @@ local function init(): ()
 	placeReply = Net.remote("BusinessPlaceReply")
 	configRequest = Net.remote("BusinessConfigRequest")
 	configReply = Net.remote("BusinessConfigReply")
+	permitRequest = Net.remote("PermitClaimRequest")
+	permitReply = Net.remote("PermitClaimReply")
+	campaignRequest = Net.remote("CampaignStartRequest")
+	campaignReply = Net.remote("CampaignStartReply")
+	upgradeRequest = Net.remote("UpgradeBuyRequest")
+	upgradeReply = Net.remote("UpgradeBuyReply")
 
 	local place = placeRequest
 	if place ~= nil then
-		place.OnServerEvent:Connect(onPlaceRequest)
+		place.OnServerEvent:Connect(Net.guard("BusinessPlaceRequest", onPlaceRequest))
 	end
 	local config = configRequest
 	if config ~= nil then
-		config.OnServerEvent:Connect(onConfigRequest)
+		config.OnServerEvent:Connect(Net.guard("BusinessConfigRequest", onConfigRequest))
+	end
+	local permit = permitRequest
+	if permit ~= nil then
+		permit.OnServerEvent:Connect(Net.guard("PermitClaimRequest", onPermitClaim))
+	end
+	local campaign = campaignRequest
+	if campaign ~= nil then
+		campaign.OnServerEvent:Connect(Net.guard("CampaignStartRequest", onCampaignStart))
+	end
+	local upgrade = upgradeRequest
+	if upgrade ~= nil then
+		upgrade.OnServerEvent:Connect(Net.guard("UpgradeBuyRequest", onUpgradeBuy))
 	end
 
 	local function onPlayerAdded(player: Player)
@@ -379,12 +865,18 @@ local function init(): ()
 		onPlayerAdded(player)
 	end
 
-	print("[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest)")
+	print(
+		"[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest"
+			.. " / CampaignStartRequest / UpgradeBuyRequest)"
+	)
 end
 
 local BusinessSystem: BusinessSystemModule = {
 	init = init,
 	findBusiness = findBusiness,
+	healPermitChain = healPermitChain,
+	startCampaign = startCampaign,
+	buyUpgrade = buyUpgrade,
 }
 
 return BusinessSystem

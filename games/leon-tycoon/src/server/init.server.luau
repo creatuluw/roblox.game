@@ -45,3 +45,5 @@ for _, name in ORDER do
 end
 
 print("[server] LeonTycoon boot complete")
+
+print("[sync] code state round-03b-2026-12-02")

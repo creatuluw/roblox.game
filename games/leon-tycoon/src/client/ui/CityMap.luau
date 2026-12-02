@@ -42,6 +42,7 @@ local UserInputService = game:GetService("UserInputService")
 local Game = ReplicatedStorage:WaitForChild("Game")
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local MapViewModel = require(Game:WaitForChild("MapViewModel"))
+local LeaderboardPanel = require(script.Parent.LeaderboardPanel)
 local Theme = require(script.Parent.Theme)
 
 local colours = Theme.palette()
@@ -70,6 +71,7 @@ local CARD_MIN_H = 560
 local CARD_MAX_W = 660
 local CARD_MAX_H = 820
 
+local BOARDS_CHIP_W = 84
 local KEY_TITLE_H = 22
 local KEY_ROW_H = 22
 local KEY_SWATCH = 14
@@ -478,14 +480,18 @@ function CityMap.build(deps: Deps): MapApi
 	header.Position = UDim2.fromOffset(0, 0)
 	header.Size = UDim2.new(1, 0, 0, HEADER_H)
 
+	-- The header's right side holds the "Boards" chip and the close X (LTY-20), so the two text
+	-- labels stop short of both.
+	local HEADER_TEXT_INSET = TAP + space.xl * 2 + BOARDS_CHIP_W + space.sm
+
 	local title = label(header, "Title", "City Map", text.heading, colours.ink)
 	title.Font = Enum.Font.GothamBold
 	title.Position = UDim2.fromOffset(space.xl, space.sm)
-	title.Size = UDim2.new(1, -(TAP + space.xl * 2), 0, 28)
+	title.Size = UDim2.new(1, -HEADER_TEXT_INSET, 0, 28)
 
 	local subtitle = label(header, "Subtitle", "", text.chip, colours.slate)
 	subtitle.Position = UDim2.fromOffset(space.xl, 38)
-	subtitle.Size = UDim2.new(1, -(TAP + space.xl * 2), 0, 22)
+	subtitle.Size = UDim2.new(1, -HEADER_TEXT_INSET, 0, 22)
 	subtitle.TextTruncate = Enum.TextTruncate.AtEnd
 
 	local closeButton = button(header, "Close", "X", colours.brick, TAP)
@@ -787,6 +793,19 @@ function CityMap.build(deps: Deps): MapApi
 		ownerSwatches[index] = chip
 	end
 
+	-- ── Leaderboards section (LTY-20) ────────────────────────────────────────────────────
+	-- Read-only boards INSIDE this screen: the chip in the header swaps the map board for the two
+	-- leaderboards, which read the server's LeaderboardSync snapshot and nothing else (no invented
+	-- rows). Refresh is event-driven — the server fires on join and on each settlement write.
+	local boardsPanel: LeaderboardPanel.PanelApi = LeaderboardPanel.build({
+		parent = mapSlot,
+		chipParent = header,
+	})
+	boardsPanel.chip.Size = UDim2.fromOffset(BOARDS_CHIP_W, TAP - 8)
+	boardsPanel.chip.AnchorPoint = Vector2.new(1, 0)
+	boardsPanel.chip.Position = UDim2.new(1, -(space.md + TAP + space.sm), 0, space.sm)
+	boardsPanel.chip.ZIndex = 30
+
 	-- ── Painting ─────────────────────────────────────────────────────────────────────────
 
 	local selectedId: string? = nil
@@ -893,6 +912,7 @@ function CityMap.build(deps: Deps): MapApi
 	end
 
 	local function closeMap(): ()
+		boardsPanel.close()
 		scrim.Visible = false
 		local onClose = deps.onClose
 		if onClose ~= nil then

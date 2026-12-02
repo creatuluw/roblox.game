@@ -13,11 +13,26 @@ export type Limiter = {
 	allow: (self: Limiter, key: string) -> boolean,
 }
 
+--- How often one guarded handler may log a failure, and how many it swallowed meanwhile.
+export type GuardStats = {
+	-- Total failed invocations since boot (the number a fuzz playtest reads back).
+	failures: number,
+	-- Failures that were NOT logged because the previous log was inside the window.
+	suppressed: number,
+	-- os.clock() of the last logged failure (0 before the first one).
+	lastLoggedAt: number,
+}
+
+--- A remote handler as OnServerEvent/OnServerInvoke call it: (player, ...payload) -> ().
+type Handler = (Player, ...any) -> ()
+
 type Checks = {
 	number: (value: unknown, min: number, max: number) -> boolean,
 	int: (value: unknown, min: number, max: number) -> boolean,
 	string: (value: unknown, maxLen: number) -> boolean,
 	boolean: (value: unknown) -> boolean,
+	-- Finite number of any magnitude: the shorthand the hostile-payload specs use.
+	finite: (value: unknown) -> boolean,
 	slabId: (value: unknown) -> boolean,
 	archetypeId: (value: unknown) -> boolean,
 }
@@ -27,6 +42,10 @@ type NetModule = {
 	remote: (name: string) -> RemoteEvent,
 	remoteFunction: (name: string) -> RemoteFunction,
 	limiter: (capacityPerMinute: number) -> Limiter,
+	-- Wrap a handler so a hostile payload can never become console error spam (see `guard`).
+	guard: (name: string, handler: Handler) -> Handler,
+	guardReport: (name: string) -> GuardStats,
+	GUARD_WARN_SECONDS: number,
 	check: Checks,
 }
 
@@ -177,6 +196,18 @@ local function numberInRange(value: unknown, min: number, max: number): boolean
 	return value >= min and value <= max
 end
 
+--- Any finite number (NaN and both infinities are the classic forged-payload values).
+local function isFiniteNumber(value: unknown): boolean
+	if type(value) ~= "number" then
+		return false
+	end
+	local number = value :: number
+	if number ~= number then
+		return false
+	end
+	return number ~= math.huge and number ~= -math.huge
+end
+
 --- Whole number inside [min, max]; 1.5 is rejected even when the range allows it.
 local function intInRange(value: unknown, min: number, max: number): boolean
 	if type(value) ~= "number" then
@@ -226,15 +257,81 @@ local Check: Checks = {
 	int = intInRange,
 	string = stringWithin,
 	boolean = isBoolean,
+	finite = isFiniteNumber,
 	slabId = isSlabId,
 	archetypeId = isArchetypeId,
 }
+
+-- ── Handler guard (LTY-22) ─────────────────────────────────────────────────────────────────────
+
+-- One guarded handler logs at most one failure per window; the rest are counted, not printed.
+-- A fuzzing client therefore yields ONE console line instead of thousands (AC1: "no error spam").
+local GUARD_WARN_SECONDS = 30
+
+local guardStats: { [string]: GuardStats } = {}
+
+local function statsFor(name: string): GuardStats
+	local stats = guardStats[name]
+	if stats == nil then
+		stats = { failures = 0, suppressed = 0, lastLoggedAt = 0 }
+		guardStats[name] = stats
+	end
+	return stats
+end
+
+--- Log through `warn` when the engine (or Lune) provides it, `print` otherwise: this module is
+--- loaded by the headless specs, where a hard `warn` call would be the only engine dependency.
+local function emit(message: string): ()
+	local logged = pcall(function()
+		warn(message)
+	end)
+	if not logged then
+		print(message)
+	end
+end
+
+--- Wrap a remote handler so a payload that makes it throw becomes one deduped warning instead of
+--- a stack trace per call. The handler's own validation still decides WHAT is refused; this only
+--- contains the blast radius of a bug or a forged payload that slips past it.
+local function guard(name: string, handler: Handler): Handler
+	assert(type(name) == "string" and #name > 0, "[Net] guard name must be a non-empty string")
+	local stats = statsFor(name)
+	return function(player: Player, ...: any): ()
+		-- `xpcall` (not `pcall`) because the guarded handler returns nothing: the message is captured
+		-- by the error handler, and `xpcall`'s single-boolean return keeps the typing honest.
+		local message: string? = nil
+		local ok = xpcall(handler, function(reason: unknown): ()
+			message = tostring(reason)
+		end, player, ...)
+		if ok then
+			return
+		end
+		stats.failures += 1
+		local now = os.clock()
+		if stats.lastLoggedAt ~= 0 and now - stats.lastLoggedAt < GUARD_WARN_SECONDS then
+			stats.suppressed += 1
+			return
+		end
+		stats.lastLoggedAt = now
+		local swallowed = if stats.suppressed > 0
+			then ` ({stats.suppressed} more suppressed)`
+			else ""
+		emit(`[Net] {name} handler failed: {tostring(message)}{swallowed}`)
+	end
+end
+
+local function guardReport(name: string): GuardStats
+	return table.clone(statsFor(name))
+end
 
 local Net: NetModule = {
 	REMOTES_FOLDER = REMOTES_FOLDER,
 	remote = remote,
 	remoteFunction = remoteFunction,
 	limiter = limiter,
+	guard = guard,
+	guardReport = guardReport,
+	GUARD_WARN_SECONDS = GUARD_WARN_SECONDS,
 	check = Check,
 }
 

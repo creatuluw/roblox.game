@@ -1,0 +1,57 @@
+{
+  "round": "round-03",
+  "date": "2026-12-02",
+  "playtest": "fresh playtest after restart (playtest #1 was abandoned when the Studio window minimized to black; noted in ROUND.md)",
+  "qaInvocations": {
+    "help": "LeonTycoon QA commands (18 commands, 12 legacy aliases) — SAME list as round-02; no CityLife.stats / LightingSystem.rig commands exist (checked live: unknown QA command)",
+    "Cash.grant {amount=50000}": { "ok": true, "result": 50000 },
+    "Slab.grant {blockId=\"B11\"}": { "ok": true, "result": { "slabs": 1, "alreadyOwned": false, "slabId": "B11:S11" } },
+    "Slab.grant {blockId=\"B44\"}": { "ok": false, "result": "park blocks are protected" },
+    "Slab.grant {blockId=\"B45\"}": { "ok": false, "result": "park blocks are protected" },
+    "Business.place {blockId=\"B44\", archetypeId=\"Bakery\"} (WITH free owned slab + cash)": {
+      "ok": true,
+      "result": { "slabId": "B11:S11", "archetype": "Bakery", "cost": 800, "cash": 49200 },
+      "verdict": "CLAIM 5 PARK-GUARD HALF STILL FALSE — silently places on the first free owned slab, never resolves the named park blockId, no refusal message (identical to round-02 and to playtest #1)"
+    },
+    "Permits.set {value=5}": { "ok": true, "result": 5 },
+    "Slab.grant B22/B33/B37": "B22:S11, B33:S11, B37:S11",
+    "Business.place Grocer": { "ok": true, "slabId": "B22:S11", "cost": 1000 },
+    "Business.place Cinema": { "ok": true, "slabId": "B33:S11", "cost": 4000 },
+    "Business.place Hotel (after Permits 5)": { "ok": false, "result": "placement refused: locked", "verdict": "Permits.set still does not claim the Hotel chain slot (round-02 gap, unchanged)" },
+    "Settlement.run": { "ok": true, "result": { "insolvent": 0, "day": 0, "owners": 1, "totalNet": 801, "businesses": 3 } },
+    "Clock.set 12/17/22": "all move within 5s; LightingSystem prints 'QA clock offset ... -> sun 17:00 (golden), darkness=0.50' / 'sun 22:00 (night), darkness=1.00'",
+    "Lighting reads": {
+      "day12": "ClockTime=12.00 Brightness=3.00 OutAmb=(0.659,0.612,0.549)",
+      "golden17": "ClockTime=17.00 Brightness=1.89 OutAmb=(0.530,0.449,0.387)",
+      "night22": "ClockTime=22.00 Brightness=0.90 OutAmb=(0.173,0.227,0.314)"
+    }
+  },
+  "cityLifePoolCounts": {
+    "method": "workspace descendants named Ped_/Car_/Bus_ (cosmetic rigs carry NO Humanoid — a Humanoid-based count reads 1, the player only)",
+    "bootDay": { "peds": 320, "cars": 120, "buses": 6, "source": "boot print [CityLife] 320 citizens, 120 cars, 6 buses (phase day)" },
+    "night22h": { "peds": 101, "cars": 54, "buses": 3 },
+    "nightTarget": { "peds": 96, "cars": 54 },
+    "verdict": "night staging WORKS: people 101/320 = 31.6% (claim ≈30% ✓), cars 54/120 = 45% ✓, buses 3/6 ✓; day restage after night→day also works (peds 335, cars 120)",
+    "phasePrint": "ABSENT — no '[CityLife] phase day->night: people 320->96' line anywhere in console around any Clock.set (verified by reading the full console immediately after Clock.set 22 and 12)"
+  },
+  "motionProof": {
+    "video": "logs/video/avenue-motion.mp4 (10s at avenue pose, wob-7452000250)",
+    "clientPositionSampling": {
+      "t0": "Car_105=319.1,1.5,139.0; Car_106=565.0,1.5,174.9; Car_107=346.3,1.5,139.0; Car_108=565.0,1.5,310.0; Car_109=349.0,1.5,175.3",
+      "t2": "Car_105=338.9,1.5,139.0; Car_106=565.0,1.5,194.7; Car_107=349.0,1.5,156.2; Car_108=565.0,1.5,329.8; Car_109=349.0,1.5,195.1",
+      "t4": "Car_105=349.0,1.5,148.8; Car_106=565.0,1.5,214.6; Car_107=349.0,1.5,176.0; Car_108=565.0,1.5,349.6; Car_109=349.0,1.5,203.3",
+      "verdict": "all sampled cars move ~10-20 studs per 2s (≈9.9 studs/s — matches the claimed 10 studs/s loop speed). Traffic genuinely moves."
+    }
+  },
+  "clientRuntimeFindings": {
+    "note": "Playtest #2 restarted per instruction after playtest #1 was abandoned. Judged from PLAY-mode datamodels only (Edit-mode reads declared out of scope).",
+    "clientTree": "ReplicatedStorage.Client (play-mode read) = ui/{Hud, CityMap, ManagePanel} ONLY — no init.client, no input/, no life/, no ui/SettingsPanel. Client boot ends at '[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)'; no [client] ready, [settings] mix, [input] keys, [camera] or LifeView lines follow in either playtest.",
+    "consequences": [
+      "Settings panel does not exist in the running game (PlayerGui has no SettingsButton/SettingsScrim/sliders) — the Settings UI piece is unjudgeable/failed",
+      "InputMap absent: M/P/O keys do nothing, no '[input] action=' prints, Esc does NOT close panels (verified live on the open Manage panel)",
+      "LifeView absent: CityLife remotes flood the client queue (2048→8192 dropped events across playtests)",
+      "CameraRig absent: wheel-zoom/pitch caps and the Scriptable-camera refusal are unverifiable — though screen_capture Scriptable camera poses were never disturbed by anything (no rig to fight)",
+      "ManageButton ('My Business') does not respond to clicks (Hud wires Activated only when deps.onManage is provided; the running init does not provide it). Manage panel opens ONLY via the building ProximityPrompt. The Close X button is ALSO unresponsive (verified 3 clicks at its exact AbsolutePosition); only a scrim tap closes the panel."
+    ]
+  }
+}

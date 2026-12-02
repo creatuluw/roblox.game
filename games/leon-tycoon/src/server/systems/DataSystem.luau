@@ -51,6 +51,14 @@ export type BusinessRecord = {
 	stockAuto: boolean,
 	-- 1..3
 	quality: number,
+	-- Per-instance economics (ADR-002 uniqueness, BusinessLogic.economicsFor): the spot's charm on
+	-- gross revenue (x0.950..x1.050) and the building's upkeep quirk on the cost block
+	-- (x0.970..x1.030). Derived from (archetype, slabId) at placement, immutable afterwards, and
+	-- OPTIONAL on purpose: a record saved before the feature simply has no keys, and every reader
+	-- heals it (SettlementLogic.charmFactor / BusinessLogic.economicsOf), so no template version
+	-- bump is needed — absence is legal state, not corruption.
+	charm: number?,
+	upkeepQuirk: number?,
 	-- 0..3 per track
 	upgrades: { supplier: number, utilities: number, training: number },
 	-- 0..archetype.staffSlots

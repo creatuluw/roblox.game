@@ -2,6 +2,10 @@
 -- src/client/ui/Hud.luau
 -- Pure-builder HUD for LeonTycoon v1 (GAME_SPEC §8 HUD + §9 FTUE advisor card), CORE-08 / LTY-10.
 --
+-- LTY-21 adds the second advisor line: `showAdvice(advice, seconds)` renders the next-best action
+-- (AdvisorLogic) plus the budget check under it. `showAdvisor(message, seconds)` is unchanged (one
+-- line), so every existing FTUE call site keeps working and the card still auto-sizes to fit.
+--
 -- Everything here is created from Instance code — no prefabs, no Studio-authored GUI — so the disk
 -- copy under src/client stays the single source of truth (AGENTS.md: one writer per script).
 --
@@ -82,6 +86,14 @@ export type StreakChip = {
 	muted: boolean?,
 }
 
+export type AdvisorCard = {
+	-- The next-best action, one line (AdvisorLogic.Advice.suggestion).
+	suggestion: string,
+	-- The LTY-21 budget check ("your day costs ≈ 170; you hold 700"). Optional: the FTUE strings
+	-- keep working through the same card, with no second line.
+	budget: string?,
+}
+
 export type Deps = {
 	-- Usually the ScreenGui; the HUD root frame is parented here.
 	parent: Instance,
@@ -97,6 +109,8 @@ export type HudApi = {
 	setClock: (face: ClockFace) -> (),
 	setStreaks: (chips: { StreakChip }) -> (),
 	showAdvisor: (message: string, seconds: number) -> (),
+	-- LTY-21: next-best action + budget line under it (AdvisorLogic.nextBestAction).
+	showAdvice: (advice: AdvisorCard, seconds: number) -> (),
 	hideAdvisor: () -> (),
 	destroy: () -> (),
 }
@@ -368,6 +382,41 @@ function Hud.build(deps: Deps): HudApi
 	advisorText.TextXAlignment = Enum.TextXAlignment.Left
 	advisorText.TextYAlignment = Enum.TextYAlignment.Top
 
+	-- LTY-21: the second advisor line — the budget check ("your day costs ≈ 170; you hold 700").
+	-- It sits UNDER the message in the same card (18 px, brass, left) and is hidden whenever the
+	-- card is used the old way (`showAdvisor`, one line), so the FTUE calls keep their contract.
+	-- A stack layout instead of hand-computed offsets: the card auto-sizes to whichever lines exist.
+	local advisorStack = Instance.new("Frame")
+	advisorStack.Name = "Stack"
+	advisorStack.BackgroundTransparency = 1
+	advisorStack.BorderSizePixel = 0
+	advisorStack.Position = UDim2.fromOffset(space.lg, 0)
+	advisorStack.Size = UDim2.new(1, -space.lg, 0, 0)
+	advisorStack.AutomaticSize = Enum.AutomaticSize.Y
+	advisorStack.ZIndex = 9
+	advisorStack.Parent = advisorCard
+	advisorText.Parent = advisorStack
+	advisorText.Position = UDim2.fromOffset(0, 0)
+	advisorText.Size = UDim2.fromScale(1, 0)
+	advisorText.LayoutOrder = 1
+
+	local advisorBudget = label(advisorStack, "Budget", "", text.chip, colours.brass)
+	advisorBudget.Position = UDim2.fromOffset(0, 0)
+	advisorBudget.Size = UDim2.fromScale(1, 0)
+	advisorBudget.AutomaticSize = Enum.AutomaticSize.Y
+	advisorBudget.TextWrapped = true
+	advisorBudget.TextXAlignment = Enum.TextXAlignment.Left
+	advisorBudget.TextYAlignment = Enum.TextYAlignment.Top
+	advisorBudget.Font = Enum.Font.GothamBold
+	advisorBudget.LayoutOrder = 2
+	advisorBudget.Visible = false
+
+	local stackLayout = Instance.new("UIListLayout")
+	stackLayout.FillDirection = Enum.FillDirection.Vertical
+	stackLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	stackLayout.Padding = UDim.new(0, 2)
+	stackLayout.Parent = advisorStack
+
 	local phaseColours: { [string]: Color3 } = {
 		brass = colours.brass,
 		canal = colours.canal,
@@ -444,7 +493,29 @@ function Hud.build(deps: Deps): HudApi
 		advisorToken += 1
 		local token = advisorToken
 		advisorText.Text = message
+		-- One-line contract: a caller that does not pass a budget line must not inherit the last one.
+		advisorBudget.Text = ""
+		advisorBudget.Visible = false
 		advisorCard.Visible = true
+		task.delay(seconds, function()
+			if token == advisorToken then
+				advisorCard.Visible = false
+			end
+		end)
+	end
+
+	--- Two-line advisor card (LTY-21): the next-best action on top, the budget check under it.
+	--- `budget` is optional so the FTUE strings keep working through this path too.
+	function api.showAdvice(advice: AdvisorCard, seconds: number): ()
+		advisorToken += 1
+		local token = advisorToken
+		advisorText.Text = advice.suggestion
+		advisorBudget.Text = if advice.budget ~= nil then advice.budget else ""
+		advisorBudget.Visible = advisorBudget.Text ~= ""
+		advisorCard.Visible = advice.suggestion ~= ""
+		if not advisorCard.Visible then
+			return
+		end
 		task.delay(seconds, function()
 			if token == advisorToken then
 				advisorCard.Visible = false

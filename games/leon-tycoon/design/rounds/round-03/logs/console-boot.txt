@@ -1,0 +1,54 @@
+ROUND-03 boot console (fresh playtest #2, captured within seconds of boot — DataStore 403 spam rotates the buffer ~100s, so boot lines would otherwise be evicted):
+
+[boot] DataSystem ok
+DataStoreService: StudioAccessToApisNotAllowed ... (Studio, API access disabled)
+[profilestore]: Roblox API services unavailable - data will not be saved
+[CityStore] load failed, starting with an empty city
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync, district look)
+[boot] CitySystem ok
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest)
+[boot] BusinessSystem ok
+[StaffSystem] ready (StaffRequest / StaffReply)
+[boot] StaffSystem ok
+[SettlementSystem] ready - next settlement (day 1) in 19h 13m
+[boot] SettlementSystem ok
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 18 commands; invoke "help")
+[QA] clock offset now = 0s (≈ 00:00 UTC)
+[boot] QACommands ok
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] BuildingsSystem ok
+[boot] WorldGen ok
+[CityLife] 320 citizens, 120 cars, 6 buses (phase day, 3130 B/tick)
+[boot] CityLife ok
+[LightingSystem] rig ready: Atmosphere.Density=0.3499999940395355, Bloom=0.30000001192092896/24, stars=3000
+[LightingSystem] rig instances: CityHaze (Atmosphere), CityBloom (BloomEffect), CitySky (Sky)
+[LightingSystem] Lighting.LightingStyle not available in this engine build - skipped
+[LightingSystem] Lighting.PrioritizeLightingQuality not available in this engine build - skipped
+[LightingSystem] Lighting.Technology is not script-writable on this engine build; LightingStyle=Soft + PrioritizeLightingQuality=true select the same shadow-mapped renderer. For the CORE-07 engine probe set Technology=Future on the place (Studio -> Lighting -> Technology) or via rojo $properties.
+[LightingSystem] optional knobs: LightingStyle=unavailable, PrioritizeLightingQuality=false, Technology=Studio place setting only (read/write is RobloxScriptSecurity)
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[boot] LightingSystem ok
+[PlazaSystem] plaza ready - 151 props
+[boot] PlazaSystem ok
+[analytics] step Join (1/10) player=creatuluw77:12098332566 funnel=CoreFunnel
+AnalyticsService: LogFunnelStepEvent event fired.
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[boot] AnalyticsSystem ok
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7 (Music/SFX/UI nested under Master, 0 volume corrections)
+[boot] AudioSystem ok
+[server] LeonTycoon boot complete
+[client] boot
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   (x3)
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+<END OF CLIENT BOOT — no [client] ready, no [settings] mix, no [input] keys, no [camera], no LifeView lines>
+
+CUMULATIVE WARNINGS after ~20 min of play (both playtests):
+Remote event invocation queue exhausted for ReplicatedStorage.Remotes.CityLife; did you forget to
+implement OnClientEvent? — playtest #1 reached 8192 events dropped; playtest #2 reached 2048 and
+climbing. The claimed "LifeView consumes the CityLife batch / ZERO OnClientEvent warnings" is FALSE.
+
+ABSENT from boot (claimed but not present in either playtest):
+- one-time descendant scan printing the consumer of asset 203785492 (claim 5)
+- any Technology=Future write note (claim 3 — boot text is byte-identical to round-02)
+- [CityLife] phase day->night print around Clock.set 12/17/22 (claim 6 print; restage itself works)

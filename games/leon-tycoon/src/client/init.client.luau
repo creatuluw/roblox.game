@@ -55,8 +55,12 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 
 local Net = require(Game:WaitForChild("Net"))
 local Catalog = require(Game:WaitForChild("Catalog"))
+local CityLogic = require(Game:WaitForChild("CityLogic"))
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
 local LifePlan = require(Game:WaitForChild("LifePlan"))
+local ManageViewModel = require(Game:WaitForChild("ManageViewModel"))
+-- LTY-21: the advisor's pure logic (next-best action + the §9 budget line).
+local AdvisorLogic = require(Game:WaitForChild("AdvisorLogic"))
 local Format = require(Shared:WaitForChild("format"))
 
 local uiFolder = script:WaitForChild("ui")
@@ -78,6 +82,9 @@ local CLICK_MIN_INTERVAL = 0.5
 local CLOCK_TICK_SECONDS = 5
 -- FTUE advisor card lifetime (§9: one line, then out of the way).
 local INTRO_SECONDS = 6
+-- LTY-21 advisor card: the next-best action + the budget line live a little longer (it is the
+-- line the player acts on), and it is re-armed only when the advice actually changes.
+local ADVISOR_SECONDS = 9
 
 -- Mirrors ManagePanel.BusinessView: the slice of the §5 record the client can actually know.
 type BusinessView = {
@@ -325,6 +332,114 @@ local inputMap = InputMap.build({
 	},
 })
 
+-- ── Advisor (LTY-21 / §9 FTUE step 4) ────────────────────────────────────────────────────────
+-- The card shows ONE next-best action and, under it, the budget check the AC names verbatim
+-- ("your day costs ≈ 170; you hold 700"). Both are computed by Shared/AdvisorLogic from state this
+-- client already holds — cash, its own records, the catalog row and the city map — so the advisor
+-- needs no remote and the server stays the only authority on the numbers (§4 AdvisorSystem).
+local cashKnown = false
+local lastCash = 0
+local lastAdviceKey: string? = nil
+-- The §9 welcome line owns the card for its first seconds; advice waits its turn instead of
+-- overwriting the greeting the player just read.
+local advisorReadyAt = os.clock() + INTRO_SECONDS
+
+--- §6 slab curve: the cheapest plot on the map, i.e. the cheapest thing the player can buy next.
+local function cheapestSlabPrice(): number
+	local cheapest = 0
+	for _, district in Catalog.districts do
+		if cheapest == 0 or district.slabPrice < cheapest then
+			cheapest = district.slabPrice
+		end
+	end
+	return cheapest
+end
+
+--- R12 campaign price (100 x district stars) for the first business this client knows about.
+local function campaignCost(): number
+	local slabId = businessOrder[1]
+	if slabId == nil then
+		return 0
+	end
+	local row, col = CityLogic.parseSlabId(slabId)
+	if row == nil or col == nil then
+		return 0
+	end
+	local district = CityLogic.districtData(CityLogic.districtForBlock(row, col))
+	if district == nil then
+		return 0
+	end
+	return 100 * district.stars
+end
+
+--- The panel's state shape for one record (the view-model wants the optional extras declared, and
+--- the client does not track them yet — nil is exactly what "not replicated in v1" means).
+local function advisorState(record: BusinessView): ManageViewModel.BusinessState
+	return {
+		slabId = record.slabId,
+		archetype = record.archetype,
+		priceMult = record.priceMult,
+		stockAuto = record.stockAuto,
+		quality = record.quality,
+		staff = record.staff,
+		manager = record.manager,
+		streak = record.streak,
+		decliningDays = record.decliningDays,
+	}
+end
+
+--- Ask the advisor and hand the two lines to the HUD. Silent until a payload carried cash: at
+--- boot the client knows nothing, and "you hold 0" would be a lie rather than advice.
+local function refreshAdvice(): ()
+	if not cashKnown or os.clock() < advisorReadyAt then
+		return
+	end
+	local facts: { AdvisorLogic.BusinessFact } = {}
+	for _, slabId in businessOrder do
+		local record = businesses[slabId]
+		if record ~= nil then
+			local archetype = Catalog.get(record.archetype)
+			-- The SAME day estimate the manage panel shows (ManageViewModel), so the card and the
+			-- panel can never quote two different day costs for one business.
+			local estimate = ManageViewModel.estimateDay(archetype, advisorState(record))
+			local dayCost = 0
+			local revenue = 0
+			if estimate ~= nil then
+				dayCost = estimate.stock + estimate.wages + estimate.utilities
+				revenue = estimate.revenue
+			end
+			table.insert(
+				facts,
+				AdvisorLogic.businessFact({
+					slabId = slabId,
+					name = if archetype ~= nil then archetype.name else record.archetype,
+					priceMult = record.priceMult,
+					staff = record.staff,
+					staffSlots = if archetype ~= nil then archetype.staffSlots else 0,
+					wagePerStaff = if archetype ~= nil then archetype.wagePerStaff else 0,
+					stockAuto = record.stockAuto,
+					dayCost = dayCost,
+					revenue = revenue,
+					streak = record.streak,
+				})
+			)
+		end
+	end
+
+	local advice = AdvisorLogic.nextBestAction({ cash = lastCash, businesses = facts }, {
+		nextSlabPrice = cheapestSlabPrice(),
+		campaignCost = campaignCost(),
+	})
+	-- Only re-arm the card when the advice changed: a player browsing the map must not see the same
+	-- line pop back every time a reply refreshes the chips.
+	local key = `{advice.id}|{advice.suggestion}|{advice.budget}`
+	if key == lastAdviceKey then
+		return
+	end
+	lastAdviceKey = key
+	hud.showAdvice({ suggestion = advice.suggestion, budget = advice.budget }, ADVISOR_SECONDS)
+end
+
 --- Rebuild the top-left chips from the locally known businesses (§8: ✓/✗ glyphs, no colour-only).
 local function refreshChips(): ()
 	local chips: { Hud.StreakChip } = {}
@@ -339,6 +454,8 @@ local function refreshChips(): ()
 	end
 	-- Permits chip from §8: omitted in v1 — no payload carries the permit count (gap 3 above).
 	hud.setStreaks(chips)
+	-- LTY-21: a config/staff/placement reply changes what is worth doing next.
+	refreshAdvice()
 end
 
 -- Boot the streak stack's empty state ("No business yet") instead of an invisible blank column:
@@ -348,7 +465,11 @@ refreshChips()
 local function setCashFrom(payload: Payload): ()
 	local amount = payloadNumber(payload, "cash")
 	if amount ~= nil then
+		-- LTY-21: the advisor's budget line is a function of cash, so keep the last known balance.
+		lastCash = amount
+		cashKnown = true
 		hud.setCash(amount)
+		refreshAdvice()
 	end
 end
 
@@ -613,6 +734,9 @@ local function onCharacterAdded(_character: Model): ()
 	end
 	introShown = true
 	hud.showAdvisor("Welcome to LeonTycoon \u{2014} your first shop is waiting", INTRO_SECONDS)
+	-- LTY-21: once the greeting has had its 6 s, the card becomes the advisor (next-best action +
+	-- budget line). Both share one card, so the handover is a re-text, not a second popup.
+	task.delay(INTRO_SECONDS, refreshAdvice)
 end
 
 player.CharacterAdded:Connect(onCharacterAdded)

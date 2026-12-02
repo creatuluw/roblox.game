@@ -1,0 +1,122 @@
+ROUND-03 vision reports (zai vision, judge-blind where A/B applies; direct image attachments are
+stripped in this session so all judging runs through the zai MCP route, as in round-02).
+
+=== after-aerial-45deg.jpg (day 12, pos 636,420,508 → 336,0,208) ===
+- Checkerboard: STILL monotone. "Rooftops read as a near-uniform set of small, flat, white-to-light-gray
+  boxes... no convincing variety in roof materials or colors, no parapets, AC units, chimneys, water
+  tanks, or varied footprints/rotations." Ground varies (lavender vs tan), buildings do not.
+- Landmarks: "Exactly one structure clearly breaks the roofline... no clock face with hands is
+  discernible." (A Big-Ben-style tower IS visible from the street-level avenue pose, so at least
+  one clock tower exists somewhere in the world — but it is not on this aerial's skyline and the
+  face does not resolve at any judged distance.)
+- Horizon: "The city sits on a featureless teal plane... no distant hills, tree lines, or horizon
+  features... unmistakably a floating diorama." The claimed horizon ring/hills are NOT in frame.
+- Canal: present but "no shoreline rim — no seawall, promenade, edging blocks, docks... a bare flat
+  teal rectangle whose color nearly matches the surrounding void."
+- Overall: "reads as a schematic board/diagram... a board of tiles."
+
+=== after-street-avenue-a.jpg (day 12, round-02 p1 pose) ===
+- Facades: "essentially unarticulated boxes: no doors, no shopfront glazing, no awnings, no fascia
+  boards, no signage... flat rectangles that read as painted-on window outlines... completely blank"
+  (background rows). Claim 2 (full facades at low heights) NOT visible on this row.
+- Signs: ZERO readable in-world text ("I can find no legible sign text anywhere in the 3D world").
+  Claim "at 25 studs ≥3 signs must be transcribable" FAIL.
+- Two-band walls: not visible on this row ("no two-band brick-lower/plaster-upper treatment").
+- Life: ~9-10 cars on roads, ~12-14 pedestrians — DENSITY CLAIM HOLDS here (best street yet).
+- Pavement: "bright magenta/pink strip running along the left side of the main avenue and a
+  violet/purple strip beside it... distinctly 'game-bright'". Saturation clash persists.
+- Silhouettes: "Big Ben–style clock tower far right and a silo-like tower center-back... smoke
+  plumes" — background skyline variety exists here (contradicts the aerial's single-tower read;
+  the aerial simply doesn't include them in frame or they read too thin).
+
+=== after-street-business-row.jpg (day 12, round-02 p2 pose) ===
+- Shops: partial fronts (center shop: door + green trim + yellow fascia band + green window band;
+  dark tower: yellow fascia strips; a green storefront window mid-distance). "Sign text: none is
+  readable anywhere. The yellow fascia strips are blank bars."
+- Blank walls: "~6–7 blank or near-blank walls facing the street... rear elevations of a second
+  building row facing away from their 'true' frontage." Claim 2's facing fix does NOT cover this row.
+- Height jitter: "essentially uniform... no ±40% jitter between neighbors — just one outlier."
+- Life: 1 car, 2 pedestrians — sparse (round-02 gap persists at this pose).
+- Ground: "glowing hot-pink/magenta tiles... the most saturated elements in the scene" (owner
+  carpets near the placed businesses, correct per design, but they still read as zone-overlay).
+
+=== after-street-bakery-corner.jpg (day 12, round-02 p3 pose) ===
+- The bakery corner building is the most finished element in the game: wooden double door, glazed
+  display panels, rust-red fascia band under the first-floor window, "gray brick/blockwork band
+  (visible masonry coursing) below smooth light-gray plaster... string-courses at floor lines.
+  Windows are recessed into reveals with dark frames... projecting sills/ledges."
+- BUT: the navy sign plate beside the door is BLANK — no label text anywhere.
+- Life: 1-2 cars, 3-4 peds. Magenta plot glow still covers the entire plot + sidewalk.
+
+=== after-plaza.jpg (day 12) ===
+- Advisor kiosk: still NOT identifiable by label. "No sign reading 'ADVISOR' anywhere." A kiosk/
+  stand exists (left) with a header ending "...OF SALE"; a second structure behind the big board.
+- Leaderboard: the right board IS populated ("10–12 rows of small yellow text entries") but
+  unreadable at this distance; left kiosk panels remain blank/faint.
+- Props: ~6 benches, ~7 lamps, ~7-8 planters, 4 signs; NPCs loitering (2-3). "PLAZA MAYOR" crisp.
+
+=== after-golden-17h.jpg (17:00) ===
+- "Reads as plain dusk/gray dimming — NOT golden hour... no warm orange or gold sunlight anywhere.
+  The sun disc itself renders as a bright white orb."
+- Shadows: "short... sit essentially directly beneath the foliage spheres... fail the ≥2× test
+  decisively."
+- "No warm cast on the directional lighting... neutral-to-slightly-cool." Claim 3's golden bucket
+  (≈255,190,130 tones, shadows ≥2× noon) is NOT VISIBLE in the rendered frame.
+
+=== after-night-22h-street.jpg (22:00) ===
+- Readability: genuinely good. "Lawn areas: readable... dark green, boundaries legible. Mid-ground
+  trees read fully... foreground trees crush internally but silhouette edges remain readable."
+  Round-02's "canopies crush to black" is FIXED (claim 3 night-ambient raise verified in pixels).
+- Lit windows: yes (teal + pink + green). Lamp glows: yes (warm pool mid-frame). Star field: NOT
+  visible in this frame ("flat, uniform dark navy").
+- Street-name text on the road: present but small ("small white text, lower-left").
+
+=== after-night-22h-plaza.jpg (22:00) ===
+- Lamps: 9 lamp posts with bright self-illuminated globes, but "none of them produce a visible glow
+  pool — no radial light circles on the white terrace, the grass, or the roads." The lamps do not
+  light the plaza; scene is lit by ambient. (Round-02 gap 3, still open.)
+- Boards visible, unreadable; PLAZA MAYOR crisp; kiosk structure present, label not legible.
+
+=== after-ui-hud.jpg ===
+- Cash chip: "CASH / $ 44.2K" ✓. Clock chip: "☀ DAY / next settlement in" — text CUT after "in";
+  NO countdown value; "reads as an unfinished/truncated string". No mojibake glyphs anywhere.
+  Claim "countdown present ('next settlement in Hh Mm') or the honest fallback" FAIL (the honest
+  fallback '--h --m' from the disk code does not render in the running client).
+- Minimap: colored tile grid present; "no visible legend or key" in the HUD minimap.
+- Buttons: Map + My Business only. "My Business" button does not respond (see qa-state.json).
+
+=== after-ui-manage.jpg (Grocer, opened via door prompt) ===
+- Header: "Grocer / B22:S11 · trades day · streak 0" ✓. Price row: "$6.00, mult 1.00 of suggested
+  $6" with − / + ✓. Staff: "3 / 3" with − / + ✓ (sub-line "no business synced yet"). Manager
+  toggle: "Manager: OFF" ✓. Auto-stock: ON (teal) ✓. Quality row: "Q1 → Upgrade Q2 — $2.50K" ✓.
+- Ledger: "7-day ledger syncs at settlement" + "no ledger remote in v1" — the 7-day ledger table
+  DOES NOT RENDER (stub). Claim "7-day ledger table renders" FAIL.
+- Bottom ~40% of the card is empty beige space.
+- The Close ✕ button is unresponsive (3 precise clicks at its AbsolutePosition center failed;
+  only a scrim tap closes). ManageButton in the HUD is also dead (deps.onManage never provided).
+
+=== after-ui-map.jpg (CityMap) ===
+- "City Map" header, subtitle "8 x 6 blocks - colour = district stars". Grid 8×6 = 48 tiles,
+  color-coded to a legend: teal ★1, orange ★2, green ★3, purple ★4, red ★5 — saturated owner
+  colors + color-key legend claim VERIFIED in pixels. White dot markers on owned/flagged tiles.
+- Right ~45% of the dialog is blank cream space (dead area). Blocks clickable: not verifiable from
+  a still (not judged).
+- (First manage capture accidentally recorded this panel with both scrims stacked — evidence that
+  the two scrims stack instead of exclusive-opening; second capture replaced the shot.)
+
+=== BLIND A/B transcripts (X/Y neutral) — full text in session, condensed in ROUND.md ===
+p1_X (ref mt_09): 4/10 — flat tiling, no cast shadows, zero pedestrians, garish red UI bands.
+p1_Y (ours avenue-a): 3/10 — untextured boxes, no shadows, flat green planes; BEST element is life
+  (a dozen pedestrians + multiple cars); "no material depth, no facade storytelling, no lighting craft".
+p2_X (ours business-row): 3/10 — "featureless white extruded boxes... zero readable text... hot
+  magenta clashes violently... one tiny yellow car... two voxel pedestrians".
+p2_Y (ref mt_10): 3/10 — "no dynamic shadows... zero pedestrians... the only readable text is the
+  repeated MARVIN GARDENS band". Tie, edge to ref for the readable band.
+p3_X (ours bakery-corner): 3/10 — "windows... no frames... magenta plot highlight bleeds... two
+  token pedestrians... four-lane roads completely empty" (hmm — judge missed the corner building's
+  quality here; harsher than the single-shot analysis above; kept blind).
+p3_Y (ref mt_11): 2/10 — "sign text KENTUCKY/HARALD BOOK STORE is readable but blocky... zero
+  shadows... three or four vehicles, two or three blobs". OURS wins.
+p4_X (ref mt_12): 3/10 — "duplicated extruded prisms... dead-flat gray ribbons... sterile".
+p4_Y (ours aerial): 2/10 — "featureless planes with no AC units, vents, parapets... roads to
+  nowhere... 90% dead space". REF wins (flip vs round-02).

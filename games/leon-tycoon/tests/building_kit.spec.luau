@@ -26,6 +26,19 @@
 --
 -- Runs headless via `lune run tools/test.luau leon-tycoon`. The engine half
 -- (src/server/systems/BuildingsSystem.luau) needs Instances, so it is a Studio playtest.
+--
+-- Round-03 (archetype visual identity + guaranteed uniqueness, the user requirement that extends
+-- LTY-23) pins, on top of all of the above:
+--   * Catalog.identity() — 18 ids (12 game archetypes + 6 ambience ids), each with a §7 palette
+--     accent, a signature marker, a ground style and a roof family. No two share an accent+marker
+--     pair, and inside one accent family the marks differ, so two archetypes are never confusable.
+--   * the drawn plan carries that identity: a "FasciaBand" in the EXACT accent colour and one small
+--     signature mark (<= 1.2 studs, brass-framed, centered above the fascia, under the Neon board).
+--   * the six marks draw six different silhouettes; every id sharing a mark draws the same one.
+--   * identity is CONSTANT per archetype across slabs, while height / hue / door position vary.
+--   * uniqueness across the real 2,352-slab layout: zero identical plans for 4 archetypes spanning
+--     the §7 height band, plus diversity floors (>= 8 half-stud heights where the band allows it,
+--     >= 5 ground-floor arrangements city-wide).
 
 type Rgb = { r: number, g: number, b: number }
 
@@ -48,6 +61,8 @@ type PartSpec = {
 	material: string,
 	tags: { string },
 	yaw: number?,
+	shape: string?,
+	roll: number?,
 	label: LabelSpec?,
 }
 
@@ -61,6 +76,8 @@ type PlanMeta = {
 	yaw: number,
 	bladeSign: boolean,
 	doorOffset: number,
+	marker: string,
+	identityAccent: Rgb,
 }
 
 type Plan = {
@@ -1264,6 +1281,501 @@ return function(t, m)
 		for _, id in { "B11:S11", "B12:S34", "B68:S77", "B45:S23" } do
 			local value = BuildingKit.hashId(id)
 			assert(value >= 0 and value < 100000, `hash("{id}") is {value}, outside 0..99999`)
+		end
+	end)
+
+	-- ── Identity: the constant layer (LTY-23 extension) ──────────────────────────────────────────
+	-- The user requirement: "each archetype has its OWN appearance, and every built instance from it is
+	-- unique — no two bakeries are the same", plus "each archetype shows visual properties players can
+	-- interpret and learn". The identity layer below is what stays CONSTANT (accent band + signature
+	-- mark); the seeded layer is what varies. They are pinned separately so neither can eat the other.
+
+	-- The GAME_SPEC §7 / ADR-014 palette the identity accents must come from.
+	local PALETTE_KEYS: { [string]: string } = {
+		["181:72:47"] = "#B5482F brick",
+		["242:232:213"] = "#F2E8D5 cream",
+		["74:85:104"] = "#4A5568 slate",
+		["46:139:139"] = "#2E8B8B canal teal",
+		["90:143:76"] = "#5A8F4C park green",
+		["217:164:65"] = "#D9A441 brass",
+	}
+
+	local function colorKey(color: Rgb): string
+		return `{color.r}:{color.g}:{color.b}`
+	end
+
+	--- The catalog's palette export has to be the same six §7 colours the identity table is pinned
+	--- against above, so nobody can add a shade the art direction does not name.
+	local function pinPalette(): ()
+		for _, color in Catalog.palette do
+			assert(
+				PALETTE_KEYS[colorKey(color)] ~= nil,
+				`Catalog.palette has {colorKey(color)}, which is not a pinned §7 colour`
+			)
+		end
+	end
+
+	--- The bounding box of a set of parts (the identity mark is up to four pieces: a ring is four bars,
+	--- a wedge three steps), as centre + full size, so a spec can measure "one small mark" without
+	--- hard-coding how each silhouette is built. `roll` is honoured: a raked bar occupies the box its
+	--- rotation sweeps, which is what a player actually sees from the street.
+	local function boxOf(parts: { PartSpec }): (number, number, number, number, number)
+		assert(#parts > 0, "no parts to measure")
+		local minX, maxX, minY, maxY, minZ, maxZ =
+			math.huge, -math.huge, math.huge, -math.huge, math.huge, -math.huge
+		for _, part in parts do
+			local radians = math.rad(part.roll or 0)
+			local cos, sin = math.abs(math.cos(radians)), math.abs(math.sin(radians))
+			local halfX = (part.sx * cos + part.sy * sin) / 2
+			local halfY = (part.sx * sin + part.sy * cos) / 2
+			minX = math.min(minX, part.x - halfX)
+			maxX = math.max(maxX, part.x + halfX)
+			minY = math.min(minY, part.y - halfY)
+			maxY = math.max(maxY, part.y + halfY)
+			minZ = math.min(minZ, part.z - part.sz / 2)
+			maxZ = math.max(maxZ, part.z + part.sz / 2)
+		end
+		return (minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2, maxX - minX, maxY - minY
+	end
+
+	--- One archetype on one slab, for ids that may be ambience-only (no Catalog row: Florist,
+	--- Barbershop, Deli, Fishmonger, Tailor, Pottery are design ids WorldGenPlan places, not businesses
+	--- a player can build).
+	local function planAny(id: string, slabId: string, stars: number): Plan
+		local row = Catalog.get(id)
+		if row ~= nil then
+			return BuildingKit.plan(row, slabId, stars)
+		end
+		local identity = BuildingKit.identityFor(id)
+		local window = if identity.tone == "night" then "night" else "day"
+		return BuildingKit.plan(
+			{ id = id, name = string.upper(id), window = window },
+			slabId,
+			stars
+		)
+	end
+
+	--- What a mark LOOKS like: which pieces, which shapes, how far they are raked. Two archetypes
+	--- sharing a marker must draw the identical silhouette; two different markers must never collide.
+	local function markSilhouette(plan: Plan): string
+		local pieces: { string } = {}
+		for _, part in partsTagged(plan, "Marker") do
+			table.insert(
+				pieces,
+				`{part.name}/{part.shape or "Block"}/{part.roll or 0}/{part.sx}/{part.sy}`
+			)
+		end
+		table.sort(pieces)
+		return table.concat(pieces, "|")
+	end
+
+	t:test("all 18 archetype + ambience ids carry a distinct, learnable identity", function()
+		pinPalette()
+		local ids = Catalog.identityIds()
+		assert(#ids == 18, `the identity table has {#ids} ids, the requirement is 18`)
+
+		-- The 12 game archetypes are all there, and so are the 6 ambience ids WorldGenPlan uses.
+		local listed: { [string]: boolean } = {}
+		for _, id in ids do
+			local identity = Catalog.identity(id)
+			assert(identity ~= nil, `identity id "{id}" has no record`)
+			assert(not listed[id], `identity id "{id}" is listed twice`)
+			listed[id] = true
+		end
+		for _, id in allIds() do
+			assert(listed[id], `game archetype "{id}" has no identity`)
+		end
+		for _, id in AMBIENCE_IDS do
+			assert(listed[id], `ambience id "{id}" has no identity`)
+		end
+
+		local combos: { [string]: string } = {}
+		local markers: { [string]: boolean } = {}
+		local perAccent: { [string]: { [string]: string } } = {}
+		local kitMarkers: { [string]: boolean } = {}
+		for _, marker in BuildingKit.MARKERS do
+			kitMarkers[marker] = true
+		end
+
+		for _, id in ids do
+			local identity = Catalog.identity(id)
+			assert(identity ~= nil, `"{id}" lost its identity`)
+			local accentName = PALETTE_KEYS[colorKey(identity.accent)]
+			assert(
+				accentName ~= nil,
+				`"{id}" accent {colorKey(identity.accent)} is not a §7 palette colour`
+			)
+			assert(
+				kitMarkers[identity.marker] == true,
+				`"{id}" marker "{identity.marker}" is not a kit mark`
+			)
+			markers[identity.marker] = true
+
+			local combo = `{colorKey(identity.accent)}/{identity.marker}`
+			local twin = combos[combo]
+			assert(twin == nil, `"{id}" and "{tostring(twin)}" share the identity {combo}`)
+			combos[combo] = id
+
+			-- Inside one accent family the marks must differ, or two shops of that colour are confusable
+			-- at a glance: the accent is the family, the mark names the shop.
+			local family = perAccent[colorKey(identity.accent)]
+			if family == nil then
+				family = {}
+				perAccent[colorKey(identity.accent)] = family
+			end
+			local clash = family[identity.marker]
+			assert(
+				clash == nil,
+				`"{id}" and "{tostring(clash)}" are both {accentName} with a {identity.marker} mark`
+			)
+			family[identity.marker] = id
+
+			-- The kit's own copy of the table (it stays require-free) has to agree, field by field.
+			local kit = BuildingKit.identityFor(id)
+			assert(
+				kit.marker == identity.marker,
+				`"{id}": kit marker "{kit.marker}" != "{identity.marker}"`
+			)
+			assert(
+				colorKey(kit.accent) == colorKey(identity.accent),
+				`"{id}": kit accent {colorKey(kit.accent)} != {colorKey(identity.accent)}`
+			)
+			assert(
+				kit.ground == identity.groundStyle,
+				`"{id}": kit ground "{kit.ground}" != "{identity.groundStyle}"`
+			)
+			assert(
+				kit.roofShape == identity.roofFamily,
+				`"{id}": kit roof "{kit.roofShape}" != "{identity.roofFamily}"`
+			)
+		end
+
+		-- All six silhouettes are in use, so no mark reads as "the generic one".
+		for _, marker in BuildingKit.MARKERS do
+			assert(markers[marker] == true, `no archetype uses the "{marker}" mark`)
+		end
+	end)
+
+	t:test(
+		"every drawn building carries its identity: accent band + mark above the fascia",
+		function()
+			for _, id in Catalog.identityIds() do
+				local identity = Catalog.identity(id)
+				assert(identity ~= nil, `"{id}" lost its identity`)
+				-- planFor anchors on the origin (the world builder re-anchors it), so "centered" is x == 0.
+				local plan = BuildingKit.planFor(id, 424242, { maxStuds = 24 })
+				local board = partNamed(plan, "FasciaBoard")
+				assert(board ~= nil, `{id} has no fascia board`)
+				local boardTop = board.y + board.sy / 2
+
+				-- 1. The accent band: the constant colour cue, in the EXACT palette colour (never jittered).
+				local band = partNamed(plan, "FasciaBand")
+				assert(band ~= nil, `{id} has no identity accent band`)
+				assert(
+					colorKey(band.color) == colorKey(identity.accent),
+					`{id} band is {colorKey(band.color)}, identity accent is {colorKey(
+						identity.accent
+					)}`
+				)
+				assert(hasTag(band, "Identity"), `{id} accent band is not tagged Identity`)
+				assert(band.sx >= 5, `{id} accent band is only {band.sx} studs wide`)
+				assert(band.sy <= 0.3, `{id} accent band is {band.sy} studs tall - not a band`)
+				assert(
+					band.y - band.sy / 2 >= boardTop - 0.001,
+					`{id} accent band is not capped on the fascia board`
+				)
+
+				-- 2. The signature mark: one small emblem, centered over the fascia, on the street face.
+				local markerParts = partsTagged(plan, "Marker")
+				assert(#markerParts > 0, `{id} draws no identity marker`)
+				assert(
+					#markerParts <= 5,
+					`{id} draws {#markerParts} marker parts - that is not one mark`
+				)
+				assert(partNamed(plan, "MarkerCore") ~= nil, `{id} marker has no core part`)
+				local frame = partNamed(plan, "MarkerFrame")
+				assert(frame ~= nil, `{id} marker has no brass frame`)
+				assert(
+					frame.material == "Metal",
+					`{id} marker frame is {frame.material}, not brass metal`
+				)
+				assert(
+					isRgb(frame.color, PALETTE_BRASS.r, PALETTE_BRASS.g, PALETTE_BRASS.b),
+					`{id} marker frame is not brass #D9A441`
+				)
+
+				local centerX, centerY, centerZmark, width, height = boxOf(markerParts)
+				assert(
+					math.abs(centerX) < 1e-6,
+					`{id} marker is {centerX} studs off the facade centre line`
+				)
+				assert(
+					width <= BuildingKit.MARKER_MAX + 1e-6,
+					`{id} marker is {width} studs wide - over the {BuildingKit.MARKER_MAX} cap`
+				)
+				assert(
+					height <= BuildingKit.MARKER_MAX + 1e-6,
+					`{id} marker is {height} studs tall - over the {BuildingKit.MARKER_MAX} cap`
+				)
+				assert(height >= 0.4, `{id} marker is only {height} studs tall - too small to read`)
+				assert(
+					centerY - height / 2 >= boardTop - 1e-6,
+					`{id} marker sits on the fascia board instead of above it`
+				)
+				local sign = partNamed(plan, "Sign")
+				assert(sign ~= nil, `{id} has no Neon sign`)
+				assert(
+					centerY + height / 2 <= sign.y - sign.sy / 2 + 1e-6,
+					`{id} marker reaches into the Neon board`
+				)
+				assert(centerZmark > 0, `{id} marker is not on the street face`)
+				for _, part in markerParts do
+					assert(
+						hasTag(part, "Identity"),
+						`{id} marker part "{part.name}" is not tagged Identity`
+					)
+					assert(part.material ~= "Neon", `{id} marker "{part.name}" is neon`)
+				end
+
+				-- 3. The plan reports the identity too, for the drawer's model attributes.
+				assert(
+					plan.meta.marker == identity.marker,
+					`{id} meta.marker disagrees with the identity`
+				)
+				assert(
+					colorKey(plan.meta.identityAccent) == colorKey(identity.accent),
+					`{id} meta.identityAccent disagrees with the identity`
+				)
+			end
+		end
+	)
+
+	t:test("the six marks draw six different silhouettes, one per archetype family", function()
+		local byMarker: { [string]: string } = {}
+		local bySilhouette: { [string]: string } = {}
+		for _, id in Catalog.identityIds() do
+			local identity = Catalog.identity(id)
+			assert(identity ~= nil, `"{id}" lost its identity`)
+			local plan = BuildingKit.planFor(id, 98765, { maxStuds = 24 })
+			local silhouette = markSilhouette(plan)
+			assert(silhouette ~= "", `{id} draws no marker parts`)
+
+			local known = byMarker[identity.marker]
+			if known == nil then
+				byMarker[identity.marker] = silhouette
+			else
+				assert(
+					known == silhouette,
+					`{id}: two "{identity.marker}" archetypes draw different marks`
+				)
+			end
+
+			local owner = bySilhouette[silhouette]
+			assert(
+				owner == nil or owner == identity.marker,
+				`"{identity.marker}" and "{tostring(owner)}" draw the same silhouette - confusable`
+			)
+			bySilhouette[silhouette] = identity.marker
+		end
+
+		local count = 0
+		for _ in byMarker do
+			count += 1
+		end
+		assert(count == #BuildingKit.MARKERS, `only {count} of the 6 marks are drawn`)
+	end)
+
+	t:test("identity is constant per archetype, variation is what changes", function()
+		local slabs = { "B11:S11", "B34:S25", "B67:S73" }
+		local varying = 0
+		for _, id in { "Bakery", "Cinema", "Hotel", "Florist" } do
+			local identity = Catalog.identity(id)
+			assert(identity ~= nil, `"{id}" lost its identity`)
+			local bands: { string } = {}
+			local marks: { string } = {}
+			local heights: { [number]: boolean } = {}
+			local walls: { string } = {}
+			for _, slabId in slabs do
+				local plan = planAny(id, slabId, 2)
+				local band = partNamed(plan, "FasciaBand")
+				assert(band ~= nil, `{id} on {slabId} has no accent band`)
+				table.insert(bands, colorKey(band.color))
+				table.insert(marks, markSilhouette(plan))
+				heights[plan.meta.height] = true
+				local body = partNamed(plan, "Body")
+				assert(body ~= nil, `{id} on {slabId} has no Body`)
+				table.insert(walls, colorKey(body.color))
+			end
+			-- The constant layer: the same colour and the same mark on every slab.
+			for index = 2, #slabs do
+				assert(
+					bands[index] == bands[1],
+					`{id} band differs between {slabs[1]} and {slabs[index]}`
+				)
+				assert(
+					marks[index] == marks[1],
+					`{id} mark differs between {slabs[1]} and {slabs[index]}`
+				)
+			end
+			assert(bands[1] == colorKey(identity.accent), `{id} band is not the identity accent`)
+
+			-- The random layer: three slabs of one archetype are not one building.
+			local distinctHeights = 0
+			for _ in heights do
+				distinctHeights += 1
+			end
+			if distinctHeights > 1 or walls[1] ~= walls[2] or walls[2] ~= walls[3] then
+				varying += 1
+			end
+		end
+		assert(varying >= 3, `only {varying} of 4 archetypes vary between instances`)
+	end)
+
+	t:test("uniqueness is guaranteed across the real 2,352-slab city layout", function()
+		local slabs: { string } = {}
+		for _, block in CityLogic.allBlockIds() do
+			for _, slab in CityLogic.slabsOfBlock(block) do
+				table.insert(slabs, slab)
+			end
+		end
+		assert(#slabs == 2352, `the city layout has {#slabs} slabs, expected 2,352`)
+
+		-- Three bands, not three shops: a low day shopfront (14 studs, 12..17.5 after the §7 floor), a
+		-- mid night venue (20) and a landmark (32). The Hotel is checked separately below: it sits AT the
+		-- §7 ceiling, so half of its jitter range collapses into 48 studs.
+		local cases: { { id: string, minHeights: number } } = {
+			{ id = "Bakery", minHeights = 8 },
+			{ id = "Bar", minHeights = 8 },
+			{ id = "Cinema", minHeights = 8 },
+			{ id = "Hotel", minHeights = 5 },
+		}
+		for _, case in cases do
+			local id = case.id
+			local firstSlab: { [string]: string } = {}
+			local distinct = 0
+			local heights: { [number]: boolean } = {}
+			local heightCount = 0
+			local arrangements: { [string]: boolean } = {}
+			local arrangementCount = 0
+			for _, slabId in slabs do
+				local plan = planFor(id, slabId, 2)
+				local signature = planSignature(plan)
+				local twin = firstSlab[signature]
+				assert(
+					twin == nil,
+					`{id}: {slabId} and {tostring(twin)} build the identical building`
+				)
+				firstSlab[signature] = slabId
+				distinct += 1
+
+				if not heights[plan.meta.height] then
+					heights[plan.meta.height] = true
+					heightCount += 1
+				end
+				-- A ground-floor arrangement is what a player reads at street level: where the door sits,
+				-- which side a kiosk counter takes, and the colour board the name is printed on.
+				local door = partNamed(plan, "Door")
+				assert(door ~= nil, `{id} on {slabId} has no door`)
+				local board = partNamed(plan, "FasciaBoard")
+				assert(board ~= nil, `{id} on {slabId} has no fascia board`)
+				local counter = partNamed(plan, "StallCounter")
+				local centerX = select(1, CityLogic.slabCenterWorld(slabId))
+				local counterX = if counter ~= nil then counter.x - centerX else 0
+				local key = `{door.x - centerX}/{counterX}/{colorKey(board.color)}`
+				if not arrangements[key] then
+					arrangements[key] = true
+					arrangementCount += 1
+				end
+			end
+			assert(distinct == #slabs, `{id}: only {distinct} of {#slabs} slabs built a building`)
+			-- Diversity, not just uniqueness: the city needs a skyline and a street, not 2,352 variants
+			-- of one height and one doorway.
+			assert(
+				heightCount >= case.minHeights,
+				`{id} only spans {heightCount} heights across the city, expected {case.minHeights}+`
+			)
+			assert(
+				arrangementCount >= 5,
+				`{id} only shows {arrangementCount} ground-floor arrangements across the city`
+			)
+		end
+	end)
+
+	t:test("neighbouring slabs never build the same shopfront (no clone rows)", function()
+		-- The requirement is literally "NO two bakeries are the same", and the case that used to fail is
+		-- the hardest one: a ROW of one archetype on consecutive slabs in one block. hashId is a byte-sum
+		-- hash, so neighbouring slabs used to differ by one and the variation picks collapsed onto the
+		-- same slices (one height, one wall shade, one door position, three clones). BuildingKit.seedFor
+		-- now avalanches the hash before the picks read it, and this test is the contract on that.
+		local function streetRead(plan: Plan): string
+			local body = partNamed(plan, "Body")
+			local door = partNamed(plan, "Door")
+			local board = partNamed(plan, "FasciaBoard")
+			assert(
+				body ~= nil and door ~= nil and board ~= nil,
+				"a street read needs body, door, board"
+			)
+			local centerX = select(1, CityLogic.slabCenterWorld(SLAB))
+			return `{plan.meta.height}/{colorKey(body.color)}/{door.x - centerX}/{plan.meta.windowPattern}/{colorKey(
+				board.color
+			)}`
+		end
+
+		for _, id in { "Bakery", "Cafe", "Hotel", "Newsstand", "Bar" } do
+			for _, block in { "B21", "B33", "B45" } do
+				local row: { string } = {}
+				local distinct: { [string]: boolean } = {}
+				local count = 0
+				for x = 1, 7 do
+					local slabId = `{block}:S{x}4`
+					local plan = planFor(id, slabId, 2)
+					local read = streetRead(plan)
+					assert(read ~= "", `{id} on {slabId} has no street read`)
+					local previous = row[#row]
+					assert(
+						previous == nil or previous ~= read,
+						`{id}: {block}:S{x - 1}4 and {slabId} are the same building`
+					)
+					table.insert(row, read)
+					if not distinct[read] then
+						distinct[read] = true
+						count += 1
+					end
+				end
+				-- Not just "different": a row of seven has to look like seven shops.
+				assert(
+					count >= 5,
+					`{id} on {block} only shows {count} different street reads in 7 slabs`
+				)
+			end
+		end
+	end)
+
+	t:test("the awning scallop wears the archetype accent tint", function()
+		for _, id in { "Bakery", "Cafe", "Diner", "Bar", "Florist", "Pottery" } do
+			local identity = Catalog.identity(id)
+			assert(identity ~= nil, `"{id}" lost its identity`)
+			local tints: { string } = {}
+			for _, slabId in { "B11:S11", "B45:S23" } do
+				local plan = planAny(id, slabId, 2)
+				local scallop = partNamed(plan, "AwningValance")
+				assert(scallop ~= nil, `{id} on {slabId} has no awning scallop`)
+				assert(hasTag(scallop, "Identity"), `{id} scallop is not tagged Identity`)
+				table.insert(tints, colorKey(scallop.color))
+				-- The tint is the accent pulled toward cream: not the raw accent, not cream itself.
+				local accent = identity.accent
+				assert(
+					scallop.color.r > accent.r
+						and scallop.color.g > accent.g
+						and scallop.color.b >= accent.b,
+					`{id} scallop {colorKey(scallop.color)} is not a tint of {colorKey(accent)}`
+				)
+				assert(
+					scallop.color.r < PALETTE_CREAM.r,
+					`{id} scallop is cream, not an accent tint`
+				)
+			end
+			assert(tints[1] == tints[2], `{id} scallop tint differs between two slabs`)
 		end
 	end)
 

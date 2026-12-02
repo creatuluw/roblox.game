@@ -1,0 +1,126 @@
+{
+  "id": "LTY-11",
+  "milestone": "M2",
+  "title": "Permit chain: slot N+1 needs 3 profitable days",
+  "description": "PermitSystem enforces R4: business N+1 unlocks only after business N posts 3 consecutive net>0 settlements; cap 10; archetype unlock gates per \u00a73; PermitClaimRequest validated.",
+  "category": "system",
+  "depends_on": [
+    "LTY-08"
+  ],
+  "skills": [
+    "roblox-game-design"
+  ],
+  "spec_refs": [
+    "\u00a74 PermitSystem",
+    "\u00a72 Rules R4"
+  ],
+  "acceptance": [
+    {
+      "id": "LTY-11-AC1",
+      "given": "business 1 with streak 2",
+      "when": "PermitClaimRequest fires for slot 2",
+      "then": "rejected; after the 3rd consecutive profitable settlement the same request succeeds and permits == 2",
+      "verify": [
+        "unit",
+        "playtest"
+      ]
+    },
+    {
+      "id": "LTY-11-AC2",
+      "given": "a streak broken by a net \u2264 0 day",
+      "when": "the ledger is inspected",
+      "then": "streak reset to 0 and the chip shows \u2717",
+      "verify": [
+        "unit"
+      ]
+    },
+    {
+      "id": "LTY-11-AC3",
+      "given": "9 owned businesses",
+      "when": "a 10th permit is claimed and an 11th attempted",
+      "then": "the 10th succeeds, the 11th is rejected with cap reason",
+      "verify": [
+        "unit"
+      ]
+    }
+  ],
+  "status": "todo",
+  "evidence": [],
+  "blocked_reason": null,
+  "notes": ""
+}
+{
+  "id": "LTY-12",
+  "milestone": "M2",
+  "title": "Declining state and quality decay",
+  "description": "3 consecutive net<0 days \u2192 declining: \u221210% effective quality per day compounding, recovered by the next net>0 day; never destroys the business.",
+  "category": "system",
+  "depends_on": [
+    "LTY-08"
+  ],
+  "skills": [
+    "roblox-game-design"
+  ],
+  "spec_refs": [
+    "\u00a72 Rules R6",
+    "\u00a74 SettlementSystem"
+  ],
+  "acceptance": [
+    {
+      "id": "LTY-12-AC1",
+      "given": "a business with 3 net<0 days",
+      "when": "the settlement completes",
+      "then": "decliningDays \u2265 3 and effective quality decays 10% compounding per further loss day, restoring on the next net>0 day; the building is never removed",
+      "verify": [
+        "unit"
+      ]
+    }
+  ],
+  "status": "todo",
+  "evidence": [],
+  "blocked_reason": null,
+  "notes": ""
+}
+{
+  "id": "LTY-13",
+  "milestone": "M2",
+  "title": "Insolvency: surrender and restart",
+  "description": "cash < 0 at two consecutive settlements \u2192 slabs relisted, businesses cleared, player restarts with the starter package; the only forced-loss event.",
+  "category": "system",
+  "depends_on": [
+    "LTY-08",
+    "LTY-05"
+  ],
+  "skills": [
+    "roblox-data",
+    "roblox-game-design"
+  ],
+  "spec_refs": [
+    "\u00a72 Rules R7"
+  ],
+  "acceptance": [
+    {
+      "id": "LTY-13-AC1",
+      "given": "cash driven to \u22121 before settlement",
+      "when": "two consecutive settlements run",
+      "then": "after the second, slabs and businesses are cleared from the city document, the player has the starter package, and cosmetics/flags survive",
+      "verify": [
+        "unit",
+        "engine"
+      ]
+    },
+    {
+      "id": "LTY-13-AC2",
+      "given": "one negative settlement then a positive cash day",
+      "when": "the next settlement runs",
+      "then": "no surrender occurs",
+      "verify": [
+        "unit"
+      ]
+    }
+  ],
+  "status": "todo",
+  "evidence": [],
+  "blocked_reason": null,
+  "notes": ""
+}

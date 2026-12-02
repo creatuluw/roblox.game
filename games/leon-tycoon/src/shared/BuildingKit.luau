@@ -29,6 +29,14 @@
 --   * Fascia        the NAME board between the shopfront head and the Neon sign: cream capitals on
 --                   a brick or brass board with brass rails, 5.6 x 1.05 studs (readable at 15..25
 --                   studs). The plan carries the text, the drawer builds the SurfaceGui.
+--   * Identity      the CONSTANT layer on top of the fascia: an accent band in the archetype's
+--                   GAME_SPEC §7 accent colour, and ONE small signature marker (<= 1.2 studs) in a
+--                   brass plate standing on that band, centered over the fascia. The marker's
+--                   SILHOUETTE (ring / cube / wedge / sphere / diamond / chevron) is the archetype's
+--                   learnable mark; the Neon sign is then mounted above it. Every instance of an
+--                   archetype wears the same band colour and the same mark — that is the recognition
+--                   contract — while the seed keeps varying height, hue, window pattern, door
+--                   position and the blade sign on top of it.
 --   * Blade         the cross-street board a block-corner shop hangs on its side wall, name on
 --                   both faces; only on intersection-adjacent slabs.
 --   * Signature     per-archetype detail: the oven chimney through the Bakery/Butcher roof, and a
@@ -41,11 +49,15 @@
 --
 -- SEEDED VARIATION (GAME_SPEC §7 "per-instance seeded variation", LTY-23 AC1): every plan derives
 -- one 0..99999 seed from (archetypeId, slabId) via hashId, and that seed drives
---   * hue jitter  ±4% per channel on walls / roof / accent,
+--   * hue jitter  ±4% per channel on walls / roof / seeded accent,
 --   * height jitter ±25% around the archetype base height, clamped to 12..48 studs,
---   * window pattern (band / pair / trio) and the sign + awning accent colour,
+--   * window pattern (band / pair / trio) and the sign + awning STRIPE accent colour,
 --   * ground-floor arrangement: where the shop door sits in the facade (left / centre / right), and
 --     which side a kiosk counter takes — so three shops of one archetype differ at street level.
+-- The IDENTITY layer above (fascia accent band + signature marker + awning scallop tint) is
+-- deliberately NOT seeded: it is what makes two instances of one archetype recognisably the same
+-- shop. tests/building_kit.spec.luau proves the two layers separately (identity constant across
+-- slabs, variation different per slab) and proves city-wide uniqueness on the real 2,352-slab grid.
 --
 -- STREET ORIENTATION (round-02 critic gap #1: "every street pose shows blank walls"): a slab
 -- touches roads on up to two block edges, so the kit no longer assumes the +Z face. facadeYaw()
@@ -121,6 +133,13 @@ export type PartSpec = {
 	-- The positions are ALREADY rotated around the slab centre (see the header), so this only turns
 	-- the part itself; 0/90/180/270 are the only values a plan produces.
 	yaw: number?,
+	-- Roblox Enum.PartType NAME ("Block" / "Ball" / "Cylinder"). Absent means a Block. Only the
+	-- identity marker asks for anything else (a sphere mark), so a drawer that ignores this field
+	-- still draws a building — it just squares off the ball.
+	shape: string?,
+	-- Rotation about the part's own Z axis in degrees, applied after `yaw` (so it stays in the
+	-- facade's plane). The diamond and chevron marks are boxes raked in that plane.
+	roll: number?,
 	-- Text the drawer paints on this part's labelled face (fascia board, blade board).
 	label: LabelSpec?,
 }
@@ -152,6 +171,11 @@ export type PlanMeta = {
 	bladeSign: boolean,
 	-- Seeded ground-floor door offset from the facade centre (-0.75 / 0 / +0.75).
 	doorOffset: number,
+	-- The archetype's CONSTANT signature mark (ring / cube / wedge / sphere / diamond / chevron).
+	-- The drawer stores it as a model attribute so QA reads it instead of parsing part names.
+	marker: string,
+	-- The archetype's constant identity accent (fascia band + marker colour, a §7 palette colour).
+	identityAccent: Rgb,
 }
 
 --- Optional arguments for planFor. Every field is optional: the world builder only passes maxStuds
@@ -211,6 +235,11 @@ local SIGN_TAG = "Sign"
 local WINDOW_TAG = "Window"
 local ACCENT_TAG = "Accent"
 local ROOF_TAG = "Roof"
+-- The constant identity layer: the fascia band, the marker's brass frame and the marker itself.
+-- Tagged separately so a QA pass (or a future cosmetics skin) can find the identity parts without
+-- parsing names.
+local IDENTITY_TAG = "Identity"
+local MARKER_TAG = "Marker"
 
 local BODY_TAGS: { string } = { BUILDING_TAG }
 local DOOR_TAGS: { string } = { BUILDING_TAG, DOOR_TAG }
@@ -219,6 +248,8 @@ local SIGN_TAGS: { string } = { BUILDING_TAG, SIGN_TAG }
 local WINDOW_TAGS: { string } = { BUILDING_TAG, WINDOW_TAG }
 local ACCENT_TAGS: { string } = { BUILDING_TAG, ACCENT_TAG }
 local ROOF_TAGS: { string } = { BUILDING_TAG, ROOF_TAG }
+local IDENTITY_TAGS: { string } = { BUILDING_TAG, ACCENT_TAG, IDENTITY_TAG }
+local MARKER_TAGS: { string } = { BUILDING_TAG, ACCENT_TAG, IDENTITY_TAG, MARKER_TAG }
 
 -- Slab top face: WorldGenPlan makes every slab 8x8x1 with its centre at y = 0.5.
 local SLAB_TOP_Y = 1
@@ -308,8 +339,9 @@ local PARAPET_THICK = 0.3
 local PARAPET_Z = 3.55
 local PARAPET_HEIGHT = 1.1
 
--- Sign: mounted above the ground floor, marquee-sized for the two big venues. The rise leaves room
--- for the fascia board (below) between the shopfront head and the Neon board.
+-- Sign: mounted above the ground floor, marquee-sized for the two big venues. Its rise is unchanged
+-- from the pre-identity kit (the first window row and the next floor's string course are already only
+-- just clear of it), so the identity mark takes its room from the FASCIA instead (see below).
 local SIGN_WIDTH = 4.2
 local SIGN_HEIGHT = 1.2
 local MARQUEE_WIDTH = 6.4
@@ -326,13 +358,46 @@ local SIGN_DEPTH = 0.24
 -- Fascia board (round-02 critic gap #3): the shop's NAME board, hung on the facade between the
 -- shopfront head and the Neon sign. >= 5.6 x 1.05 studs so the text stays readable from 15..25
 -- studs away; cream ink on a brick or brass board with a brass rail over and under it.
+--
+-- LTY-23 identity extension: the board now sits directly on the shopfront head (it used to float a
+-- stud higher), which buys the vertical space for the accent band and the signature marker above it.
+-- That stack is the CONSTANT layer: every instance of an archetype wears the same accent band and the
+-- same mark, while the seed still varies height, hue, window pattern, door position and blade sign.
 local FASCIA_WIDTH = 5.6
 local FASCIA_HEIGHT = 1.05
 local FASCIA_DEPTH = 0.28
 local FASCIA_Z = FACADE_Z + 0.14
 local FASCIA_RAIL_HEIGHT = 0.1
--- Gap between the fascia top and the underside of the Neon sign frame.
+-- Height of the fascia board's lower edge above the slab top: it now sits on the shopfront head
+-- (above the shopfront transom, which ends at 6.68, and just over the awning canopy at 6.8), which is
+-- what frees the bay the accent band and the signature mark stand in.
+local FASCIA_BOTTOM_RISE = 5.82
+-- Gap between the fascia top and the underside of the Neon sign frame (the pre-identity constant).
 local FASCIA_GAP = 0.04
+
+-- The accent band: a full-width stripe in the archetype identity colour, sitting on top of the
+-- fascia board — the constant colour cue a player learns (brick = oven trade, teal = goods...).
+local FASCIA_BAND_HEIGHT = 0.16
+local FASCIA_BAND_WIDTH = 6.2
+local FASCIA_BAND_GAP = 0.03
+local FASCIA_BAND_DEPTH = 0.2
+
+-- The signature marker: ONE mark standing on the band, centered over the fascia, inside a brass
+-- plate. Its bay is what the lowered fascia freed under the Neon sign (~0.65 studs), so it is small
+-- on purpose: an emblem, not a sculpture. MARKER_MAX is the hard cap the design allows.
+local MARKER_MAX = 1.2
+local MARKER_MIN = 0.5
+-- The mark may tuck under the Neon board's brass frame lip (it is mounted against the sign), but it
+-- never touches the board itself: the board's bottom edge is the hard ceiling for the bay.
+local MARKER_BOARD_CLEARANCE = 0.03
+-- Marker depth: the body is 7x7 inside an 8x8 slab, so only the 0.5 studs between the wall face and
+-- the slab edge are free for anything mounted proud of the facade (the budget the fascia board and
+-- the Neon sign already spend). The mark is therefore a badge: its SILHOUETTE in the facade plane
+-- carries the identity, and it never reaches past the slab edge.
+local MARKER_FRAME_LIP = 0.1
+local MARKER_FRAME_DEPTH = 0.08
+local MARKER_DEPTH = 0.4
+local MARKER_DEPTH_ON_BOARD = 0.2
 -- SurfaceGui resolution of a shop board: 50 px per stud renders a 5.6 x 1.05 stud fascia crisply
 -- (and stays inside the engine's texture limit), so the name reads from 15..25 studs away.
 local LABEL_PIXELS_PER_STUD = 50
@@ -385,6 +450,9 @@ local HEIGHTS: { [string]: number } = {
 	Florist = 14,
 	Barbershop = 14,
 	Deli = 14,
+	Fishmonger = 14,
+	Tailor = 14,
+	Pottery = 14,
 	Diner = 20,
 	Bar = 20,
 	ClothesStore = 20,
@@ -406,6 +474,9 @@ local DISPLAY_NAMES: { [string]: string } = {
 	Florist = "FLORIST",
 	Barbershop = "BARBERSHOP",
 	Deli = "DELI",
+	Fishmonger = "FISHMONGER",
+	Tailor = "TAILOR",
+	Pottery = "POTTERY",
 	Diner = "DINER",
 	Bar = "BAR",
 	ClothesStore = "CLOTHES STORE",
@@ -449,14 +520,19 @@ local FILLER_ROOF_SHAPES: { string } = { "flat", "parapet", "pitched", "mansard"
 
 local WINDOW_PATTERNS: { string } = { "band", "pair", "trio" }
 
+-- The six signature marks the kit can draw (the silhouette half of an archetype's identity).
+local MARKERS: { string } = { "ring", "cube", "wedge", "sphere", "diamond", "chevron" }
+
 -- Prestige from which walls are slated and trim is brass (§7 "Uptown slate").
 local SLATE_STARS = 4
 
---- One archetype's building identity: which roof family, which ground-floor style, whether it
---- wears a shopfront awning or a marquee sign, and which accent palette it paints with. Content,
---- not geometry. `tone` mirrors Catalog's `window` column (night venues paint brass/brick and take a
---- terracotta roof); the kit keeps its own copy because it must stay require-free, and
---- tests/building_kit.spec.luau cross-checks the two so the copy cannot drift silently.
+--- One archetype's building identity: the CONSTANT visual layer (never seed-dependent). Which roof
+--- family, which ground-floor style, whether it wears a shopfront awning or a marquee sign, plus the
+--- two fields a player learns to read at a glance: the accent colour of the fascia band and the
+--- signature mark mounted above it. Content, not geometry. `tone` mirrors Catalog's `window` column
+--- (night venues paint brass/brick and take a terracotta roof); the kit keeps its own copy because it
+--- must stay require-free, and tests/building_kit.spec.luau cross-checks the copy against
+--- Catalog.identity() — accent, marker, ground style and roof family — so it cannot drift silently.
 type Identity = {
 	roofShape: string,
 	-- "shopfront" (glass panes) | "stall" (kiosk counter) | "lobby" (glazed portal).
@@ -469,10 +545,17 @@ type Identity = {
 	chimney: boolean,
 	-- Neon board on the roofline: the night trade's skyline cue.
 	roofSign: boolean,
+	-- The identity accent: fascia band + marker colour, a GAME_SPEC §7 palette colour. Constant per
+	-- archetype (the SEEDED accent on the Neon sign and awning stripes is the random layer).
+	accent: Rgb,
+	-- The signature mark above the fascia: ring / cube / wedge / sphere / diamond / chevron.
+	marker: string,
 }
 
 local IDENTITIES: { [string]: Identity } = {
 	Bakery = {
+		accent = BRICK,
+		marker = "sphere",
 		roofShape = "pitched",
 		ground = "shopfront",
 		awning = true,
@@ -482,6 +565,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Grocer = {
+		accent = CANAL_TEAL,
+		marker = "diamond",
 		roofShape = "parapet",
 		ground = "shopfront",
 		awning = false,
@@ -491,6 +576,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Cafe = {
+		accent = PARK_GREEN,
+		marker = "ring",
 		roofShape = "awning",
 		ground = "shopfront",
 		awning = true,
@@ -500,6 +587,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Butcher = {
+		accent = BRICK,
+		marker = "wedge",
 		roofShape = "pitched",
 		ground = "shopfront",
 		awning = false,
@@ -509,6 +598,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Newsstand = {
+		accent = CANAL_TEAL,
+		marker = "wedge",
 		roofShape = "flat",
 		ground = "stall",
 		awning = false,
@@ -518,6 +609,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Florist = {
+		accent = PARK_GREEN,
+		marker = "sphere",
 		roofShape = "awning",
 		ground = "stall",
 		awning = true,
@@ -527,6 +620,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Barbershop = {
+		accent = SLATE,
+		marker = "chevron",
 		roofShape = "parapet",
 		ground = "shopfront",
 		awning = false,
@@ -536,6 +631,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Deli = {
+		accent = BRICK,
+		marker = "cube",
 		roofShape = "pitched",
 		ground = "shopfront",
 		awning = true,
@@ -545,6 +642,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Diner = {
+		accent = BRICK,
+		marker = "chevron",
 		roofShape = "awning",
 		ground = "shopfront",
 		awning = true,
@@ -554,6 +653,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = true,
 	},
 	ClothesStore = {
+		accent = SLATE,
+		marker = "wedge",
 		roofShape = "parapet",
 		ground = "lobby",
 		awning = false,
@@ -563,6 +664,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	BookStore = {
+		accent = CANAL_TEAL,
+		marker = "cube",
 		roofShape = "mansard",
 		ground = "shopfront",
 		awning = false,
@@ -572,6 +675,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Bar = {
+		accent = BRASS,
+		marker = "chevron",
 		roofShape = "awning",
 		ground = "shopfront",
 		awning = true,
@@ -581,6 +686,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = true,
 	},
 	Cinema = {
+		accent = BRASS,
+		marker = "diamond",
 		roofShape = "parapet",
 		ground = "lobby",
 		awning = false,
@@ -590,6 +697,8 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = true,
 	},
 	Theatre = {
+		accent = BRASS,
+		marker = "cube",
 		roofShape = "mansard",
 		ground = "lobby",
 		awning = false,
@@ -599,11 +708,49 @@ local IDENTITIES: { [string]: Identity } = {
 		roofSign = false,
 	},
 	Hotel = {
+		accent = BRASS,
+		marker = "ring",
 		roofShape = "tower",
 		ground = "lobby",
 		awning = false,
 		marquee = false,
 		tone = "night",
+		chimney = false,
+		roofSign = false,
+	},
+	-- Ambience-only street shops: the three WorldGenPlan names (Florist / Barbershop / Deli, above)
+	-- plus three the ambience family can grow into. Their identities are already designed, so a
+	-- content id added later builds a recognisable shop instead of a generic box.
+	Fishmonger = {
+		accent = CANAL_TEAL,
+		marker = "ring",
+		roofShape = "flat",
+		ground = "stall",
+		awning = false,
+		marquee = false,
+		tone = "day",
+		chimney = false,
+		roofSign = false,
+	},
+	Tailor = {
+		accent = SLATE,
+		marker = "sphere",
+		roofShape = "mansard",
+		ground = "shopfront",
+		awning = false,
+		marquee = false,
+		tone = "day",
+		chimney = false,
+		roofSign = false,
+	},
+	Pottery = {
+		accent = PARK_GREEN,
+		marker = "diamond",
+		roofShape = "awning",
+		ground = "stall",
+		awning = true,
+		marquee = false,
+		tone = "day",
 		chimney = false,
 		roofSign = false,
 	},
@@ -617,6 +764,11 @@ local DEFAULT_IDENTITY: Identity = {
 	tone = "day",
 	chimney = false,
 	roofSign = false,
+	-- A content id the kit has not met yet still gets a neutral, distinct identity: a slate cube.
+	-- (Slate's three designed markers are wedge / chevron / sphere, so the fallback never imitates a
+	-- real archetype.)
+	accent = SLATE,
+	marker = "cube",
 }
 
 --- One window pane in a row: offset from the facade centre and its width.
@@ -680,6 +832,16 @@ type Ctx = {
 	signHalf: number,
 	-- The name board hung under the Neon sign (fascia), and the text it carries.
 	fasciaY: number,
+	-- Centre of the accent band (the identity colour cue). nil when a squeezed plan had to drop it.
+	bandY: number?,
+	-- The archetype's constant identity: accent colour + signature mark, and where the mark sits.
+	identityAccent: Rgb,
+	marker: string,
+	markerY: number,
+	markerSize: number,
+	-- True when the plan had no bay above the fascia (very squat building): the mark then hangs on
+	-- the board's top front edge instead of standing on the band.
+	markerOnBoard: boolean,
 	name: string,
 	board: Rgb,
 	-- Seeded ground-floor arrangement: door offset along the facade, kiosk counter side (+1 / -1).
@@ -708,6 +870,9 @@ BuildingKit.MAX_HEIGHT = MAX_HEIGHT
 BuildingKit.GLASS_TINT = GLASS_TINT
 BuildingKit.LAMP_GLOW = LAMP_GLOW
 BuildingKit.WINDOW_PATTERNS = WINDOW_PATTERNS
+BuildingKit.MARKERS = MARKERS
+BuildingKit.MARKER_MAX = MARKER_MAX
+BuildingKit.MARKER_MIN = MARKER_MIN
 BuildingKit.WINDOW_REVEAL = WINDOW_REVEAL
 BuildingKit.CREAM = CREAM
 BuildingKit.BRICK = BRICK
@@ -734,8 +899,51 @@ end
 
 --- The variation seed for one archetype on one slab: both inputs matter, so the same slab would
 --- never look identical for two different businesses.
+---
+--- hashId is a byte-sum hash, so `B21:S12` and `B21:S13` differ by ONE. Feeding that straight into the
+--- variation picks (each a `seed / divisor % count` slice) left neighbouring slabs on the same slice
+--- most of the time: three bakeries in a row came out with one height, one wall shade and one door
+--- position (round-03 gap: "no two instances may look identical" has to hold for NEIGHBOURS, which is
+--- exactly where a weak seed shows). The avalanche below scatters a one-unit difference across all the
+--- bits the picks read, while staying exact in doubles: every factor stays under 2^53.
+local MIX_BITS = 0x100000000 -- 2^32: the seed space (the old 0..99999 space was too narrow)
+local MIX_MULTIPLIER = 0x45D9F3B -- the lowbias32 constant: the standard 32-bit integer avalanche
+local MIX_SHIFT = 16
+
+--- 32-bit multiply, exactly. A plain `a * b` here would need 64 bits, which a double cannot hold, so
+--- the high and low 16-bit halves are multiplied separately and recombined (each product stays under
+--- 2^48, well inside the 2^53 a double represents exactly).
+local function mul32(a: number, b: number): number
+	local low16 = a % 65536
+	local high16 = (a - low16) / 65536
+	local low = low16 * b
+	local high = (high16 * b) % 65536
+	return (low + high * 65536) % MIX_BITS
+end
+
+--- Scatter a small integer across all 32 bits (xor-shift, multiply, three rounds). The variation picks
+--- each read a different slice of the seed, so a weak mix made neighbours agree: with the raw
+--- byte-sum hash, `B21:S14` and `B21:S24` differed by 31 and three bakeries in a row came out with
+--- the same height, wall shade and door position.
+local function scramble(value: number): number
+	local x = math.floor(math.abs(value)) % MIX_BITS
+	for round = 1, 3 do
+		x = bit32.bxor(x, bit32.rshift(x, MIX_SHIFT))
+		if round < 3 then
+			x = mul32(x, MIX_MULTIPLIER)
+		end
+	end
+	return x
+end
+
+--- The seed is a full 32-bit value: 100,000 was too narrow a space to promise that two archetypes on
+--- one slab, or two slabs of one archetype, never land on the same seed (and the old byte-sum hash did
+--- exactly that for neighbours).
 function BuildingKit.seedFor(archetypeId: string, slabId: string): number
-	return BuildingKit.hashId(`{archetypeId}|{slabId}`)
+	-- Both halves enter separately, so two archetypes on one slab are as different as two slabs of one
+	-- archetype, and the mix runs before the picks read it.
+	local combined = BuildingKit.hashId(archetypeId) * HASH_MODULUS + BuildingKit.hashId(slabId)
+	return scramble(combined)
 end
 
 --- Building height in studs for an archetype id (§7: 14 for shops up to 48 for the Hotel).
@@ -907,6 +1115,20 @@ local function isNightVenue(window: string): boolean
 	return window ~= "day"
 end
 
+--- The same colour tinted `amount` (0..1) toward another — used to derive the awning scallop from
+--- the archetype identity accent, so the canopy edge still names the archetype while the stripes
+--- keep the seeded accent (the random layer).
+local function tinted(color: Rgb, toward: Rgb, amount: number): Rgb
+	local function channel(a: number, b: number): number
+		return math.clamp(math.floor(a + (b - a) * amount + 0.5), 0, 255)
+	end
+	return {
+		r = channel(color.r, toward.r),
+		g = channel(color.g, toward.g),
+		b = channel(color.b, toward.b),
+	}
+end
+
 --- Wall material: slate walls are concrete, cream walls are plaster, cheap plots get painted
 --- brick (a second, seed-picked material so neighbours do not share a surface).
 local function wallMaterialFor(color: Rgb, seed: number): string
@@ -930,7 +1152,12 @@ function BuildingKit.variation(archetypeId: string, seed: number): Variation
 	-- ±25% in 5% steps (11 buckets centred on 1.0), then clamped into the §7 12..48 band.
 	local centre = math.floor(HEIGHT_STEPS / 2) + 1
 	local heightFactor = 1 + (pick(seed, HEIGHT_STEPS, HEIGHT_STEPS) - centre) * HEIGHT_STEP
-	local height = math.clamp(math.floor(base * heightFactor + 0.5), MIN_HEIGHT, MAX_HEIGHT)
+	-- Heights land on a half-stud grid rather than a whole one: a 14-stud shopfront only has six whole
+	-- studs of band (12..17.5 after the §7 floor), which made whole-stud rounding collapse the jitter
+	-- into a handful of heights. Half studs keep every one of the eleven jitter buckets visible, which
+	-- is what stops a street of one archetype from looking like one building repeated.
+	local rawHeight = math.floor(base * heightFactor * 2 + 0.5) / 2
+	local height = math.clamp(rawHeight, MIN_HEIGHT, MAX_HEIGHT)
 
 	local identity = BuildingKit.identityFor(archetypeId)
 	-- Night venues are painted brass/brick (they trade after dark); day shops teal/green/brass.
@@ -1292,7 +1519,9 @@ local function buildAwning(place: Placer, ctx: Ctx): ()
 			ACCENT_TAGS
 		)
 	end
-	-- The valance hangs off the front edge of the canopy, above the door head.
+	-- The valance (the awning's scalloped edge) wears the archetype identity accent, tinted toward
+	-- cream so it reads as a softer fabric stripe: the canopy edge names the archetype even when the
+	-- seeded stripes happen to be the neighbouring hue.
 	emit(
 		place,
 		"AwningValance",
@@ -1300,9 +1529,9 @@ local function buildAwning(place: Placer, ctx: Ctx): ()
 		y - AWNING_HEIGHT / 2 - 0.125,
 		AWNING_Z + AWNING_DEPTH / 2 - 0.05,
 		{ AWNING_SPAN, 0.25, 0.1 },
-		ctx.accent,
+		tinted(ctx.identityAccent, CREAM, 0.32),
 		"Fabric",
-		ACCENT_TAGS
+		IDENTITY_TAGS
 	)
 end
 
@@ -1720,6 +1949,196 @@ local function buildFascia(place: Placer, ctx: Ctx): ()
 		SIGN_TAGS,
 		{ text = ctx.name, face = "Back", ink = CREAM, pixelsPerStud = LABEL_PIXELS_PER_STUD }
 	)
+	-- The identity band caps the board in the archetype accent colour: the constant colour cue of
+	-- the archetype, identical on every instance of it (the shop's seeded accent only paints the
+	-- Neon board and the awning stripes).
+	local bandY = ctx.bandY
+	if bandY ~= nil then
+		emit(
+			place,
+			"FasciaBand",
+			0,
+			bandY,
+			FASCIA_Z,
+			{ FASCIA_BAND_WIDTH, FASCIA_BAND_HEIGHT, FASCIA_BAND_DEPTH },
+			ctx.identityAccent,
+			"SmoothPlastic",
+			IDENTITY_TAGS
+		)
+	end
+end
+
+--- The signature mark: ONE small emblem standing on the accent band, centered over the fascia, in a
+--- brass backing plate. The SILHOUETTE is the archetype's (`identity.marker`), so a player learns six
+--- shapes and can name a shop from across the street. Every shape is drawn from boxes plus one Ball
+--- and stays inside a `markerSize` cube (<= 1.2 studs), so swapping the mark never changes the
+--- building's massing.
+local function buildMarker(place: Placer, ctx: Ctx): ()
+	local size = ctx.markerSize
+	local y = ctx.markerY
+	-- Mount plane: the plate is flush to the wall and the mark stands in front of it. A squeezed plan
+	-- whose bay collapsed hangs the mark on the name board's top front edge instead (markerOnBoard).
+	local onBoard = ctx.markerOnBoard
+	local wallZ = if onBoard then FASCIA_Z + FASCIA_DEPTH / 2 else FACADE_Z
+	local frameZ = wallZ + MARKER_FRAME_DEPTH / 2
+	local depth = if onBoard then MARKER_DEPTH_ON_BOARD else MARKER_DEPTH
+	local coreZ = wallZ + MARKER_FRAME_DEPTH + depth / 2
+	local accent = ctx.identityAccent
+
+	emit(
+		place,
+		"MarkerFrame",
+		0,
+		y,
+		frameZ,
+		{ size + MARKER_FRAME_LIP, size + MARKER_FRAME_LIP, MARKER_FRAME_DEPTH },
+		BRASS,
+		"Metal",
+		IDENTITY_TAGS
+	)
+
+	local marker = ctx.marker
+	if marker == "sphere" then
+		-- A ball: the roundest of the six marks (the bread mark).
+		emit(
+			place,
+			"MarkerCore",
+			0,
+			y,
+			coreZ + 0.01,
+			{ size, size, size },
+			accent,
+			"SmoothPlastic",
+			MARKER_TAGS
+		)
+		local core = place.parts[#place.parts]
+		if core ~= nil then
+			core.shape = "Ball"
+		end
+		return
+	end
+
+	if marker == "cube" then
+		emit(
+			place,
+			"MarkerCore",
+			0,
+			y,
+			coreZ,
+			{ size, size, depth },
+			accent,
+			"SmoothPlastic",
+			MARKER_TAGS
+		)
+		return
+	end
+
+	if marker == "diamond" then
+		-- A square raked 45° in the facade plane: a diamond from the street.
+		emit(
+			place,
+			"MarkerCore",
+			0,
+			y,
+			coreZ,
+			{ size * 0.72, size * 0.72, depth },
+			accent,
+			"SmoothPlastic",
+			MARKER_TAGS
+		)
+		local core = place.parts[#place.parts]
+		if core ~= nil then
+			core.roll = 45
+		end
+		return
+	end
+
+	if marker == "chevron" then
+		-- Two bars raked towards each other into a "^" over the door (the retron arrow of the night
+		-- trade): the left bar rises to the right, the right bar falls, and their tips meet at the top.
+		local barLength = size * 0.85
+		local barHeight = size * 0.32
+		local rake = size * 0.22
+		for _, side in { -1, 1 } do
+			emit(
+				place,
+				if side < 0 then "MarkerCore" else "MarkerArm2",
+				side * rake,
+				y,
+				coreZ,
+				{ barLength, barHeight, depth },
+				accent,
+				"SmoothPlastic",
+				MARKER_TAGS
+			)
+			local bar = place.parts[#place.parts]
+			if bar ~= nil then
+				bar.roll = if side < 0 then 38 else -38
+			end
+		end
+		return
+	end
+
+	if marker == "ring" then
+		-- Four bars in a square: a hollow ring reads as the one open mark at street distance.
+		local outer = size
+		local barWidth = size * 0.26
+		local barDepth = depth
+		emit(
+			place,
+			"MarkerCore",
+			0,
+			y + outer / 2 - barWidth / 2,
+			coreZ,
+			{ outer, barWidth, barDepth },
+			accent,
+			"SmoothPlastic",
+			MARKER_TAGS
+		)
+		emit(
+			place,
+			"MarkerBar2",
+			0,
+			y - outer / 2 + barWidth / 2,
+			coreZ,
+			{ outer, barWidth, barDepth },
+			accent,
+			"SmoothPlastic",
+			MARKER_TAGS
+		)
+		for _, side in { -1, 1 } do
+			emit(
+				place,
+				if side < 0 then "MarkerBar3" else "MarkerBar4",
+				side * (outer / 2 - barWidth / 2),
+				y,
+				coreZ,
+				{ barWidth, outer - barWidth * 2, barDepth },
+				accent,
+				"SmoothPlastic",
+				MARKER_TAGS
+			)
+		end
+		return
+	end
+
+	-- "wedge": three shrinking slabs, a stepped triangle with its apex up (the cleaver mark).
+	local steps = 3
+	local stepHeight = size / steps
+	for step = 1, steps do
+		local width = size * (1 - (step - 1) * 0.34)
+		emit(
+			place,
+			if step == 1 then "MarkerCore" else `MarkerStep{step}`,
+			0,
+			y - size / 2 + stepHeight * (step - 0.5),
+			coreZ,
+			{ width, stepHeight, depth },
+			accent,
+			"SmoothPlastic",
+			MARKER_TAGS
+		)
+	end
 end
 
 --- The cross-street blade board: a corner shop's second sign, on the side wall that faces the other
@@ -1888,13 +2307,49 @@ local function buildPlan(request: Request): Plan
 	local topY = SLAB_TOP_Y + height
 	local wallColor = BuildingKit.wallColor(request.stars)
 	local boardHalf = (if identity.marquee then MARQUEE_HEIGHT else SIGN_HEIGHT) / 2
-	-- The Neon board normally sits a fixed rise over the shopfront; a ceiling under the §7 floor
-	-- pulls it down so it stays on the wall instead of floating over the roof.
+	-- The Neon board keeps its historic rise over the shopfront; a ceiling under the §7 floor pulls it
+	-- down so it stays on the wall instead of floating over the roof.
 	local signY =
 		math.min(SLAB_TOP_Y + GROUND_FLOOR_HEIGHT + SIGN_RISE + boardHalf, topY - boardHalf - 0.25)
 	-- The frame is 0.15 taller than the board on each side, so clearance uses the frame's top.
 	local signHalf = boardHalf + 0.15
-	local fasciaTop = signY - signHalf - FASCIA_GAP
+	local floorHeight = if floors > 0 then upperHeight / floors else 0
+
+	-- The identity stack, bottom-up: the NAME board now sits on the shopfront head (it used to float a
+	-- stud higher), the accent band caps it, and the archetype's signature mark stands on that band
+	-- under the Neon board. This is the CONSTANT layer: identical on every instance of an archetype, in
+	-- every district, whatever the seed rolled.
+	local fasciaTop = SLAB_TOP_Y + FASCIA_BOTTOM_RISE + FASCIA_HEIGHT
+	-- A plan squeezed under the §7 floor pulls the name board down with the sign, so the two never
+	-- overlap (only a sub-12-stud world-builder ceiling can get here).
+	local fasciaTopMax = signY - boardHalf - FASCIA_GAP
+	if fasciaTop > fasciaTopMax then
+		fasciaTop = fasciaTopMax
+	end
+	local fasciaBottom = fasciaTop - FASCIA_HEIGHT
+
+	-- The mark's bay is what the lowered fascia freed between the name board and the Neon sign. When it
+	-- cannot hold the band AND a readable mark, the band is dropped and the mark moves onto the board's
+	-- top edge instead, so an archetype never loses its identity.
+	local bayTop = signY - boardHalf - MARKER_BOARD_CLEARANCE
+	local bandBottom = fasciaTop + FASCIA_BAND_GAP
+	local bandTop = bandBottom + FASCIA_BAND_HEIGHT
+	local bandY: number? = (bandBottom + bandTop) / 2
+	local markerBottom = bandTop
+	local markerOnBoard = false
+	if bandTop + MARKER_MIN > bayTop then
+		bandY = nil
+		markerBottom = fasciaTop
+		if markerBottom + MARKER_MIN > bayTop then
+			markerOnBoard = true
+			markerBottom = fasciaTop - MARKER_MIN / 2
+		end
+	end
+	local markerSize = if markerOnBoard
+		then MARKER_MIN
+		else math.clamp(bayTop - markerBottom, MARKER_MIN, MARKER_MAX)
+	local markerY = markerBottom + markerSize / 2
+
 	local bladeSide = nil
 	if request.bladeSign and request.slabX ~= nil and request.slabY ~= nil then
 		bladeSide = bladeSideFor(
@@ -1912,7 +2367,7 @@ local function buildPlan(request: Request): Plan
 		height = height,
 		topY = topY,
 		floors = floors,
-		floorHeight = if floors > 0 then upperHeight / floors else 0,
+		floorHeight = floorHeight,
 		wall = shifted(wallColor, variation.hueFactor),
 		wallMaterial = wallMaterialFor(wallColor, request.seed),
 		-- Night venues wear terracotta roofs, day shops slate (§7). Both get the seed's hue shift.
@@ -1925,7 +2380,15 @@ local function buildPlan(request: Request): Plan
 		pattern = variation.windowPattern,
 		signY = signY,
 		signHalf = signHalf,
-		fasciaY = fasciaTop - FASCIA_HEIGHT / 2,
+		fasciaY = fasciaBottom + FASCIA_HEIGHT / 2,
+		bandY = bandY,
+		-- The CONSTANT layer: never hue-jittered, never seed-dependent, so two bakeries on opposite
+		-- sides of the city wear the exact same band and the exact same mark.
+		identityAccent = identity.accent,
+		marker = identity.marker,
+		markerY = markerY,
+		markerSize = markerSize,
+		markerOnBoard = markerOnBoard,
 		name = request.name,
 		board = shifted(variation.boardColor, variation.hueFactor),
 		doorOffset = variation.doorOffset,
@@ -1948,6 +2411,7 @@ local function buildPlan(request: Request): Plan
 	buildSignature(place, ctx, identity)
 	buildSign(place, ctx, identity)
 	buildFascia(place, ctx)
+	buildMarker(place, ctx)
 	buildBlade(place, ctx)
 
 	stampYaw(place.parts, request.yaw)
@@ -1982,6 +2446,8 @@ local function buildPlan(request: Request): Plan
 			yaw = ((request.yaw % 360) + 360) % 360,
 			bladeSign = bladeSide ~= nil,
 			doorOffset = doorOffset,
+			marker = identity.marker,
+			identityAccent = identity.accent,
 		},
 	}
 end

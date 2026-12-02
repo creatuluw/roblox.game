@@ -36,7 +36,7 @@
 <div class="sub">Goal: every <code>design/features.json</code> requirement ≥ 9/10 · street-level &amp; zoomed-out screenshots beat Monopoly&nbsp;Tycoon refs (<code>mt_01..mt_14</code>) at ≥ 90% fidelity · builder/critic loop with blind A/B</div>
 
 <div class="grid">
-  <div class="card"><div class="k">Requirements done</div><div class="v">11 <small>/ 49 + 7 rebuilt vs round-01 rejects</small></div><div class="bar"><i style="width:30%"></i></div></div>
+  <div class="card"><div class="k">Requirements done</div><div class="v">11 <small>/ 49 · UI wave built · round-3 fixes in</small></div><div class="bar"><i style="width:45%"></i></div></div>
   <div class="card"><div class="k">Requirements ≥ 9/10 (critic-scored)</div><div class="v">— <small>scoring starts round 01</small></div></div>
   <div class="card"><div class="k">Visual fidelity (critic, blind)</div><div class="v class=fidelity>~18%</div><div class="note">round-00 baseline estimate — formal blind A/B starts round 01</div></div>
   <div class="card"><div class="k">Gate</div><div class="v" style="color:var(--green)">GREEN</div><div class="note">145 specs · 0 failed</div></div>
@@ -49,7 +49,10 @@
   <tr><td><b>Wave V</b></td><td>Visual fidelity core — 7 builders landed, 145→200 specs</td><td><span class="chip done">DONE R1</span></td></tr>
   <tr><td>Critic R1</td><td>Blind A/B verdict: <b>0/7 accept</b> — street 26%, aerial 55%. Lighting rig crash, plaza stub never built, blank-wall facades, invisible crowds, checkerboard aerial, park-placement bug found</td><td><span class="chip fail">0/7 · REJECTED</span></td></tr>
   <tr><td><b>Wave V round 2</b></td><td>7 fix builders: lighting rig + live QA-offset sun, plaza 151 props, plots-first world (~90% plots / ~10% ambience shops w/ named fascias, 5 landmark towers), MT road ownership carpets, street-facing facades + blade signs, avenue traffic ≥60% + offset-aware crowds, park-placement guard. 200→223 specs, committed <code>round-02</code></td><td><span class="chip done">DONE R2</span></td></tr>
-  <tr><td>Critic R2</td><td>Re-judging all 7 + blind A/B + fidelity %</td><td><span class="chip run">RUNNING NOW</span></td></tr>
+  <tr><td>Critic R2</td><td><b>Still 0/7 accept — but big moves:</b> street 26%→<b>56%</b>, aerial 55%→<b>80%</b>; ours now WINS 3/5 blind pairs (bakery corner, avenue-b, aerial dominant). Lighting 2→7, plaza 1→8. Gaps: ambience boxes, no skyline landmarks, golden-hour reads dusk, night restage broken, Business.place parkId hole, 1024 dropped client events (no OnClientEvent consumer)</td><td><span class="chip fail">0/7 · scores all ↑</span></td></tr>
+  <tr><td><b>Wave V round 3</b></td><td>Ambience roof variety + 5 skyline landmarks w/ clock face + horizon ring (kills board-game void), full facades on ambience shops + 2× sign legibility, golden-hour warm sun + night ambient fill + Technology=Future, Business.place blockId park refusal (orchestrator inline), desaturated unowned kerbs, CityLife instant phase restage (orchestrator inline)</td><td><span class="chip done">DONE R3</span></td></tr>
+  <tr><td><b>Wave UI</b></td><td>LifeView batch consumer (fixes the 1024 dropped-events bug), HUD clock chip fixed (mojibake + missing countdown), Theme module, ManagePanel w/ 7-day ledger, CityMap w/ saturated owner colors + color-key legend, CameraRig (15–160 zoom, 20–75° pitch), InputMap (gamepad+touch ≥56px), SettingsPanel (mix sliders)</td><td><span class="chip done">DONE</span></td></tr>
+  <tr><td>Critic R3</td><td>Re-judging 7 visual + 4 UI pieces · motion proof via video capture · blind A/B</td><td><span class="chip run">RUNNING NOW</span></td></tr>
   <tr><td><b>Wave UI</b></td><td>CORE-08 shell, LTY-10 HUD, LTY-09 manage panel, City Map, Auction board, CORE-09 input</td><td><span class="chip todo">QUEUED</span></td></tr>
   <tr><td><b>Wave M2</b></td><td>LTY-11..22 progression: permits, decay, insolvency, rent, auctions, offline, campaigns, upgrades, leaderboards, advisor, hardening</td><td><span class="chip todo">QUEUED</span></td></tr>
   <tr><td><b>Wave M3</b></td><td>LTY-27..30: FTUE, juice, cosmetics, mobile/perf</td><td><span class="chip todo">QUEUED</span></td></tr>
@@ -58,6 +61,15 @@
 </table>
 
 <h2>Round log</h2>
+
+<div class="round">
+  <h3>Rounds 03 + UI — fix waves <span class="when">2026-12-02 08:00</span></h3>
+  <ul>
+    <li>Round-3: all 6 ranked-gap sets fixed; two critical fixes done inline by the orchestrator (Business.place never read blockId at all — park hole; CityLife restage starved by rate limit)</li>
+    <li>UI wave: 4 builders — LifeView consumer, HUD chip, ledger panel, owner-colored map, camera rig, input map, settings — gate 294 specs / 16 files, committed</li>
+    <li>Ops: a stray Windows-reserved <code>nul</code> file (builder artifact) briefly blocked git — removed</li>
+  </ul>
+</div>
 
 <div class="round">
   <h3>Round 01 — first critic verdict <span class="when">2026-12-02 04:20</span></h3>

@@ -229,4 +229,196 @@ return function(t, m)
 		local declining = Market.captureFor({ decliningBakery }, { OldTown = 100 }, MIXES, CENTERS)
 		assert(declining[1].unitsSold < healthy[1].unitsSold, "decline must cut units")
 	end)
+
+	-- ── LTY-17 campaigns: R12 price, 24 h window, +25% weight, one at a time (ADR-016) ───────
+
+	--- The settlement clock these cases share; every campaign assertion is relative to it.
+	local NOW = 1_700_000_000
+	local DAY_SECONDS = 24 * 60 * 60
+
+	t:test("LTY-17: campaign price is 100 x district stars (R12 / §6)", function()
+		assert(Market.campaignCost(1) == 100, `Docks ★1 got {Market.campaignCost(1)}`)
+		assert(Market.campaignCost(2) == 200, `OldTown ★2 got {Market.campaignCost(2)}`)
+		assert(Market.campaignCost(3) == 300, `Midtown ★3 got {Market.campaignCost(3)}`)
+		assert(Market.campaignCost(4) == 400, `Uptown ★4 got {Market.campaignCost(4)}`)
+		assert(Market.campaignCost(5) == 500, `Parkside ★5 got {Market.campaignCost(5)}`)
+		-- junk stars clamp into the ★1..★5 band: a broken input never yields a free campaign
+		assert(Market.campaignCost(0) == 100, `★0 got {Market.campaignCost(0)}`)
+		assert(Market.campaignCost(9) == 500, `★9 got {Market.campaignCost(9)}`)
+		assert(Market.campaignCost(2.4) == 200, `★2.4 got {Market.campaignCost(2.4)}`)
+	end)
+
+	t:test("LTY-17-AC1: a Docks bakery with 100 cash buys a 24 h campaign", function()
+		local started = Market.startCampaign({
+			cash = 100,
+			stars = 1,
+			campaignUntil = 0,
+			nowUnix = NOW,
+		})
+		assert(started.ok == true, `refused: {tostring(started.reason)}`)
+		assert(started.cost == 100, `cost {started.cost}`)
+		assert(started.cash == 0, `cash after the charge {started.cash} (expected 100 - 100)`)
+		assert(
+			started.campaignUntil == NOW + DAY_SECONDS,
+			`campaignUntil {started.campaignUntil}, expected now + 24 h`
+		)
+		assert(started.multiplier == 1.25, `multiplier {started.multiplier}`)
+		-- the window is half-open: running right up to the end, over at the end
+		assert(Market.campaignActive(started.campaignUntil, NOW) == true, "must be active at once")
+		assert(
+			Market.campaignActive(started.campaignUntil, started.campaignUntil - 1) == true,
+			"must still be active one second before the end"
+		)
+		assert(
+			Market.campaignActive(started.campaignUntil, started.campaignUntil) == false,
+			"must be over at the end timestamp"
+		)
+		assert(Market.campaignActive(nil, NOW) == false, "no campaign stored means no campaign")
+		assert(
+			Market.campaignShareMultiplier(nil, NOW) == 1,
+			"multiplier must be 1 without a campaign"
+		)
+	end)
+
+	t:test("LTY-17-AC1: an active campaign adds the x1.25 weight in MarketLogic", function()
+		local runningUntil = NOW + DAY_SECONDS
+		local plain = bakery(1, 1, 0, 1.0)
+		plain.campaignUntil = 0
+		local advertised = bakery(1, 1, 0, 1.0)
+		advertised.campaignUntil = runningUntil
+
+		-- Thin pool + zero staff: capacity does not bind, so captured demand is pure weight.
+		local active = Market.captureFor(
+			{ plain, advertised },
+			{ OldTown = 100 },
+			MIXES,
+			CENTERS,
+			NOW
+		)
+		assert(active[1].capturedDemand > 0, "the plain shop must still capture something")
+		local ratio = active[2].capturedDemand / active[1].capturedDemand
+		assert(
+			math.abs(ratio - 1.25) < 1e-3,
+			`campaign weight ratio {ratio}, expected the R12 x1.25`
+		)
+
+		-- The same two shops one second past expiry: the multiplier has reverted to 1.0 and the
+		-- advertised shop captures exactly what an identical non-advertising shop captures.
+		local expired = Market.captureFor(
+			{ plain, advertised },
+			{ OldTown = 100 },
+			MIXES,
+			CENTERS,
+			runningUntil
+		)
+		assert(
+			math.abs(expired[2].capturedDemand - expired[1].capturedDemand) < 1e-3,
+			`expired shop {expired[2].capturedDemand} != plain shop {expired[1].capturedDemand}`
+		)
+		assert(
+			expired[1].capturedDemand > active[1].capturedDemand,
+			`competitor share {expired[1].capturedDemand} must rise from {active[1].capturedDemand}`
+		)
+
+		-- The legacy flag path still works: a caller without a clock passes campaignActive = true.
+		local flagged = bakery(1, 1, 0, 1.0, true)
+		local legacy = Market.captureFor({ plain, flagged }, { OldTown = 100 }, MIXES, CENTERS)
+		assert(
+			math.abs(legacy[2].capturedDemand / legacy[1].capturedDemand - 1.25) < 1e-3,
+			"campaignActive must still apply the x1.25 weight"
+		)
+	end)
+
+	t:test("LTY-17-AC2: one campaign at a time; after expiry a new one is accepted", function()
+		local first = Market.startCampaign({
+			cash = 300,
+			stars = 2,
+			campaignUntil = 0,
+			nowUnix = NOW,
+		})
+		assert(first.ok == true, `first campaign refused: {tostring(first.reason)}`)
+		assert(first.cost == 200 and first.cash == 100, `cost {first.cost} cash {first.cash}`)
+
+		-- One hour in, the same player asks again: refused, and nothing is charged or extended.
+		local second = Market.startCampaign({
+			cash = first.cash,
+			stars = 2,
+			campaignUntil = first.campaignUntil,
+			nowUnix = NOW + 3600,
+		})
+		assert(second.ok == false and second.reason == "active", `reason {tostring(second.reason)}`)
+		assert(second.cash == first.cash, `a refused campaign charged cash: {second.cash}`)
+		assert(second.campaignUntil == first.campaignUntil, "a refused campaign moved the window")
+		assert(second.multiplier == 1.25, "the running campaign keeps its multiplier")
+		assert(second.runningSeconds == 23 * 3600, `runningSeconds {second.runningSeconds}`)
+
+		-- Past expiry: multiplier reverted, and the same request now goes through.
+		local expiry = first.campaignUntil
+		assert(
+			Market.campaignShareMultiplier(first.campaignUntil, expiry) == 1,
+			"an expired campaign must revert to x1"
+		)
+		local third = Market.startCampaign({
+			cash = 200,
+			stars = 2,
+			campaignUntil = first.campaignUntil,
+			nowUnix = expiry,
+		})
+		assert(third.ok == true, `renewal after expiry refused: {tostring(third.reason)}`)
+		assert(third.cash == 0, `renewal cash {third.cash}`)
+		assert(
+			third.campaignUntil == expiry + DAY_SECONDS,
+			`renewal must run another 24 h from the new now, got {third.campaignUntil}`
+		)
+	end)
+
+	t:test("LTY-17: a campaign is refused when cash is below 100 x stars", function()
+		local short = Market.startCampaign({
+			cash = 99,
+			stars = 1,
+			campaignUntil = 0,
+			nowUnix = NOW,
+		})
+		assert(short.ok == false and short.reason == "cash", `reason {tostring(short.reason)}`)
+		assert(short.cash == 99, "a refused campaign must not charge")
+		assert(short.campaignUntil == 0, "a refused campaign must not open a window")
+		assert(short.cost == 100, `the panel needs the price even on a refusal, got {short.cost}`)
+
+		local parkside = Market.startCampaign({
+			cash = 499,
+			stars = 5,
+			campaignUntil = 0,
+			nowUnix = NOW,
+		})
+		assert(
+			parkside.ok == false and parkside.reason == "cash" and parkside.cost == 500,
+			`★5 needs 500, got ok={tostring(parkside.ok)} cost={parkside.cost}`
+		)
+
+		-- Order matters: a running campaign is reported as "active" even for a broke player, so
+		-- the panel never tells someone to earn cash for a lever that is already running.
+		local brokeButRunning = Market.startCampaign({
+			cash = 0,
+			stars = 1,
+			campaignUntil = NOW + 3600,
+			nowUnix = NOW,
+		})
+		assert(
+			brokeButRunning.reason == "active",
+			`reason {tostring(brokeButRunning.reason)}, expected active first`
+		)
+
+		-- A corrupted NaN balance must not read as "infinitely rich" (NaN < x is always false).
+		local corrupt = Market.startCampaign({
+			cash = 0 / 0,
+			stars = 1,
+			campaignUntil = 0,
+			nowUnix = NOW,
+		})
+		assert(
+			corrupt.ok == false and corrupt.reason == "cash",
+			`NaN cash -> {tostring(corrupt.reason)}`
+		)
+		assert(corrupt.cash == 0, `NaN cash healed to {corrupt.cash}`)
+	end)
 end

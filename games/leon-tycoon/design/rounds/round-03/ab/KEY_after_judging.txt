@@ -1,0 +1,14 @@
+ROUND-03 blind A/B key (written AFTER judging; sides assigned randomly before judging)
+
+Protocol: for each pair, our shot and the matching Monopoly Tycoon reference were copied into
+X.png / Y.png by coin flip BEFORE judging; the judge (zai vision via analyze_image fallback —
+ui_diff_check timed out on every 2-image call this session) saw only neutral X/Y labels and
+scored each side 1-10 harshly with an identical prompt.
+
+p1  X = REF mt_09_oldgames_9.jpg   Y = OURS after-street-avenue-a.jpg   → REF 4/10 vs OURS 3/10 → REF wins (clear on facades/materials; OURS clearly better on life)
+p2  X = OURS after-street-business-row.jpg  Y = REF mt_10_oldgames_10.jpg  → OURS 3/10 vs REF 3/10 → TIE; edge to REF for its readable "MARVIN GARDENS" property band (ours transcribes ZERO in-world text)
+p3  X = OURS after-street-bakery-corner.jpg  Y = REF mt_11_pcgames_97991.jpg  → OURS 3/10 vs REF 2/10 → OURS wins (2-band walls + window reveals vs ref's flat tiling; ref still has readable text, ours has none)
+p4  X = REF mt_12_nexusmods_full.png  Y = OURS after-aerial-45deg.jpg  → REF 3/10 vs OURS 2/10 → REF wins (our aerial: uniform roof boxes, roads to nowhere, teal void)
+
+Note on round-02's p5 (80% dominant win): the same aerial pose re-judged blind this round LOST
+to the same flat map render. The dominant round-02 read does not survive a fresh blind judge.

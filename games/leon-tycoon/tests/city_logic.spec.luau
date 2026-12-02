@@ -483,6 +483,68 @@ return function(t, m)
 		)
 	end)
 
+	-- ── LTY-15: block lease pricing / premium land (the auction floor, R9) ────────────────────────
+
+	t:test("a block lease is priced from its district's slab price", function()
+		local multiple = CityLogic.LEASE_LIST_MULTIPLE
+		assert(type(multiple) == "number" and multiple >= 1, "LEASE_LIST_MULTIPLE must be >= 1")
+
+		-- The ★1 and ★5 extremes of GAME_SPEC §3: 500 and 25,000 per slab.
+		local docks = CityLogic.blockLeaseListPrice("B18")
+		local parkside = CityLogic.blockLeaseListPrice("B34")
+		assert(
+			docks == CityLogic.districtData("Docks").slabPrice * multiple,
+			`Docks lease price {docks} is not {multiple} x the slab price`
+		)
+		assert(
+			parkside == CityLogic.districtData("Parkside").slabPrice * multiple,
+			`Parkside lease price {parkside} is not {multiple} x the slab price`
+		)
+		assert(parkside > docks, "premium land must have the higher floor")
+		assert(docks % 1 == 0 and parkside % 1 == 0, "lease prices are whole cash")
+
+		-- Every block of a district shares the district floor.
+		for _, blockId in { "B11", "B21", "B23", "B41", "B66" } do
+			local row, col = CityLogic.parseBlockId(blockId)
+			local district = CityLogic.districtForBlock(row, col)
+			local expected = CityLogic.districtData(district).slabPrice * multiple
+			local price = CityLogic.blockLeaseListPrice(blockId)
+			assert(price == expected, `{blockId} lease price {price} != {expected} ({district})`)
+		end
+
+		local okBad = pcall(CityLogic.blockLeaseListPrice, "B99")
+		assert(not okBad, "a malformed block id must error, not return a silent 0 floor")
+	end)
+
+	t:test("premium land is lease-auction-only (R9): ★4 and ★5 blocks only", function()
+		assert(
+			CityLogic.PREMIUM_MIN_STARS == 4,
+			`premium threshold is {CityLogic.PREMIUM_MIN_STARS}`
+		)
+
+		local premium = 0
+		local standard = 0
+		for _, blockId in CityLogic.allBlockIds() do
+			local isPremium = CityLogic.isPremiumBlock(blockId)
+			local stars = CityLogic.blockStars(blockId)
+			assert(
+				isPremium == (stars >= CityLogic.PREMIUM_MIN_STARS),
+				`{blockId} (★{stars}) premium flag is {tostring(isPremium)}`
+			)
+			if isPremium then
+				premium += 1
+			else
+				standard += 1
+			end
+		end
+		-- Uptown 10 + Parkside 6 blocks are ★4/★5 (GAME_SPEC §3).
+		assert(premium == 16, `{premium} premium blocks, expected 16`)
+		assert(standard == 32, `{standard} standard blocks, expected 32`)
+		assert(CityLogic.isPremiumBlock("B34"), "the central Parkside block must be premium")
+		assert(not CityLogic.isPremiumBlock("B18"), "a ★1 Docks block must not be premium")
+		assert(not pcall(CityLogic.isPremiumBlock, "nonsense"), "a bad block id must error")
+	end)
+
 	t:test("owner colours are deterministic and stay inside the 8-colour palette", function()
 		assert(
 			CityLogic.ownerColorCount() == 8,

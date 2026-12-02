@@ -11,8 +11,11 @@
 --                       so R15 characters AND the CityLife pedestrians can walk up without jumping.
 --   * leaderboard walls two 16x6 brick walls with brass trim on 2-stud legs, angled in a V on the
 --                       park grass north of the pad, both faces turned at the spawn. Each carries a
---                       3-panel SurfaceGui scaffold (header / list / footer) - empty, because the
---                       M2 board reader fills them.
+--                       3-panel SurfaceGui (header / list / footer) that the board reader fills from
+--                       LeaderboardSystem's snapshot (LTY-20): BUSINESS COUNT on the west wall,
+--                       PORTFOLIO AVG (7d) on the east one, rows descending, the local player's row
+--                       banded in brass, and a STUDIO PREVIEW corner tag whenever the board is the
+--                       in-memory/sample board instead of live player data.
 --   * auction board     10x7 cream board with brass trim on the pad's east edge, facing the spawn,
 --                       with its own SurfaceGui scaffold (title + 5 empty rows).
 --   * advisor kiosk     5-stud cream counter under a slate canopy with a brass "ADVISOR" sign on the
@@ -48,6 +51,7 @@ local Workspace = game:GetService("Workspace")
 
 local Game = ReplicatedStorage:WaitForChild("Game")
 local CityLogic = require(Game:WaitForChild("CityLogic"))
+local LeaderboardLogic = require(Game:WaitForChild("LeaderboardLogic"))
 
 -- ---------------------------------------------------------------------------------------------
 -- §7 palette. Only role colours: nothing here is an invented brand colour.
@@ -363,7 +367,7 @@ local function buildLeaderboardWall(
 	faceZ: number,
 	groundY: number,
 	title: string
-): ()
+): Model
 	local model = makeModel(parent, `LeaderboardWall{index}`)
 	model:SetAttribute("wallIndex", index)
 	model:SetAttribute("panelCount", 3)
@@ -430,6 +434,7 @@ local function buildLeaderboardWall(
 	-- The title is a sibling of the three panels, not a child of Panel1: the panels are the M2 slot and
 	-- stay empty, so the board reader can plant its own text without fighting ours.
 	makeLabel(surface, "Title", title, UDim2.fromScale(0.06, 0.10), UDim2.fromScale(0.88, 0.10))
+	return model
 end
 
 --- The auction board: 10x7 cream board, brass trim, brass legs, SurfaceGui scaffold (title band plus
@@ -838,6 +843,330 @@ local function clearTerraceFootprint(centreX: number, centreZ: number): number
 end
 
 -- ---------------------------------------------------------------------------------------------
+-- Board reader (LTY-20): fills the two leaderboard wall panels from LeaderboardSystem's snapshot.
+--
+-- This file owns the geometry, not the numbers: the text of every row comes from LeaderboardLogic's
+-- wall view (src/shared/LeaderboardLogic.luau, headless-tested) and the values come from
+-- LeaderboardSystem (OrderedDataStore written at settlement; in-memory in Studio, where API services
+-- are normally off). The reader is pcall-guarded and optional: a plaza without a board system still
+-- builds and shows the sample boards, never a blank well.
+--
+-- Refresh is event-driven (LeaderboardSystem.subscribe fires once per write) with a 5 s revision
+-- poll as a fallback, so there is no per-frame cost. A repaint only clears and rebuilds the content
+-- containers inside the panels; the wall's own parts are never touched.
+-- ---------------------------------------------------------------------------------------------
+
+local BOARD_ROW_FONT = Enum.Font.GothamMedium
+local BOARD_HEADER_FONT = Enum.Font.GothamBold
+local BOARD_ROW_ALPHA = 0.25 -- the local player's band, translucent so the text stays readable
+local BOARD_POLL_SECONDS = 5
+local BOARD_CONTENT = "BoardContent"
+
+type BoardSnapshot = LeaderboardLogic.Snapshot
+
+--- The slice of LeaderboardSystem this file uses. Structural and optional, like the lighting hook: a
+--- missing or half-built board system must never stop the plaza from existing.
+type BoardSource = {
+	init: () -> (),
+	snapshot: (localUserId: number?) -> BoardSnapshot?,
+	subscribe: ((BoardSnapshot) -> ()) -> () -> (),
+	revision: () -> number,
+}
+
+local wallTargets: { { model: Model, kind: LeaderboardLogic.BoardKind } } = {}
+
+--- LeaderboardSystem, started here when present (its init is idempotent and only wires the remote +
+--- the settlement write loop; the boot order itself stays in init.server.luau).
+local function resolveBoards(): BoardSource?
+	local module = script.Parent:FindFirstChild("LeaderboardSystem")
+	if module == nil or not module:IsA("ModuleScript") then
+		return nil
+	end
+	local ok, result = pcall(require, module :: ModuleScript)
+	if not ok then
+		warn(`[PlazaSystem] LeaderboardSystem require failed: {result}`)
+		return nil
+	end
+	local candidate = result :: BoardSource
+	if type(candidate) ~= "table" or type(candidate.snapshot) ~= "function" then
+		return nil
+	end
+	local started, err = pcall(function(): boolean
+		candidate.init()
+		return true
+	end)
+	if not started then
+		warn(`[PlazaSystem] LeaderboardSystem init failed: {err}`)
+		return nil
+	end
+	return candidate
+end
+
+--- The SurfaceGui of one wall, or nil when the wall was not built as expected.
+local function boardSurface(model: Model): SurfaceGui?
+	local panel = model:FindFirstChild("Panel")
+	if panel == nil or not panel:IsA("BasePart") then
+		return nil
+	end
+	local surface = panel:FindFirstChild("BoardSurface")
+	if surface == nil or not surface:IsA("SurfaceGui") then
+		return nil
+	end
+	return surface
+end
+
+--- The container inside `parent` that holds one repaint's Instances (cleared on every repaint).
+local function boardContent(parent: Instance): Frame
+	local existing = parent:FindFirstChild(BOARD_CONTENT)
+	if existing ~= nil and existing:IsA("Frame") then
+		existing:ClearAllChildren()
+		return existing
+	end
+	local frame = Instance.new("Frame")
+	frame.Name = BOARD_CONTENT
+	frame.BackgroundTransparency = 1
+	frame.BorderSizePixel = 0
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.ZIndex = 2
+	frame.Parent = parent
+	return frame
+end
+
+local function boardText(
+	parent: Instance,
+	name: string,
+	text: string,
+	size: UDim2,
+	position: UDim2,
+	colour: Color3,
+	font: Enum.Font
+): TextLabel
+	local label = Instance.new("TextLabel")
+	label.Name = name
+	label.BackgroundTransparency = 1
+	label.BorderSizePixel = 0
+	label.Text = text
+	label.TextColor3 = colour
+	label.Font = font
+	label.TextScaled = true
+	label.TextWrapped = false
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.Size = size
+	label.Position = position
+	label.ZIndex = 3
+	label.Parent = parent
+	return label
+end
+
+type WallTarget = { model: Model, kind: LeaderboardLogic.BoardKind }
+
+--- Paint one wall from one board: header, rows (rank / name / value), footer, studio tag.
+local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): ()
+	local surface = boardSurface(target.model)
+	if surface == nil then
+		return
+	end
+
+	local title = surface:FindFirstChild("Title")
+	if title ~= nil and title:IsA("TextLabel") then
+		title.Text = view.header
+		title.Font = BOARD_HEADER_FONT
+	end
+
+	local list = surface:FindFirstChild("Panel2")
+	if list == nil or not list:IsA("Frame") then
+		return
+	end
+	local content = boardContent(list)
+	-- Fixed row budget, not `#rows`: a board with two entries must leave four bands empty instead of
+	-- stretching two rows into giant text (there is always room for LeaderboardLogic.WALL_ROWS).
+	local rowCount = LeaderboardLogic.WALL_ROWS
+	for index, row in view.rows do
+		local band = Instance.new("Frame")
+		band.Name = `Row{index}`
+		band.BorderSizePixel = 0
+		band.BackgroundColor3 = BRASS
+		band.BackgroundTransparency = if row.isLocal then BOARD_ROW_ALPHA else 1
+		band.Position = UDim2.fromScale(0, (index - 1) / rowCount)
+		band.Size = UDim2.fromScale(1, 1 / rowCount)
+		band.ZIndex = 2
+		band.Parent = content
+
+		local ink = if row.isLocal then SLATE else CREAM
+		boardText(
+			band,
+			"Rank",
+			row.rankText,
+			UDim2.fromScale(0.1, 1),
+			UDim2.fromScale(0, 0),
+			if row.isLocal then SLATE else BRASS,
+			BOARD_ROW_FONT
+		)
+		boardText(
+			band,
+			"Name",
+			row.name,
+			UDim2.fromScale(0.62, 1),
+			UDim2.fromScale(0.11, 0),
+			ink,
+			BOARD_ROW_FONT
+		)
+		local value = boardText(
+			band,
+			"Value",
+			row.value,
+			UDim2.fromScale(0.26, 1),
+			UDim2.fromScale(0.74, 0),
+			ink,
+			BOARD_HEADER_FONT
+		)
+		value.TextXAlignment = Enum.TextXAlignment.Right
+	end
+
+	-- A board with no qualified player keeps its header and says why, instead of a blank well.
+	if #view.rows == 0 then
+		local empty = boardText(
+			content,
+			"Empty",
+			view.footer,
+			UDim2.fromScale(0.9, 0.3),
+			UDim2.fromScale(0.05, 0.35),
+			CREAM,
+			BOARD_ROW_FONT
+		)
+		empty.TextXAlignment = Enum.TextXAlignment.Center
+	end
+
+	local footer = surface:FindFirstChild("Panel3")
+	if footer ~= nil and footer:IsA("Frame") then
+		local footerContent = boardContent(footer)
+		local caption = if view.localLine ~= nil then view.localLine else view.footer
+		local captionLabel = boardText(
+			footerContent,
+			"Footer",
+			caption,
+			UDim2.fromScale(0.92, 1),
+			UDim2.fromScale(0.04, 0),
+			if view.localLine ~= nil then BRASS else CREAM,
+			BOARD_ROW_FONT
+		)
+		captionLabel.TextXAlignment = Enum.TextXAlignment.Center
+	end
+
+	-- STUDIO PREVIEW corner tag (LTY-20): sample/in-memory boards are never passed off as live.
+	local existingTag = surface:FindFirstChild("StudioTag")
+	local tag: TextLabel? = if existingTag ~= nil and existingTag:IsA("TextLabel")
+		then existingTag
+		else nil
+	if tag == nil then
+		tag = boardText(
+			surface,
+			"StudioTag",
+			"STUDIO PREVIEW",
+			UDim2.fromScale(0.3, 0.06),
+			UDim2.fromScale(0.64, 0.01),
+			BRASS,
+			BOARD_HEADER_FONT
+		)
+		local label = tag :: TextLabel
+		label.TextXAlignment = Enum.TextXAlignment.Right
+		label.ZIndex = 4
+	end
+	(tag :: TextLabel).Visible = view.studioPreview
+
+	target.model:SetAttribute("board", target.kind)
+	target.model:SetAttribute("boardRows", #view.rows)
+	target.model:SetAttribute("boardStudioPreview", view.studioPreview)
+	target.model:SetAttribute("boardFooter", view.footer)
+end
+
+--- Repaint both walls from one snapshot. `localUserId` is the player whose row gets the brass band.
+local function paintBoards(snapshot: BoardSnapshot?, localUserId: number?): ()
+	for _, target in wallTargets do
+		local board = if snapshot ~= nil
+			then LeaderboardLogic.boardOf(snapshot, target.kind)
+			else LeaderboardLogic.previewBoard(target.kind)
+		local view = LeaderboardLogic.wallView(board, {
+			localUserId = localUserId,
+			topN = LeaderboardLogic.WALL_ROWS,
+		})
+		local ok, err = pcall(function(): boolean
+			paintWall(target, view)
+			return true
+		end)
+		if not ok then
+			warn(`[PlazaSystem] board paint failed on the {target.kind} wall: {err}`)
+		end
+	end
+	local folder = Workspace:FindFirstChild(PLAZA_FOLDER_NAME)
+	if folder ~= nil and snapshot ~= nil then
+		folder:SetAttribute("boardRevision", snapshot.revision)
+		folder:SetAttribute("boardDay", snapshot.day)
+		folder:SetAttribute("boardStudioPreview", snapshot.studioPreview)
+	end
+end
+
+--- The single online player, when the server has exactly one (Studio). A SurfaceGui is one shared
+--- texture, so a crowded server cannot band a per-viewer row — the client panel does that
+--- (src/client/ui/LeaderboardPanel.luau); the wall bands #1 and prints who is watching in Studio.
+local function soloUserId(): number?
+	local players = game:GetService("Players"):GetPlayers()
+	if #players ~= 1 then
+		return nil
+	end
+	return players[1].UserId
+end
+
+--- Paint now, then again whenever the boards are rewritten.
+local function startBoardWatch(source: BoardSource?): ()
+	local function repaint(): ()
+		if source == nil then
+			paintBoards(nil, nil)
+			return
+		end
+		local localUserId = soloUserId()
+		local ok, result = pcall(source.snapshot, localUserId)
+		if not ok then
+			warn(`[PlazaSystem] board snapshot failed: {result}`)
+			return
+		end
+		paintBoards(result :: BoardSnapshot?, localUserId)
+	end
+
+	repaint()
+	if source == nil then
+		return
+	end
+
+	if type(source.subscribe) == "function" then
+		local subscribe = source.subscribe
+		local subscribed = pcall(function(): boolean
+			subscribe(function()
+				repaint()
+			end)
+			return true
+		end)
+		if subscribed then
+			return
+		end
+	end
+
+	-- Fallback: 5 s revision poll, only when the board system offers no subscription hook.
+	task.spawn(function()
+		local last = source.revision()
+		while true do
+			task.wait(BOARD_POLL_SECONDS)
+			local ok, current = pcall(source.revision)
+			if ok and current ~= last then
+				last = current
+				repaint()
+			end
+		end
+	end)
+end
+
+-- ---------------------------------------------------------------------------------------------
 -- Build
 -- ---------------------------------------------------------------------------------------------
 
@@ -850,6 +1179,7 @@ local function build(): Built
 	partCount = 0
 	table.clear(globes)
 	table.clear(lights)
+	table.clear(wallTargets)
 
 	local existing = Workspace:FindFirstChild(PLAZA_FOLDER_NAME)
 	if existing ~= nil then
@@ -905,12 +1235,19 @@ local function build(): Built
 
 	-- Leaderboard walls: a V on the north park grass, both faces turned at the spawn.
 	local landmarks = makeFolder(folder, "Landmarks")
-	local titles: { string } = { "TOP BUSINESSES", "PORTFOLIO NET" }
+	local titles: { string } = {
+		LeaderboardLogic.header("count"),
+		LeaderboardLogic.header("avg"),
+	}
 	for index = 1, 2 do
 		local sign = if index == 1 then -1 else 1
 		local x = centreX + sign * WALL_SPOT
 		local z = centreZ - WALL_SPOT
-		buildLeaderboardWall(landmarks, index, x, z, centreX - x, centreZ - z, 1, titles[index])
+		local wall =
+			buildLeaderboardWall(landmarks, index, x, z, centreX - x, centreZ - z, 1, titles[index])
+		-- Wall 1 is the west board (business count), wall 2 the east one (portfolio average).
+		local kind: LeaderboardLogic.BoardKind = if index == 1 then "count" else "avg"
+		table.insert(wallTargets, { model = wall, kind = kind })
 	end
 	buildAuctionBoard(landmarks, centreX + AUCTION_SPOT_X, centreZ, padTopY)
 	buildAdvisorStand(landmarks, centreX + KIOSK_SPOT_X, centreZ, padTopY)
@@ -1046,6 +1383,15 @@ function PlazaSystem.init(): ()
 	local built = build()
 	print(`[PlazaSystem] plaza ready - {built.props} props`)
 	startNightWatch(lighting)
+
+	-- LTY-20: fill the two leaderboard walls. Event-driven; with no board system the walls fall back
+	-- to the sample boards so they are never dark.
+	local boards = resolveBoards()
+	startBoardWatch(boards)
+	print(
+		`[PlazaSystem] leaderboard walls wired ({#wallTargets} walls, `
+			.. `{if boards ~= nil then "LeaderboardSystem live boards" else "sample boards"})`
+	)
 end
 
 return PlazaSystem

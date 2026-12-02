@@ -76,6 +76,17 @@ local SLABS_PER_BLOCK = SLABS_PER_SIDE * SLABS_PER_SIDE
 local BLOCK_COUNT = BLOCKS_W * BLOCKS_H
 local SLAB_COUNT = BLOCK_COUNT * SLABS_PER_BLOCK
 
+-- Block leases (R3/R9, LTY-15): a block is never sold whole, only leased at auction. The auction
+-- list price — the floor every bid must reach — is derived from the block's district slab price
+-- (GAME_SPEC §6) so a client can never pick its own floor:
+--     lease list price = LEASE_LIST_MULTIPLE x district slab price
+-- ★1 Docks 1,000 … ★5 Parkside 50,000. A starting default for playtest tuning, exactly like the
+-- slab prices themselves (design/DECISIONS.md).
+local LEASE_LIST_MULTIPLE = 2
+-- R9: ★4/★5 blocks are premium land — lease-auction-only. Force auctions are allowed on ANY
+-- block (see CityStoreLogic.canStartAuction); this threshold only gates voluntary lease auctions.
+local PREMIUM_MIN_STARS = 4
+
 -- The 2x2-block central park lives inside the Parkside district (rows 3-4, cols 4-5).
 local PARK_ROW_MIN = 3
 local PARK_ROW_MAX = 4
@@ -151,6 +162,8 @@ CityLogic.SLAB_STUDS = SLAB_STUDS
 CityLogic.ROAD_STUDS = ROAD_STUDS
 CityLogic.EXPECTED_DISTRICT_COUNTS = EXPECTED_DISTRICT_COUNTS
 CityLogic.PALETTE = PALETTE
+CityLogic.LEASE_LIST_MULTIPLE = LEASE_LIST_MULTIPLE
+CityLogic.PREMIUM_MIN_STARS = PREMIUM_MIN_STARS
 
 --- True for the 2x2-block park at the city centre (rows 3-4, cols 4-5). The park blocks are
 --- Parkside district blocks; park-owned decoration is a world-build concern, not a layout one.
@@ -385,6 +398,27 @@ function CityLogic.blockStars(block: string): number
 		error(`CityLogic.blockStars: "{block}" is not a valid block id`, 2)
 	end
 	return CityLogic.districtStars(CityLogic.districtForBlock(row, col))
+end
+
+--- True when the block is premium land (★4/★5, R9): it can only be leased through an auction.
+--- Errors on a malformed block id (blockStars is the authority on the star rating).
+function CityLogic.isPremiumBlock(block: string): boolean
+	return CityLogic.blockStars(block) >= PREMIUM_MIN_STARS
+end
+
+--- Auction list price (the bid floor) of a block lease, R9 / LTY-15: LEASE_LIST_MULTIPLE times the
+--- block's district slab price. Server-derived on purpose — a client never sends a floor. Errors on
+--- a malformed block id, because a silent 0 would let every bid pass the floor check.
+function CityLogic.blockLeaseListPrice(block: string): number
+	local row, col = CityLogic.parseBlockId(block)
+	if row == nil or col == nil then
+		error(`CityLogic.blockLeaseListPrice: "{block}" is not a valid block id`, 2)
+	end
+	local data = CityLogic.districtData(CityLogic.districtForBlock(row, col))
+	if data == nil then
+		error(`CityLogic.blockLeaseListPrice: no district data for block ({row}, {col})`, 2)
+	end
+	return data.slabPrice * LEASE_LIST_MULTIPLE
 end
 
 --- Outline plate tint of an un-owned block: the district's star colour, except the park blocks

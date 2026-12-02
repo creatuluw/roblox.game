@@ -39,12 +39,36 @@
 -- price, ownership, cash — is server state. Order of checks is cheapest first, so a forged id
 -- costs no profile read and a flooded client costs no work past the limiter.
 --
+-- LTY-22 hardening: (a) the id is pattern-checked, then map-checked (CityLogic.isValidSlabId); a
+-- park id and an out-of-grid id are refused before the profile wait; (b) 10 purchases per rolling
+-- minute per UserId; (c) nothing client-supplied reaches state — the price is read from CityLogic
+-- and the balance from the profile; (d) a double-buy race is decided by CityStore.claimSlab (the
+-- single-authority mutation), so a lost race replies "taken" instead of charging twice; (e) the
+-- handler is wrapped in Net.guard, so a payload that still throws is one deduped warning rather than
+-- a stack trace per call.
+--
 -- Remotes:
 --   CityBuySlabRequest(slabId)        server validates, then replies
 --   CityBuySlabReply({ok, reason?})   { ok = false, reason = <code> } on refusal
 --   CitySync({slabs = {[slabId]: true}, cash, ownerBlockColors, ownerBlocks}) — the receiving
 --   player's owned-slab snapshot plus the city's block ownership map (LTY-26). Sent on join and
 --   after each claim; the full-city slab sync is M2 scope (one authoritative server per city).
+--
+-- Block rent (R8 / LTY-14) — `settleBlockRent(day)`:
+--   Every business already pays 10% of its GROSS revenue as rent inside its own settlement ledger
+--   (SettlementLogic.settleBusiness writes the `rent` line; it is part of `net`). This system owns
+--   where that money GOES: the block's landlord when the block is leased (R9 auction winner,
+--   CityStore.leaseOf), else the city treasury ledger (a sink, never a player's cash). A landlord's
+--   own business is charged but the rent goes to the city instead of round-tripping to himself
+--   (ADR-004's exemption).
+--
+--   CONTRACT for the settlement side (M2 offline step): call `CitySystem.settleBlockRent(day)` ONCE
+--   per settled game day, AFTER the businesses' ledger entries for that day are written. It reads
+--   each business's own `rent` line for `day` (it never re-derives the charge), so it is safe to
+--   call again for the same day — the report is cached per day and the second call changes
+--   nothing. Returns a RentReport with the exact routing (per-landlord credits, treasury total).
+--   A landlord who is offline is paid through CityStore.holdCash and gets the cash on his next
+--   join (the module pays out claimed held cash in its own PlayerAdded path).
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -53,6 +77,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Game = ReplicatedStorage:WaitForChild("Game")
 local Net = require(Game:WaitForChild("Net"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
+local CityStoreLogic = require(Game:WaitForChild("CityStoreLogic"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -120,10 +145,40 @@ type CitySystemModule = {
 	syncPlayer: (player: Player) -> (),
 	-- Re-tint every block outline from the city registry (owner colour vs district tint).
 	refreshBlockOutlines: () -> (),
+	-- R8 / LTY-14: route one settled day's rent to landlords / the city treasury. Idempotent per day.
+	settleBlockRent: (day: number) -> RentReport,
+}
+
+--- One settled day's rent routing (R8 / LTY-14). Every amount is the businesses' OWN ledger rent
+--- line for that day, so `total` always equals what the settlement charged.
+export type RentReport = {
+	day: number,
+	-- businesses whose ledger has a rent line for that day
+	businesses: number,
+	-- total rent charged that day
+	total: number,
+	-- part of it credited to landlords
+	toLeaseholders: number,
+	-- part of it sunk into the city treasury ledger (unleased blocks + landlord exemptions)
+	toTreasury: number,
+	-- rent withheld from a landlord because the business was his own (ADR-004)
+	exempt: number,
+	-- rent owed to an offline landlord, held and paid on his next join
+	held: number,
+	-- blocks among the bills that currently have a landlord
+	leases: number,
+	-- running treasury balance after this day
+	treasuryBalance: number,
+	-- true when this day had already been routed (nothing changed on this call)
+	alreadySettled: boolean,
+	-- landlord userId -> rent credited (live or held)
+	credits: { [number]: number },
 }
 
 local inited = false
 local limiter = Net.limiter(BUY_LIMIT_PER_MINUTE)
+-- R8: day -> the routing report, so a repeated settlement of the same day cannot pay rent twice.
+local rentReports: { [number]: RentReport } = {}
 
 local buyRequest: RemoteEvent? = nil
 local buyReply: RemoteEvent? = nil
@@ -394,8 +449,136 @@ local function deny(player: Player, reason: string, slabId: string?): ()
 	reply(player, { ok = false, reason = reason, slabId = slabId })
 end
 
+-- Forward declaration: payCash (R8 rent) refreshes the payer's snapshot, but the snapshot itself is
+-- defined below with the rest of the sync surface.
+local syncPlayer: (player: Player) -> ()
+
+--- Pay `amount` to a player: straight into a loaded profile, or held in the city registry when he is
+--- not in this session (the money is then paid on his next join). Returns true when it was paid
+--- live.
+local function payCash(userId: number, amount: number): boolean
+	if amount <= 0 then
+		return true
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	local data = if player ~= nil then DataSystem.get(player) else nil
+	if player == nil or data == nil then
+		CityStore.holdCash(userId, amount)
+		return false
+	end
+	data.cash += amount
+	syncPlayer(player)
+	return true
+end
+
+--- The rent line a business's own ledger has for `day`, or nil when it did not trade that day.
+--- Reading the ledger (instead of re-deriving 10% here) is what keeps the charge and the payout
+--- agreed by construction: one number, charged once, routed once.
+local function dailyRent(record: DataSystem.BusinessRecord, day: number): number?
+	for _, line in record.ledger do
+		if line.day == day then
+			return line.rent
+		end
+	end
+	return nil
+end
+
+--- R8 / LTY-14: route one settled day's block rent to the block's landlord, or to the city
+--- treasury when the block is unleased. Idempotent per day (see the module header for the
+--- settlement-side contract). The pure decisions live in CityStoreLogic.routeRent; this function only
+--- applies them (cash / treasury ledger / held cash) and reports what happened.
+local function settleBlockRent(day: number): RentReport
+	local cached = rentReports[day]
+	if cached ~= nil then
+		return {
+			day = cached.day,
+			businesses = cached.businesses,
+			total = cached.total,
+			toLeaseholders = cached.toLeaseholders,
+			toTreasury = cached.toTreasury,
+			exempt = cached.exempt,
+			held = cached.held,
+			leases = cached.leases,
+			treasuryBalance = cached.treasuryBalance,
+			alreadySettled = true,
+			credits = table.clone(cached.credits),
+		}
+	end
+
+	local leases = CityStore.allLeases()
+	local bills: { CityStoreLogic.RentBill } = {}
+	local leasedBlocks: { [string]: boolean } = {}
+	for _, entry in CityStore.allBusinesses() do
+		local rent = dailyRent(entry.record, day)
+		local blockId = CityLogic.blockOfSlab(entry.slabId)
+		if rent ~= nil and rent > 0 and blockId ~= nil then
+			table.insert(bills, {
+				slabId = entry.slabId,
+				blockId = blockId,
+				payerUserId = entry.ownerUserId,
+				amount = rent,
+			})
+			if leases[blockId] ~= nil then
+				leasedBlocks[blockId] = true
+			end
+		end
+	end
+
+	local routing = CityStoreLogic.routeRent(bills, leases)
+
+	-- Landlord side: the leaseholder's cash (or held for him). payCash refreshes his CitySync.
+	local heldTotal = 0
+	for landlordId, amount in routing.credits do
+		if not payCash(landlordId, amount) then
+			heldTotal += amount
+		end
+	end
+
+	-- City side: the treasury ledger (R8 sink), one entry per treasury-routed bill.
+	local treasuryTotal = 0
+	local exemptTotal = 0
+	for _, route in routing.routes do
+		if route.destination == "treasury" then
+			treasuryTotal += route.amount
+			if route.exempt then
+				exemptTotal += route.amount
+			end
+			CityStore.creditTreasury(day, route.blockId, route.amount, "rent")
+		end
+	end
+
+	local leased = 0
+	for _ in leasedBlocks do
+		leased += 1
+	end
+
+	local report: RentReport = {
+		day = day,
+		businesses = #bills,
+		total = routing.total,
+		toLeaseholders = routing.toLeaseholders,
+		toTreasury = treasuryTotal,
+		exempt = exemptTotal,
+		held = heldTotal,
+		leases = leased,
+		treasuryBalance = CityStore.treasury().balance,
+		alreadySettled = false,
+		credits = routing.credits,
+	}
+	rentReports[day] = report
+
+	if report.total > 0 then
+		print(
+			`[CitySystem] rent day {day}: {report.total} on {report.businesses} business(es) - `
+				.. `{report.toLeaseholders} to {report.leases} landlord block(s), `
+				.. `{report.toTreasury} to the city treasury (balance {report.treasuryBalance})`
+		)
+	end
+	return report
+end
+
 --- Push the player's owned-slab snapshot. Called on join and after a successful claim.
-local function syncPlayer(player: Player): ()
+function syncPlayer(player: Player): ()
 	local event = citySync
 	if event == nil then
 		return
@@ -550,7 +733,7 @@ local function init(): ()
 
 	local request = buyRequest
 	if request ~= nil then
-		request.OnServerEvent:Connect(onBuySlabRequest)
+		request.OnServerEvent:Connect(Net.guard("CityBuySlabRequest", onBuySlabRequest))
 	end
 
 	local function onPlayerAdded(player: Player)
@@ -560,6 +743,13 @@ local function init(): ()
 				return
 			end
 			restoreOwnership(player, data)
+			-- R8: rent/escrow cash that was held while this player was away is paid on join.
+			-- claimHeldCash zeroes the entry, so two claimers can never pay the same cash twice.
+			local owed = CityStore.claimHeldCash(player.UserId)
+			if owed > 0 then
+				data.cash += owed
+				print(`[CitySystem] paid {owed} held city cash to {player.Name}`)
+			end
 			syncPlayer(player)
 		end)
 	end
@@ -594,6 +784,7 @@ local CitySystem: CitySystemModule = {
 	init = init,
 	syncPlayer = syncPlayer,
 	refreshBlockOutlines = refreshBlockOutlines,
+	settleBlockRent = settleBlockRent,
 }
 
 return CitySystem
