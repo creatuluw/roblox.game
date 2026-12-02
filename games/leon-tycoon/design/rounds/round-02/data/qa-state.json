@@ -1,0 +1,44 @@
+{
+  "playtest": "fresh restart, Rojo live, Studio window visible",
+  "qaCommands": 18,
+  "stateDump_preSetup": {"permits": 1, "cash": 500, "businesses": 0, "day": -1, "timeOffset": 0},
+  "setup": {
+    "cashGrant": 50000,
+    "permitsSet": {"value": 5, "result": "ok"},
+    "slabsGranted": ["B11:S11", "B22:S11", "B33:S11", "B37:S11"],
+    "businessesPlaced": [
+      {"slab": "B11:S11", "archetype": "Bakery", "cost": 800},
+      {"slab": "B22:S11", "archetype": "Grocer", "cost": 1000},
+      {"slab": "B33:S11", "archetype": "Cinema", "cost": 4000}
+    ],
+    "businessRefused": {"archetype": "Hotel", "reason": "locked (even after Permits.set 5)"},
+    "settlementRun": {"day": 0, "owners": 1, "businesses": 3, "totalNet": 801, "insolvent": 0}
+  },
+  "parkGuard": {
+    "slabGrant_B44": "refused: 'park blocks are protected'",
+    "slabGrant_B45": "refused: 'park blocks are protected'",
+    "businessPlace_B44": "NOT refused - silently ignores park blockId and places on first free owned slab (B11:S11); claim 6 second half FALSE",
+    "businessPlace_noOwnedSlab": "refused: 'no owned slab is free - run Slab.grant first'"
+  },
+  "lighting": {
+    "boot": {"clockTime": 5.53, "atmosphere": true, "sky": true, "bloom": true, "bootPrint": "rig ready ... cycle running"},
+    "afterSet12": {"clockTime": 12.0, "brightness": 3.0, "latencySec": "<=5"},
+    "afterSet17": {"clockTime": 17.0, "brightness": 1.89, "outAmbient": [0.531, 0.449, 0.387], "console": "sun 17:00 (golden), darkness=0.50"},
+    "afterSet22": {"clockTime": 22.0, "brightness": 0.9, "outAmbient": [0.173, 0.227, 0.314], "fogColor": [0.078, 0.106, 0.157], "starCount": 3000, "latencySec": "<=5"}
+  },
+  "cityLife": {
+    "bootPrint": "96 citizens, 54 cars, 3 buses (phase closed, 1079 B/tick)",
+    "night22h_workspaceCount": {"citizenModels": 101, "carModels": 54},
+    "nightReduction": "NOT observed - 101 > 96; claimed Clock.set day/night staging of life pools NOT verified"
+  },
+  "plaza": {"bootPrint": "plaza ready - 151 props", "descendants": 218, "baseParts": 151},
+  "ownerCarpets": {
+    "taggedCount": 192,
+    "ownedB11S": {"color": [0.878, 0.208, 0.608], "note": "magenta owner tint", "transparency": 0.25},
+    "ownedB22S": {"color": [0.878, 0.208, 0.608], "transparency": 0.25},
+    "unownedB12S": {"color": [0.851, 0.643, 0.255], "note": "district star tint (yellow)", "transparency": 0.25}
+  },
+  "assetError203785492": {"bootOccurrences": 3, "scriptGrep": "No matches found - consumer not in synced scripts"},
+  "cityLifeRemoteBug": "Remotes.CityLife client invocation queue exhausted, 1024+ events dropped, no OnClientEvent consumer on client",
+  "hotelLocked": "Hotel refused 'locked' even after Permits.set 5 - permit chain slot not unlocked by the QA command"
+}

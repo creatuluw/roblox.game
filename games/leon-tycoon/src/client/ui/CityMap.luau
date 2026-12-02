@@ -1,75 +1,83 @@
 --!strict
 -- src/client/ui/CityMap.luau
--- LeonTycoon 2D city map (zoomed-out fidelity): a top-down view of the shared city that mirrors
--- the 3D world's block colours, plus a permanent HUD minimap and a "Map" button that opens it.
+-- LeonTycoon city map screen (GAME_SPEC §8 Screens: "City Map (district stars, slab prices,
+-- ownership)"), plus the always-on HUD minimap and the "Map" button that opens it.
 --
--- Target look (docs/reference/visual-refs/monopoly-tycoon/, MT's zoomed-out city): colour-coded
--- blocks with the street grid between them, dense enough to read the whole city in one glance.
--- The tile colour is the district's star rating — ★1 teal, ★2 yellow, ★3 green, ★4 purple, ★5 red —
--- which is also the tint WorldGenPlan gives the 3D block outlines, so the map and the world agree.
+-- Target look (docs/reference/visual-refs/monopoly-tycoon/, mt_02 / mt_12): the whole city as one
+-- flat board — 48 district-tinted blocks with the asphalt street grid showing between them, the
+-- canal and its two bridges hinted on the east edge, and a colour key in the bottom-right corner.
 --
--- Pure view, like Hud / ManagePanel: nothing here talks to the server. Slab ownership and the
--- business list are read through the injected getters, which init.client.luau fills from the
--- payloads it already receives (CitySync / CityBuySlabReply / BusinessPlaceReply).
+-- Every colour, glyph, count and caption comes from src/shared/MapViewModel.luau, which is
+-- engine-free and headless-tested (tests/map_view_model.spec.luau). This file only paints Instances
+-- and forwards taps, so the screen cannot invent an owner or a price the model did not decide.
 --
--- Geometry: 8 columns x 6 rows of 56-stud blocks with a 16-stud street between them, straight out
--- of CityLogic — the same source CityLogic feeds WorldGenPlan, so the map cannot drift from the
--- city. Each block is a 7x7 slab grid: owned slabs get a white dot, businesses a larger gold one,
--- at their real position inside the block.
+-- What the board shows:
+--   * district ★ band  -> the district colour saturates the tile OUTLINE around a muted land fill,
+--                         and `stars` pips sit in the corner: the band is never colour-only
+--   * ownership        -> the SATURATED CityLogic owner colour (8 slots) as the fill; you vs a rival
+--                         is spelled out in the detail card and in the key's "you are #k"
+--   * plots            -> owner fill + cream inner ring (an owned lot)
+--   * business         -> owner fill + brass ring + brass dot
+--   * park             -> park green, protected, never for sale
+--   * tap a block      -> the detail card: name, ★, slab price, owner, for-sale state
+--   * key (bottom)     -> 6 district bands with their ★ and slab price, the 3 tile states, and the
+--                         owner-colour strip
 --
--- Built from Instance code only (no prefabs, no Studio-authored GUI), mobile-first: the card is
--- 92% x 86% of the screen, tap targets are >= 56 px and no text is below 18 px (§8).
+-- OWNERSHIP SYNC GAP (documented, not faked): CitySync already sends `ownerBlocks` and
+-- `ownerBlockColors` (CitySystem) but init.client.luau does not thread them here yet, so the map
+-- paints the LOCAL player's blocks from `getOwnedSlabs` (through CityLogic.blockOwners) and shows
+-- every other block as un-owned land. Passing the optional `getOwnerBlocks` dep is the one-line
+-- wiring that lights the rest of the city up — no change needed in this file.
+--
+-- Mobile-first (§8): card 94% x 90% (clamped 340x560 .. 660x820), every button is >= 56 px and no
+-- text is below 18 px. A phone tile is only ~38 px wide (8 blocks across 390 px is physics, not a
+-- bug), so the detail card's Prev/Next pair is the 56 px path to every block, and taps snap to the
+-- block whose cell was hit (the hit boxes tile the board, streets included).
+-- Closed by one gesture: the X, a scrim tap, Escape or gamepad B.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local Game = ReplicatedStorage:WaitForChild("Game")
 local CityLogic = require(Game:WaitForChild("CityLogic"))
+local MapViewModel = require(Game:WaitForChild("MapViewModel"))
+local Theme = require(script.Parent.Theme)
 
-local CREAM = Color3.fromHex("#F2E8D5")
-local SLATE = Color3.fromHex("#4A5568")
-local CANAL = Color3.fromHex("#2E8B8B")
-local BRASS = Color3.fromHex("#D9A441")
-local BRICK = Color3.fromHex("#B5482F")
-local INK = Color3.fromHex("#2B2118")
-local ASPHALT = Color3.fromHex("#3A3F46")
-local WHITE = Color3.fromHex("#FFFFFF")
+local colours = Theme.palette()
+local text = Theme.Text
+local space = Theme.Space
+local radius = Theme.Radius
+local TAP = Theme.Touch
 
--- District star rating -> block colour. Mirrors WorldGenPlan's STAR_COLORS on purpose: the map
--- is the 2D read of the same information the 3D outlines carry.
-local STAR_COLORS: { [number]: Color3 } = {
-	[1] = CANAL, -- #2E8B8B
-	[2] = BRASS, -- #D9A441
-	[3] = Color3.fromHex("#5A8F4C"),
-	[4] = Color3.fromHex("#8B4B8B"),
-	[5] = BRICK, -- #B5482F
-}
+-- ── Layout ──────────────────────────────────────────────────────────────────────────────────
 
--- Grid: 8 blocks wide, 6 tall (CityLogic.BLOCKS_W / BLOCKS_H), with a road gap between blocks.
-local GRID_COLS = 8
-local GRID_ROWS = 6
-local GAP_RATIO = 0.16
-local TILE_W = 1 / (GRID_COLS + (GRID_COLS - 1) * GAP_RATIO)
-local TILE_H = 1 / (GRID_ROWS + (GRID_ROWS - 1) * GAP_RATIO)
-local GAP_W = TILE_W * GAP_RATIO
-local GAP_H = TILE_H * GAP_RATIO
--- Container aspect that makes the tiles square (8x6 blocks, so the city is wider than tall).
-local MAP_ASPECT = (GRID_COLS + (GRID_COLS - 1) * GAP_RATIO)
-	/ (GRID_ROWS + (GRID_ROWS - 1) * GAP_RATIO)
--- Every block is a 7x7 grid of slabs; dots sit at their slab's real place inside the block.
-local SLAB_CELLS = 7
+local HEADER_H = 76
+local DETAIL_H = 176
+local LEGEND_H = 160
+local GAP = 8
+local PAD = 12
 
--- HUD minimap: 148 px wide, tucked under the clock chip (the HUD owns y 100..168 top right).
-local MINIMAP_TOP = 240
-local MINIMAP_WIDTH = 148
-local MINIMAP_HEIGHT = 116
-local MINIMAP_DOT = 3
-local MAP_DOT = 5
+-- HUD strip on the right: the clock chip owns y 100..200 (Hud), so the Map button starts below it.
+local MAP_BUTTON_TOP = 208
+local MAP_BUTTON_W = 76
+local MINIMAP_TOP = MAP_BUTTON_TOP + TAP + GAP
+local MINIMAP_W = 152
+local MINIMAP_H = 118
 
-local TITLE_TEXT = 24
-local BODY_TEXT = 18
-local TAP_SIZE = 56
-local CARD_HEADER_HEIGHT = 68
-local CARD_LEGEND_HEIGHT = 56
+local CARD_MIN_W = 340
+local CARD_MIN_H = 560
+local CARD_MAX_W = 660
+local CARD_MAX_H = 820
+
+local KEY_TITLE_H = 22
+local KEY_ROW_H = 22
+local KEY_SWATCH = 14
+local KEY_PRICE_W = 66
+local KEY_RIGHT_W = 100
+local KEY_OWNER_W = KEY_SWATCH * 4 + 4 * 3
+
+-- ── Types ───────────────────────────────────────────────────────────────────────────────────
 
 export type Deps = {
 	-- Usually the ScreenGui; the minimap, the Map button and the full-map scrim go here.
@@ -79,6 +87,10 @@ export type Deps = {
 	-- Slab ids that carry a business (client-tracked from BusinessPlaceReply).
 	getBusinesses: () -> { string },
 	onClose: (() -> ())?,
+	-- CitySync `ownerBlocks` (blockId -> dominant owner userId). Optional: see the sync gap above.
+	getOwnerBlocks: (() -> { [string]: number })?,
+	-- Local player userId (defaults to Players.LocalPlayer.UserId).
+	getLocalUserId: (() -> number)?,
 }
 
 export type MapApi = {
@@ -91,180 +103,136 @@ export type MapApi = {
 	close: () -> (),
 	toggle: () -> (),
 	isOpen: () -> boolean,
-	-- Re-read the deps and redraw the owned / business dots (call after a payload arrives).
+	-- Re-read the deps and repaint (call after a payload arrives).
 	refresh: () -> (),
+	-- Select one block (nil clears the selection) — QA / hud entry points.
+	select: (blockId: string?) -> (),
 }
 
-local function round(parent: Instance, radius: number): ()
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, radius)
-	corner.Parent = parent
+type Tile = {
+	tap: TextButton,
+	fill: Frame,
+	stroke: UIStroke,
+	ring: Frame,
+	ringStroke: UIStroke,
+	dot: Frame,
+	pips: { Frame },
+}
+
+type MiniTile = {
+	fill: Frame,
+	dot: Frame,
+}
+
+-- ── Instance helpers ────────────────────────────────────────────────────────────────────────
+
+local function round(parent: Instance, corner: number): UICorner
+	local uiCorner = Instance.new("UICorner")
+	uiCorner.CornerRadius = UDim.new(0, corner)
+	uiCorner.Parent = parent
+	return uiCorner
 end
 
-local function outline(parent: Instance, colour: Color3, thickness: number): ()
+local function outline(parent: Instance, colour: Color3, thickness: number): UIStroke
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = colour
 	stroke.Thickness = thickness
 	stroke.Parent = parent
+	return stroke
 end
 
-local function pad(parent: Instance, amount: number): ()
+local function pad(parent: Instance, amount: number): UIPadding
 	local padding = Instance.new("UIPadding")
 	padding.PaddingTop = UDim.new(0, amount)
 	padding.PaddingBottom = UDim.new(0, amount)
 	padding.PaddingLeft = UDim.new(0, amount)
 	padding.PaddingRight = UDim.new(0, amount)
 	padding.Parent = parent
+	return padding
+end
+
+--- ZIndex above a parent that may be a plain Instance (the caller's ScreenGui is a GuiObject).
+local function zAbove(parent: Instance): number
+	if parent:IsA("GuiObject") then
+		return parent.ZIndex + 1
+	end
+	return 1
 end
 
 local function label(
 	parent: Instance,
 	name: string,
-	text: string,
-	textSize: number,
+	contents: string,
+	size: number,
 	colour: Color3
 ): TextLabel
-	local textLabel = Instance.new("TextLabel")
-	textLabel.Name = name
-	textLabel.BackgroundTransparency = 1
-	textLabel.Text = text
-	textLabel.TextSize = textSize
-	textLabel.TextColor3 = colour
-	textLabel.Font = Enum.Font.GothamMedium
-	textLabel.TextXAlignment = Enum.TextXAlignment.Left
-	textLabel.TextYAlignment = Enum.TextYAlignment.Center
-	textLabel.Parent = parent
-	return textLabel
+	local element = Instance.new("TextLabel")
+	element.Name = name
+	element.BackgroundTransparency = 1
+	element.BorderSizePixel = 0
+	element.Text = contents
+	element.TextSize = size
+	element.TextColor3 = colour
+	element.Font = Enum.Font.GothamMedium
+	element.TextXAlignment = Enum.TextXAlignment.Left
+	element.TextYAlignment = Enum.TextYAlignment.Center
+	element.ZIndex = zAbove(parent)
+	element.Parent = parent
+	return element
 end
 
 local function button(
 	parent: Instance,
 	name: string,
-	text: string,
-	colour: Color3,
+	contents: string,
+	background: Color3,
 	width: number
 ): TextButton
 	local tap = Instance.new("TextButton")
 	tap.Name = name
-	tap.Text = text
-	tap.TextSize = 20
+	tap.Text = contents
+	tap.TextSize = text.body
 	tap.Font = Enum.Font.GothamBold
-	tap.TextColor3 = INK
-	tap.BackgroundColor3 = colour
+	tap.TextColor3 = colours.ink
+	tap.BackgroundColor3 = background
 	tap.BorderSizePixel = 0
 	tap.AutoButtonColor = true
 	tap.Selectable = true
-	tap.Size = UDim2.fromOffset(width, TAP_SIZE)
+	tap.Size = UDim2.fromOffset(width, TAP)
+	tap.ZIndex = zAbove(parent)
 	tap.Parent = parent
-	round(tap, 12)
+	round(tap, radius.chip)
 	return tap
 end
 
---- Top-left corner of the tile for a block row/col (1-based), as a fraction of the tile area.
-local function cellPosition(row: number, col: number): UDim2
-	return UDim2.fromScale((col - 1) * (TILE_W + GAP_W), (row - 1) * (TILE_H + GAP_H))
+local function toColor(rgb: MapViewModel.Rgb): Color3
+	return Color3.fromRGB(rgb.r, rgb.g, rgb.b)
 end
 
---- One square tile per block, coloured by the block's district stars. Returns blockId -> tile so
---- the marks layer can find a tile without re-deriving the grid.
-local function buildTiles(parent: Instance, baseZ: number): { [string]: Frame? }
-	local tiles: { [string]: Frame? } = {}
-	for row = 1, GRID_ROWS do
-		for col = 1, GRID_COLS do
-			local blockId = CityLogic.blockId(row, col)
-			local district = CityLogic.districtForBlock(row, col)
-			local data = CityLogic.districtData(district)
-			local stars = if data ~= nil then data.stars else 1
-			local tile = Instance.new("Frame")
-			tile.Name = `Tile_{blockId}`
-			tile.BackgroundColor3 = STAR_COLORS[stars] or SLATE
-			tile.BorderSizePixel = 0
-			tile.Position = cellPosition(row, col)
-			tile.Size = UDim2.fromScale(TILE_W, TILE_H)
-			tile.ZIndex = baseZ
-			tile.Parent = parent
-			round(tile, 2)
-			tiles[blockId] = tile
-		end
-	end
-	return tiles
+--- A transparent, rounded panel that swallows taps (a card inside the scrim).
+local function panel(parent: Instance, name: string, background: Color3, zIndex: number): Frame
+	local frame = Instance.new("Frame")
+	frame.Name = name
+	frame.BackgroundColor3 = background
+	frame.BorderSizePixel = 0
+	frame.ZIndex = zIndex
+	frame.Parent = parent
+	round(frame, radius.card)
+	return frame
 end
 
---- Drop every previously drawn mark (the mark layer is all Frame children of the tiles).
-local function clearMarks(tiles: { [string]: Frame? }): ()
-	for _, tile in tiles do
-		if tile ~= nil then
-			for _, child in tile:GetChildren() do
-				if child:IsA("Frame") then
-					child:Destroy()
-				end
-			end
-		end
-	end
-end
-
---- One dot on the tile whose block holds `slabId`, at the slab's position inside the 7x7 grid.
-local function addDot(
-	tiles: { [string]: Frame? },
-	slabId: string,
-	colour: Color3,
-	dotSize: number,
-	zIndex: number
-): ()
-	local row, col, x, y = CityLogic.parseSlabId(slabId)
-	if row == nil or col == nil or x == nil or y == nil then
-		return
-	end
-	local tile = tiles[CityLogic.blockId(row, col)]
-	if tile == nil then
-		return
-	end
-
-	local dot = Instance.new("Frame")
-	dot.Name = `Mark_{slabId}`
-	dot.BackgroundColor3 = colour
-	dot.BorderSizePixel = 0
-	dot.AnchorPoint = Vector2.new(0.5, 0.5)
-	dot.Position = UDim2.fromScale((x - 0.5) / SLAB_CELLS, (y - 0.5) / SLAB_CELLS)
-	dot.Size = UDim2.fromOffset(dotSize, dotSize)
-	dot.ZIndex = zIndex
-	dot.Parent = tile
-	round(dot, dotSize / 2)
-end
-
---- Redraw the mark layer: white dots for owned slabs, a larger gold dot for every business (a
---- business slab is owned too, so it only draws the gold one).
-local function drawMarks(
-	tiles: { [string]: Frame? },
-	owned: { string },
-	withBusiness: { [string]: boolean },
-	dotSize: number,
-	baseZ: number
-): ()
-	clearMarks(tiles)
-	for _, slabId in owned do
-		if withBusiness[slabId] ~= true then
-			addDot(tiles, slabId, WHITE, dotSize, baseZ + 1)
-		end
-	end
-	for slabId in withBusiness do
-		addDot(tiles, slabId, BRASS, dotSize + 2, baseZ + 2)
-	end
-end
-
---- A tile container: dark asphalt showing through the gaps as the street grid.
-local function tilesArea(parent: Instance, name: string, baseZ: number): Frame
-	local area = Instance.new("Frame")
-	area.Name = name
-	area.BackgroundColor3 = ASPHALT
-	area.BorderSizePixel = 0
+--- The tile area: asphalt showing through the street gaps, aspect-locked to the city (+ canal).
+local function board(parent: Instance, name: string, zIndex: number): Frame
+	local area = panel(parent, name, colours.asphalt, zIndex)
+	area.AnchorPoint = Vector2.new(0.5, 0.5)
+	area.Position = UDim2.fromScale(0.5, 0.5)
 	area.Size = UDim2.fromScale(1, 1)
-	area.ZIndex = baseZ
-	area.Parent = parent
-	round(area, 8)
+	area.ClipsDescendants = true
+	round(area, 10)
+	outline(area, colours.slate, 2)
 
 	local aspect = Instance.new("UIAspectRatioConstraint")
-	aspect.AspectRatio = MAP_ASPECT
+	aspect.AspectRatio = MapViewModel.gridAspect(CityLogic)
 	aspect.AspectType = Enum.AspectType.FitWithinMaxSize
 	aspect.DominantAxis = Enum.DominantAxis.Width
 	aspect.Parent = area
@@ -272,41 +240,221 @@ local function tilesArea(parent: Instance, name: string, baseZ: number): Frame
 	return area
 end
 
+-- ── Tile construction ───────────────────────────────────────────────────────────────────────
+
+--- The inset that turns a hit cell (block + half a street on each side) back into the tile itself.
+local HIT_INSET = (MapViewModel.CELL_GAP / 2) / (1 + MapViewModel.CELL_GAP)
+
+local function buildTile(
+	parent: Instance,
+	blockId: string,
+	row: number,
+	col: number,
+	zIndex: number
+): Tile
+	local x, y = MapViewModel.cellPosition(CityLogic, row, col)
+	local tileW, tileH = MapViewModel.cellSize(CityLogic)
+	local hitW = tileW * (1 + MapViewModel.CELL_GAP)
+	local hitH = tileH * (1 + MapViewModel.CELL_GAP)
+
+	-- The hit box is one full cell (tile + half a street either side), so a sloppy thumb still
+	-- selects the block it meant. The visible fill is the tile inset back out of it.
+	local tap = Instance.new("TextButton")
+	tap.Name = `Cell_{blockId}`
+	tap.Text = ""
+	tap.TextSize = text.chip
+	tap.BackgroundTransparency = 1
+	tap.BorderSizePixel = 0
+	tap.AutoButtonColor = false
+	tap.Selectable = true
+	tap.Position = UDim2.fromScale(x - hitW * HIT_INSET, y - hitH * HIT_INSET)
+	tap.Size = UDim2.fromScale(hitW, hitH)
+	tap.ZIndex = zIndex
+	tap.Parent = parent
+
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.BackgroundColor3 = colours.slate
+	fill.BorderSizePixel = 0
+	fill.Position = UDim2.fromScale(HIT_INSET, HIT_INSET)
+	fill.Size = UDim2.fromScale(1 - HIT_INSET * 2, 1 - HIT_INSET * 2)
+	fill.ZIndex = zIndex + 1
+	fill.Parent = tap
+	round(fill, 3)
+	local stroke = outline(fill, colours.ink, 0)
+
+	local ring = Instance.new("Frame")
+	ring.Name = "OwnedRing"
+	ring.BackgroundTransparency = 1
+	ring.BorderSizePixel = 0
+	ring.AnchorPoint = Vector2.new(0.5, 0.5)
+	ring.Position = UDim2.fromScale(0.5, 0.5)
+	ring.Size = UDim2.new(1, -6, 1, -6)
+	ring.Visible = false
+	ring.ZIndex = zIndex + 2
+	ring.Parent = fill
+	round(ring, 2)
+	local ringStroke = outline(ring, colours.cream, 2)
+
+	local dot = Instance.new("Frame")
+	dot.Name = "BusinessDot"
+	dot.BackgroundColor3 = colours.brass
+	dot.BorderSizePixel = 0
+	dot.AnchorPoint = Vector2.new(0.5, 0.5)
+	dot.Position = UDim2.fromScale(0.5, 0.42)
+	dot.Size = UDim2.fromOffset(7, 7)
+	dot.Visible = false
+	dot.ZIndex = zIndex + 3
+	dot.Parent = fill
+	round(dot, 4)
+
+	local pips: { Frame } = {}
+	for index = 1, 5 do
+		local pip = Instance.new("Frame")
+		pip.Name = `Pip{index}`
+		pip.BackgroundColor3 = colours.ink
+		pip.BorderSizePixel = 0
+		pip.AnchorPoint = Vector2.new(0, 1)
+		pip.Position = UDim2.new(0, 3 + (index - 1) * 5, 1, -3)
+		pip.Size = UDim2.fromOffset(3, 3)
+		pip.Visible = false
+		pip.ZIndex = zIndex + 3
+		pip.Parent = fill
+		round(pip, 2)
+		pips[index] = pip
+	end
+
+	return {
+		tap = tap,
+		fill = fill,
+		stroke = stroke,
+		ring = ring,
+		ringStroke = ringStroke,
+		dot = dot,
+		pips = pips,
+	}
+end
+
+--- Paint one block: owner colour or muted land tint, the kind's mark, the ★ pips and the selection.
+local function paintTile(tile: Tile, block: MapViewModel.Block, selected: boolean): ()
+	tile.fill.BackgroundColor3 = toColor(block.fill)
+	tile.stroke.Thickness = if selected then 3 else 0
+
+	-- The ring carries the kind on owned land (cream lot line / brass business) and the SATURATED
+	-- district colour on un-owned land, so the board still reads as five coloured districts.
+	tile.ring.Visible = true
+	if block.kind == "building" then
+		tile.ringStroke.Color = colours.brass
+		tile.ringStroke.Transparency = 0.05
+	elseif block.kind == "plots" then
+		tile.ringStroke.Color = colours.cream
+		tile.ringStroke.Transparency = 0.3
+	else
+		tile.ringStroke.Color = toColor(block.edge)
+		tile.ringStroke.Transparency = 0.15
+	end
+
+	tile.dot.Visible = block.kind == "building"
+	for index, pip in tile.pips do
+		pip.Visible = index <= block.pips
+		pip.BackgroundColor3 = toColor(block.pip)
+	end
+end
+
+--- The minimap is the same board minus the pips: ownership and businesses at HUD size.
+local function paintMiniTile(tile: MiniTile, block: MapViewModel.Block): ()
+	tile.fill.BackgroundColor3 = toColor(block.fill)
+	tile.dot.Visible = block.kind == "building"
+end
+
+-- ── Build ──────────────────────────────────────────────────────────────────────────────────
+
 local CityMap = {}
 
---- Build the minimap, the "Map" HUD button and the (hidden) full-screen map into `deps.parent`.
+--- Build the minimap, the "Map" button and the (hidden) full-screen map into `deps.parent`.
 function CityMap.build(deps: Deps): MapApi
-	-- HUD minimap: always visible, bottom of the top-right stack (clock chip, Map button, map).
-	local minimap = Instance.new("Frame")
-	minimap.Name = "CityMinimap"
-	minimap.BackgroundColor3 = CREAM
-	minimap.BorderSizePixel = 0
+	local function readLocalUserId(): number?
+		local override = deps.getLocalUserId
+		if override ~= nil then
+			return override()
+		end
+		local player = Players.LocalPlayer
+		if player == nil then
+			return nil
+		end
+		return player.UserId
+	end
+
+	local function readState(): MapViewModel.State
+		local ownerBlocks: { [string]: unknown }? = nil
+		local provided = if deps.getOwnerBlocks ~= nil then deps.getOwnerBlocks() else nil
+		if provided ~= nil then
+			ownerBlocks = table.clone(provided)
+		end
+		return {
+			ownedSlabs = deps.getOwnedSlabs(),
+			businessSlabs = deps.getBusinesses(),
+			ownerBlocks = ownerBlocks,
+			localUserId = readLocalUserId(),
+		}
+	end
+
+	-- ── HUD: minimap + Map button ─────────────────────────────────────────────────────────
+
+	local minimap = panel(deps.parent, "CityMinimap", colours.cream, 6)
 	minimap.AnchorPoint = Vector2.new(1, 0)
-	minimap.Position = UDim2.new(1, -12, 0, MINIMAP_TOP)
-	minimap.Size = UDim2.fromOffset(MINIMAP_WIDTH, MINIMAP_HEIGHT)
-	minimap.ZIndex = 6
-	minimap.Parent = deps.parent
-	round(minimap, 12)
-	outline(minimap, SLATE, 1)
-	pad(minimap, 4)
+	minimap.Position = UDim2.new(1, -space.lg, 0, MINIMAP_TOP)
+	minimap.Size = UDim2.fromOffset(MINIMAP_W, MINIMAP_H)
+	outline(minimap, colours.slate, 2)
+	pad(minimap, 5)
 
-	local minimapArea = tilesArea(minimap, "MinimapTiles", 7)
-	local minimapTiles = buildTiles(minimapArea, 8)
+	local miniBoard = board(minimap, "MinimapBoard", 7)
+	outline(miniBoard, colours.ink, 1)
 
-	-- "Map" button: top right, directly under the clock chip (56 px target, §8).
-	local mapButton = button(deps.parent, "MapButton", "Map", CREAM, 76)
+	local miniTiles: { [string]: MiniTile } = {}
+	for _, model in MapViewModel.blocks(CityLogic, readState()) do
+		local x, y = MapViewModel.cellPosition(CityLogic, model.row, model.col)
+		local tileW, tileH = MapViewModel.cellSize(CityLogic)
+		local cell = Instance.new("Frame")
+		cell.Name = `Mini_{model.id}`
+		cell.BackgroundColor3 = colours.slate
+		cell.BorderSizePixel = 0
+		cell.Position = UDim2.fromScale(x, y)
+		cell.Size = UDim2.fromScale(tileW, tileH)
+		cell.ZIndex = 8
+		cell.Parent = miniBoard
+		round(cell, 1)
+
+		local dot = Instance.new("Frame")
+		dot.Name = "BusinessDot"
+		dot.BackgroundColor3 = colours.brass
+		dot.BorderSizePixel = 0
+		dot.AnchorPoint = Vector2.new(0.5, 0.5)
+		dot.Position = UDim2.fromScale(0.5, 0.5)
+		dot.Size = UDim2.fromOffset(4, 4)
+		dot.Visible = false
+		dot.ZIndex = 9
+		dot.Parent = cell
+		round(dot, 2)
+
+		miniTiles[model.id] = { fill = cell, dot = dot }
+	end
+
+	-- "Map" button: under the clock chip (56 px target, §8).
+	local mapButton = button(deps.parent, "MapButton", "Map", colours.cream, MAP_BUTTON_W)
 	mapButton.AnchorPoint = Vector2.new(1, 0)
-	mapButton.Position = UDim2.new(1, -12, 0, 176)
-	mapButton.Size = UDim2.fromOffset(76, TAP_SIZE)
+	mapButton.Position = UDim2.new(1, -space.lg, 0, MAP_BUTTON_TOP)
+	mapButton.Size = UDim2.fromOffset(MAP_BUTTON_W, TAP)
 	mapButton.ZIndex = 7
-	outline(mapButton, SLATE, 2)
+	outline(mapButton, colours.slate, 2)
 
-	-- Full-screen map: same scrim/card pattern as ManagePanel.
+	-- ── Full map: scrim + card ────────────────────────────────────────────────────────────
+
 	local scrim = Instance.new("TextButton")
 	scrim.Name = "MapScrim"
 	scrim.Text = ""
 	scrim.AutoButtonColor = false
-	scrim.BackgroundColor3 = INK
+	scrim.BackgroundColor3 = colours.ink
 	scrim.BackgroundTransparency = 0.45
 	scrim.BorderSizePixel = 0
 	scrim.Size = UDim2.fromScale(1, 1)
@@ -314,130 +462,434 @@ function CityMap.build(deps: Deps): MapApi
 	scrim.ZIndex = 22
 	scrim.Parent = deps.parent
 
-	local card = Instance.new("Frame")
-	card.Name = "MapCard"
-	card.BackgroundColor3 = CREAM
-	card.BorderSizePixel = 0
+	local card = panel(scrim, "MapCard", colours.cream, 23)
+	card.Active = true
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromScale(0.92, 0.86)
-	-- Opaque card that swallows taps, so only the backdrop (or the X) closes the map.
-	card.Active = true
-	card.ZIndex = 23
-	card.Parent = scrim
-	round(card, 18)
-	outline(card, SLATE, 2)
+	card.Size = UDim2.fromScale(0.94, 0.9)
+	outline(card, colours.slate, 2)
+	local cardLimit = Instance.new("UISizeConstraint")
+	cardLimit.MinSize = Vector2.new(CARD_MIN_W, CARD_MIN_H)
+	cardLimit.MaxSize = Vector2.new(CARD_MAX_W, CARD_MAX_H)
+	cardLimit.Parent = card
 
-	local header = Instance.new("Frame")
-	header.Name = "Header"
+	local header = panel(card, "Header", colours.cream, 23)
 	header.BackgroundTransparency = 1
-	header.BorderSizePixel = 0
 	header.Position = UDim2.fromOffset(0, 0)
-	header.Size = UDim2.new(1, 0, 0, CARD_HEADER_HEIGHT)
-	header.ZIndex = 23
-	header.Parent = card
+	header.Size = UDim2.new(1, 0, 0, HEADER_H)
 
-	local title = label(header, "Title", "City Map", TITLE_TEXT, INK)
-	title.Position = UDim2.fromOffset(16, 6)
-	title.Size = UDim2.new(1, -96, 0, 34)
+	local title = label(header, "Title", "City Map", text.heading, colours.ink)
 	title.Font = Enum.Font.GothamBold
+	title.Position = UDim2.fromOffset(space.xl, space.sm)
+	title.Size = UDim2.new(1, -(TAP + space.xl * 2), 0, 28)
 
-	local subtitle =
-		label(header, "Subtitle", "8 x 6 blocks - colour = district stars", BODY_TEXT, SLATE)
-	subtitle.Position = UDim2.fromOffset(16, 36)
-	subtitle.Size = UDim2.new(1, -96, 0, 24)
+	local subtitle = label(header, "Subtitle", "", text.chip, colours.slate)
+	subtitle.Position = UDim2.fromOffset(space.xl, 38)
+	subtitle.Size = UDim2.new(1, -(TAP + space.xl * 2), 0, 22)
 	subtitle.TextTruncate = Enum.TextTruncate.AtEnd
 
-	local closeButton = button(header, "Close", "X", BRICK, TAP_SIZE)
-	closeButton.TextColor3 = CREAM
+	local closeButton = button(header, "Close", "X", colours.brick, TAP)
+	closeButton.TextColor3 = colours.cream
 	closeButton.AnchorPoint = Vector2.new(1, 0)
-	closeButton.Position = UDim2.new(1, -8, 0, 6)
-	closeButton.ZIndex = 24
+	closeButton.Position = UDim2.new(1, -space.md, 0, space.sm)
+	closeButton.ZIndex = 30
+	closeButton.Selectable = true
 
-	-- Tile area: padded, aspect-locked, vertically centred between header and legend.
-	local areaHolder = Instance.new("Frame")
-	areaHolder.Name = "MapBody"
-	areaHolder.BackgroundTransparency = 1
-	areaHolder.BorderSizePixel = 0
-	areaHolder.Position = UDim2.fromOffset(0, CARD_HEADER_HEIGHT)
-	areaHolder.Size = UDim2.new(1, 0, 1, -(CARD_HEADER_HEIGHT + CARD_LEGEND_HEIGHT))
-	areaHolder.ZIndex = 23
-	areaHolder.Parent = card
+	-- The board slot: whatever the header, the detail card and the key leave over.
+	local mapSlot = panel(card, "MapBody", colours.cream, 23)
+	mapSlot.BackgroundTransparency = 1
+	mapSlot.Position = UDim2.fromOffset(0, HEADER_H)
+	mapSlot.Size = UDim2.new(1, 0, 1, -(HEADER_H + DETAIL_H + LEGEND_H + GAP + PAD * 2))
 
-	local areaPadding = Instance.new("UIPadding")
-	areaPadding.PaddingTop = UDim.new(0, 8)
-	areaPadding.PaddingBottom = UDim.new(0, 8)
-	areaPadding.PaddingLeft = UDim.new(0, 16)
-	areaPadding.PaddingRight = UDim.new(0, 16)
-	areaPadding.Parent = areaHolder
+	local mapPadding = Instance.new("UIPadding")
+	mapPadding.PaddingTop = UDim.new(0, GAP)
+	mapPadding.PaddingBottom = UDim.new(0, GAP)
+	mapPadding.PaddingLeft = UDim.new(0, PAD)
+	mapPadding.PaddingRight = UDim.new(0, PAD)
+	mapPadding.Parent = mapSlot
 
-	local mapArea = tilesArea(areaHolder, "MapTiles", 24)
-	local mapTiles = buildTiles(mapArea, 25)
+	local mapArea = board(mapSlot, "MapBoard", 24)
 
-	-- Legend: the five star colours, so the tile tint is never a guess (and never colour-only for
-	-- players who cannot separate them — the ★N label carries the same information).
-	local legend = Instance.new("Frame")
-	legend.Name = "Legend"
-	legend.BackgroundTransparency = 1
-	legend.BorderSizePixel = 0
-	legend.AnchorPoint = Vector2.new(0, 1)
-	legend.Position = UDim2.new(0, 16, 1, -8)
-	legend.Size = UDim2.new(1, -32, 0, CARD_LEGEND_HEIGHT - 12)
-	legend.ZIndex = 23
-	legend.Parent = card
+	-- Canal: the teal band east of the Docks column, with its two bridges, its piers and the rail
+	-- station hint at the north bridge (§7 "canal + 2 bridges", "rail station").
+	local canalX, canalW = MapViewModel.canalRect(CityLogic)
+	local canal = Instance.new("Frame")
+	canal.Name = "Canal"
+	canal.BackgroundColor3 = colours.canal
+	canal.BorderSizePixel = 0
+	canal.Position = UDim2.fromScale(canalX, 0)
+	canal.Size = UDim2.fromScale(canalW, 1)
+	canal.ZIndex = 25
+	canal.Parent = mapArea
+	round(canal, 2)
+	outline(canal, colours.cream, 1)
 
-	local legendLayout = Instance.new("UIListLayout")
-	legendLayout.Name = "Entries"
-	legendLayout.FillDirection = Enum.FillDirection.Horizontal
-	legendLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	legendLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	legendLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	legendLayout.Padding = UDim.new(0, 10)
-	legendLayout.Parent = legend
+	local tileW, tileH = MapViewModel.cellSize(CityLogic)
 
-	for stars = 1, 5 do
-		local entry = Instance.new("Frame")
-		entry.Name = `Legend{stars}`
-		entry.BackgroundTransparency = 1
-		entry.BorderSizePixel = 0
-		entry.Size = UDim2.fromOffset(58, 28)
-		entry.AutomaticSize = Enum.AutomaticSize.X
-		entry.LayoutOrder = stars
-		entry.ZIndex = 24
-		entry.Parent = legend
-
-		local swatch = Instance.new("Frame")
-		swatch.Name = "Swatch"
-		swatch.BackgroundColor3 = STAR_COLORS[stars] or SLATE
-		swatch.BorderSizePixel = 0
-		swatch.AnchorPoint = Vector2.new(0, 0.5)
-		swatch.Position = UDim2.fromScale(0, 0.5)
-		swatch.Size = UDim2.fromOffset(18, 18)
-		swatch.ZIndex = 24
-		swatch.Parent = entry
-		round(swatch, 4)
-
-		local entryLabel = label(entry, "Text", `\u{2605}{stars}`, BODY_TEXT, SLATE)
-		entryLabel.Position = UDim2.fromOffset(24, 0)
-		entryLabel.Size = UDim2.fromOffset(34, 28)
-		entryLabel.TextXAlignment = Enum.TextXAlignment.Left
-		entryLabel.ZIndex = 24
+	for _, row in MapViewModel.BRIDGE_ROWS do
+		local _, rowY = MapViewModel.cellPosition(CityLogic, row, 1)
+		local bridge = Instance.new("Frame")
+		bridge.Name = `Bridge{row}`
+		bridge.BackgroundColor3 = colours.asphalt
+		bridge.BorderSizePixel = 0
+		bridge.Position = UDim2.fromScale(canalX - tileW * 0.04, rowY + tileH * 0.34)
+		bridge.Size = UDim2.fromScale(canalW + tileW * 0.08, tileH * 0.26)
+		bridge.ZIndex = 26
+		bridge.Parent = mapArea
+		round(bridge, 2)
+		outline(bridge, colours.brass, 1)
 	end
 
-	local api = {} :: MapApi
-	api.frame = scrim
-	api.minimap = minimap
-	api.button = mapButton
+	for _, row in MapViewModel.PIER_ROWS do
+		local _, rowY = MapViewModel.cellPosition(CityLogic, row, 1)
+		local pier = Instance.new("Frame")
+		pier.Name = `Pier{row}`
+		pier.BackgroundColor3 = colours.brass
+		pier.BorderSizePixel = 0
+		pier.Position = UDim2.fromScale(canalX + canalW * 0.06, rowY + tileH * 0.32)
+		pier.Size = UDim2.fromScale(canalW * 0.34, tileH * 0.2)
+		pier.ZIndex = 26
+		pier.Parent = mapArea
+		round(pier, 1)
+	end
 
-	local function refresh(): ()
-		local owned = deps.getOwnedSlabs()
-		local businesses = deps.getBusinesses()
-		local withBusiness: { [string]: boolean } = {}
-		for _, slabId in businesses do
-			withBusiness[slabId] = true
+	do
+		local _, stationY = MapViewModel.cellPosition(CityLogic, MapViewModel.STATION_ROW, 1)
+		local station = Instance.new("Frame")
+		station.Name = "RailStation"
+		station.BackgroundColor3 = colours.cream
+		station.BorderSizePixel = 0
+		station.Position = UDim2.fromScale(canalX + canalW * 0.5, stationY + tileH * 0.4)
+		station.Size = UDim2.fromScale(canalW * 0.42, tileH * 0.24)
+		station.ZIndex = 27
+		station.Parent = mapArea
+		round(station, 1)
+		outline(station, colours.ink, 1)
+	end
+
+	local tiles: { [string]: Tile } = {}
+	for _, model in MapViewModel.blocks(CityLogic, readState()) do
+		tiles[model.id] = buildTile(mapArea, model.id, model.row, model.col, 25)
+	end
+
+	-- ── Detail card ──────────────────────────────────────────────────────────────────────
+
+	local detail = panel(card, "BlockDetail", colours.cream, 24)
+	detail.AnchorPoint = Vector2.new(0, 1)
+	detail.Position = UDim2.new(0, PAD, 1, -(PAD + LEGEND_H + GAP))
+	detail.Size = UDim2.new(1, -PAD * 2, 0, DETAIL_H)
+	detail.BackgroundColor3 = colours.cream:Lerp(colours.slate, 0.08)
+	outline(detail, colours.slate, 1)
+
+	local detailAccent = Instance.new("Frame")
+	detailAccent.Name = "Accent"
+	detailAccent.BackgroundColor3 = colours.slate
+	detailAccent.BorderSizePixel = 0
+	detailAccent.Size = UDim2.new(0, 5, 1, -space.md * 2)
+	detailAccent.Position = UDim2.fromOffset(0, space.md)
+	detailAccent.ZIndex = 25
+	detailAccent.Parent = detail
+	round(detailAccent, 3)
+
+	local swatch = panel(detail, "Swatch", colours.slate, 25)
+	swatch.Position = UDim2.fromOffset(space.lg, space.md)
+	swatch.Size = UDim2.fromOffset(44, 44)
+	outline(swatch, colours.ink, 1)
+
+	local swatchRing = panel(swatch, "Ring", colours.cream, 26)
+	swatchRing.BackgroundTransparency = 1
+	swatchRing.AnchorPoint = Vector2.new(0.5, 0.5)
+	swatchRing.Position = UDim2.fromScale(0.5, 0.5)
+	swatchRing.Size = UDim2.new(1, -8, 1, -8)
+	swatchRing.Visible = false
+	local swatchRingStroke = outline(swatchRing, colours.cream, 2)
+
+	local swatchDot = panel(swatch, "Dot", colours.brass, 27)
+	swatchDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	swatchDot.Position = UDim2.fromScale(0.5, 0.5)
+	swatchDot.Size = UDim2.fromOffset(10, 10)
+	swatchDot.Visible = false
+
+	local detailTitle = label(detail, "Title", "", text.body, colours.ink)
+	detailTitle.Font = Enum.Font.GothamBold
+	detailTitle.Position = UDim2.fromOffset(space.lg + 44 + space.md, space.md)
+	detailTitle.Size = UDim2.new(1, -(space.lg * 2 + 44 + space.md), 0, 26)
+
+	local detailMeta = label(detail, "Meta", "", text.chip, colours.ink)
+	detailMeta.Position = UDim2.fromOffset(space.lg + 44 + space.md, space.md + 26)
+	detailMeta.Size = UDim2.new(1, -(space.lg * 2 + 44 + space.md), 0, 22)
+	detailMeta.TextTruncate = Enum.TextTruncate.AtEnd
+
+	local detailStatus = label(detail, "Status", "", text.chip, colours.slate)
+	detailStatus.Position = UDim2.fromOffset(space.lg, 60)
+	detailStatus.Size = UDim2.new(1, -space.lg * 2, 0, 44)
+	detailStatus.TextWrapped = true
+	detailStatus.TextYAlignment = Enum.TextYAlignment.Top
+
+	local nextButton = button(detail, "Next", "Next >", colours.cream, 96)
+	nextButton.AnchorPoint = Vector2.new(1, 1)
+	nextButton.Position = UDim2.new(1, -space.md, 1, -space.sm)
+	nextButton.ZIndex = 26
+	outline(nextButton, colours.slate, 2)
+
+	local prevButton = button(detail, "Prev", "< Prev", colours.cream, 96)
+	prevButton.AnchorPoint = Vector2.new(1, 1)
+	prevButton.Position = UDim2.new(1, -(space.md + 96 + space.sm), 1, -space.sm)
+	prevButton.ZIndex = 26
+	outline(prevButton, colours.slate, 2)
+
+	-- ── Key (bottom-right, mt_02 style) ──────────────────────────────────────────────────
+	-- A colour key countersunk into the card's bottom-right, mt_02 shape: one column of district
+	-- bands (swatch + ★ + name + slab price, so "slab prices per district band" is on screen) and a
+	-- second column for the ownership legend (the three tile states + the owner-colour strip).
+	-- It sits BELOW the board, not on top of it: a 168x150 overlay would eat ~40% of a 390 px phone
+	-- board and swallow taps on the Docks blocks.
+
+	local legend = panel(card, "Key", colours.cream, 24)
+	legend.AnchorPoint = Vector2.new(0, 1)
+	legend.Position = UDim2.new(0, PAD, 1, -PAD)
+	legend.Size = UDim2.new(1, -PAD * 2, 0, LEGEND_H)
+	legend.BackgroundColor3 = colours.cream:Lerp(colours.slate, 0.08)
+	outline(legend, colours.slate, 1)
+
+	local keyTitle = label(legend, "KeyTitle", "KEY", text.chip, colours.ink)
+	keyTitle.Font = Enum.Font.GothamBold
+	keyTitle.Position = UDim2.fromOffset(space.md, 2)
+	keyTitle.Size = UDim2.fromOffset(40, KEY_TITLE_H - 2)
+
+	local keyCaption = label(legend, "Caption", "", text.chip, colours.slate)
+	keyCaption.Position = UDim2.fromOffset(space.md + 40, 2)
+	keyCaption.Size = UDim2.new(1, -(space.md * 2 + 40), 0, KEY_TITLE_H - 2)
+	keyCaption.TextXAlignment = Enum.TextXAlignment.Right
+	keyCaption.TextTruncate = Enum.TextTruncate.AtEnd
+
+	type KeyRow = { row: Frame, swatch: Frame, stroke: UIStroke, text: TextLabel, price: TextLabel }
+	local keyRows: { KeyRow } = {}
+	local districtLegend = MapViewModel.districtLegend(CityLogic)
+	for index = 1, #districtLegend do
+		local row = Instance.new("Frame")
+		row.Name = `District{index}`
+		row.BackgroundTransparency = 1
+		row.BorderSizePixel = 0
+		row.Position = UDim2.fromOffset(space.md, KEY_TITLE_H + (index - 1) * KEY_ROW_H)
+		row.Size = UDim2.new(0.64, -space.md, 0, KEY_ROW_H)
+		row.ZIndex = 25
+		row.Parent = legend
+
+		-- Two-tone swatch, exactly like a tile: muted land fill inside a saturated district edge.
+		local swatchFrame = panel(row, "Swatch", colours.slate, 26)
+		swatchFrame.AnchorPoint = Vector2.new(0, 0.5)
+		swatchFrame.Position = UDim2.fromScale(0, 0.5)
+		swatchFrame.Size = UDim2.fromOffset(KEY_SWATCH, KEY_SWATCH)
+		round(swatchFrame, 3)
+		local swatchStroke = outline(swatchFrame, colours.ink, 2)
+
+		local rowText = label(row, "Text", "", text.chip, colours.ink)
+		rowText.Position = UDim2.fromOffset(KEY_SWATCH + 5, 0)
+		rowText.Size = UDim2.new(1, -(KEY_SWATCH + 5 + KEY_PRICE_W), 1, 0)
+		rowText.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local priceText = label(row, "Price", "", text.chip, colours.slate)
+		priceText.Position = UDim2.new(1, -KEY_PRICE_W, 0, 0)
+		priceText.Size = UDim2.fromOffset(KEY_PRICE_W, KEY_ROW_H)
+		priceText.TextXAlignment = Enum.TextXAlignment.Right
+
+		keyRows[index] = {
+			row = row,
+			swatch = swatchFrame,
+			stroke = swatchStroke,
+			text = rowText,
+			price = priceText,
+		}
+	end
+
+	type KindSample = {
+		entry: Frame,
+		swatch: Frame,
+		ring: Frame,
+		dot: Frame,
+		text: TextLabel,
+	}
+	local kindSamples: { KindSample } = {}
+	local kindLegend = MapViewModel.kindLegend()
+	for index, kind in kindLegend do
+		local entry = Instance.new("Frame")
+		entry.Name = `Kind_{kind.id}`
+		entry.BackgroundTransparency = 1
+		entry.BorderSizePixel = 0
+		entry.AnchorPoint = Vector2.new(1, 0)
+		entry.Position = UDim2.new(1, -space.md, 0, KEY_TITLE_H + (index - 1) * KEY_ROW_H)
+		entry.Size = UDim2.fromOffset(KEY_RIGHT_W, KEY_ROW_H)
+		entry.ZIndex = 25
+		entry.Parent = legend
+
+		local sample = panel(entry, "Swatch", colours.slate, 26)
+		sample.AnchorPoint = Vector2.new(0, 0.5)
+		sample.Position = UDim2.fromScale(0, 0.5)
+		sample.Size = UDim2.fromOffset(KEY_SWATCH, KEY_SWATCH)
+		round(sample, 3)
+
+		-- The marks ARE the meaning here: a cream ring for owned plots, a brass ring + dot for a
+		-- business, nothing at all for un-owned land.
+		local ring = panel(sample, "Ring", colours.cream, 27)
+		ring.BackgroundTransparency = 1
+		ring.AnchorPoint = Vector2.new(0.5, 0.5)
+		ring.Position = UDim2.fromScale(0.5, 0.5)
+		ring.Size = UDim2.new(1, -4, 1, -4)
+		ring.Visible = false
+		outline(ring, if kind.id == "building" then colours.brass else colours.cream, 2)
+
+		local dot = panel(sample, "Dot", colours.brass, 27)
+		dot.AnchorPoint = Vector2.new(0.5, 0.5)
+		dot.Position = UDim2.fromScale(0.5, 0.5)
+		dot.Size = UDim2.fromOffset(5, 5)
+		dot.Visible = false
+
+		local sampleText = label(entry, "Text", kind.label, text.chip, colours.ink)
+		sampleText.Position = UDim2.fromOffset(KEY_SWATCH + 5, 0)
+		sampleText.Size = UDim2.new(1, -(KEY_SWATCH + 5), 1, 0)
+		sampleText.TextXAlignment = Enum.TextXAlignment.Right
+		sampleText.TextTruncate = Enum.TextTruncate.AtEnd
+
+		if kind.id == "plots" then
+			ring.Visible = true
+		elseif kind.id == "building" then
+			ring.Visible = true
+			dot.Visible = true
 		end
-		drawMarks(minimapTiles, owned, withBusiness, MINIMAP_DOT, 8)
-		drawMarks(mapTiles, owned, withBusiness, MAP_DOT, 25)
+
+		kindSamples[index] =
+			{ entry = entry, swatch = sample, ring = ring, dot = dot, text = sampleText }
+	end
+
+	-- The owner-colour strip: the palette slots in use, two rows of four, "you" ringed.
+	local ownerRow = Instance.new("Frame")
+	ownerRow.Name = "Owners"
+	ownerRow.BackgroundTransparency = 1
+	ownerRow.BorderSizePixel = 0
+	ownerRow.AnchorPoint = Vector2.new(1, 0)
+	ownerRow.Position = UDim2.new(1, -space.md, 0, KEY_TITLE_H + #kindLegend * KEY_ROW_H + 6)
+	ownerRow.Size = UDim2.fromOffset(KEY_OWNER_W, KEY_SWATCH * 2 + 4)
+	ownerRow.ZIndex = 25
+	ownerRow.Parent = legend
+
+	local ownerSwatches: { Frame } = {}
+	for index = 1, 8 do
+		local column = (index - 1) % 4
+		local rowIndex = math.floor((index - 1) / 4)
+		local chip = panel(ownerRow, `Owner{index}`, colours.slate, 26)
+		chip.Position = UDim2.fromOffset(column * (KEY_SWATCH + 4), rowIndex * (KEY_SWATCH + 4))
+		chip.Size = UDim2.fromOffset(KEY_SWATCH, KEY_SWATCH)
+		chip.ZIndex = 26
+		chip.Visible = false
+		round(chip, 4)
+		outline(chip, colours.ink, 1)
+		ownerSwatches[index] = chip
+	end
+
+	-- ── Painting ─────────────────────────────────────────────────────────────────────────
+
+	local selectedId: string? = nil
+	local models: { MapViewModel.Block } = {}
+
+	local function paintDetail(): ()
+		local model = MapViewModel.detail(models, selectedId)
+		detailTitle.Text = model.title
+		detailMeta.Text = model.meta
+		detailStatus.Text = model.status
+		-- Nothing selected: the swatch is a neutral placeholder, not a fake block colour.
+		swatch.BackgroundColor3 = if model.hasSelection then toColor(model.fill) else colours.slate
+
+		local accent = colours.slate
+		if model.tone == "park" then
+			accent = colours.park
+		elseif model.tone == "sale" then
+			accent = colours.canal
+		elseif model.tone == "own" then
+			accent = colours.brass
+		elseif model.tone == "rival" then
+			accent = colours.brick
+		end
+		detailAccent.BackgroundColor3 = accent
+
+		swatchRing.Visible = model.kind == "plots" or model.kind == "building"
+		swatchRingStroke.Color = if model.kind == "building" then colours.brass else colours.cream
+		swatchDot.Visible = model.kind == "building"
+	end
+
+	local function paintLegend(): ()
+		for index, keyRow in keyRows do
+			local entry = districtLegend[index]
+			keyRow.swatch.BackgroundColor3 = Color3.fromHex(entry.fillHex)
+			keyRow.stroke.Color = Color3.fromHex(entry.hex)
+			keyRow.text.Text = entry.label
+			keyRow.price.Text = entry.price
+		end
+
+		-- The "for sale" sample wears a real land tint off the board, so the key's grey is the map's.
+		local landSample = districtLegend[1].fillHex
+		for _, block in models do
+			if block.kind == "ambience" then
+				landSample = block.fillHex
+				break
+			end
+		end
+		kindSamples[1].swatch.BackgroundColor3 = Color3.fromHex(landSample)
+		kindSamples[2].swatch.BackgroundColor3 = colours.slate
+		kindSamples[3].swatch.BackgroundColor3 = colours.slate
+
+		local owners = MapViewModel.ownerLegend(CityLogic, models, readLocalUserId())
+		keyCaption.Text = owners.caption
+		for index, chip in ownerSwatches do
+			local entry = owners.swatches[index]
+			if entry == nil then
+				chip.Visible = false
+			else
+				chip.Visible = true
+				chip.BackgroundColor3 = Color3.fromHex(entry.hex)
+				local stroke = chip:FindFirstChildOfClass("UIStroke")
+				if stroke ~= nil then
+					stroke.Thickness = if entry.isYou then 2 else 1
+					stroke.Color = if entry.isYou then colours.cream else colours.slate
+				end
+			end
+		end
+	end
+
+	local function paint(): ()
+		models = MapViewModel.blocks(CityLogic, readState())
+		for _, block in models do
+			local tile = tiles[block.id]
+			if tile ~= nil then
+				paintTile(tile, block, block.id == selectedId)
+			end
+			local mini = miniTiles[block.id]
+			if mini ~= nil then
+				paintMiniTile(mini, block)
+			end
+		end
+		subtitle.Text = MapViewModel.subtitle(models)
+		paintDetail()
+		paintLegend()
+	end
+
+	-- ── Selection and open / close ───────────────────────────────────────────────────────
+
+	local function selectBlock(blockId: string?): ()
+		local index = MapViewModel.indexOf(models, blockId)
+		selectedId = if index ~= nil then models[index].id else nil
+		paint()
+	end
+
+	local function step(delta: number): ()
+		if #models == 0 then
+			return
+		end
+		local target = MapViewModel.neighbourId(models, selectedId, delta)
+		if target == nil then
+			target = if delta >= 0 then models[1].id else models[#models].id
+		end
+		selectBlock(target)
 	end
 
 	local function closeMap(): ()
@@ -448,9 +900,40 @@ function CityMap.build(deps: Deps): MapApi
 		end
 	end
 
-	function api.open(): ()
-		refresh()
+	local function openMap(): ()
+		paint()
+		-- First open: land on something worth reading (a business, else any plot) instead of an empty
+		-- card. The "Tap a block" placeholder still teaches the interaction to a player who owns land.
+		if selectedId == nil then
+			local pick: string? = nil
+			for _, block in models do
+				if block.kind == "building" then
+					pick = block.id
+					break
+				end
+			end
+			if pick == nil then
+				for _, block in models do
+					if block.owned then
+						pick = block.id
+						break
+					end
+				end
+			end
+			if pick ~= nil then
+				selectBlock(pick)
+			end
+		end
 		scrim.Visible = true
+	end
+
+	local api = {} :: MapApi
+	api.frame = scrim
+	api.minimap = minimap
+	api.button = mapButton
+
+	function api.open(): ()
+		openMap()
 	end
 
 	function api.close(): ()
@@ -461,7 +944,7 @@ function CityMap.build(deps: Deps): MapApi
 		if scrim.Visible then
 			closeMap()
 		else
-			api.open()
+			openMap()
 		end
 	end
 
@@ -470,7 +953,22 @@ function CityMap.build(deps: Deps): MapApi
 	end
 
 	function api.refresh(): ()
-		refresh()
+		paint()
+	end
+
+	function api.select(blockId: string?): ()
+		selectBlock(blockId)
+	end
+
+	paint()
+
+	for _, model in models do
+		local tile = tiles[model.id]
+		if tile ~= nil then
+			tile.tap.Activated:Connect(function()
+				selectBlock(model.id)
+			end)
+		end
 	end
 
 	mapButton.Activated:Connect(function()
@@ -478,8 +976,26 @@ function CityMap.build(deps: Deps): MapApi
 	end)
 	closeButton.Activated:Connect(closeMap)
 	scrim.Activated:Connect(closeMap)
+	prevButton.Activated:Connect(function()
+		step(-1)
+	end)
+	nextButton.Activated:Connect(function()
+		step(1)
+	end)
 
-	refresh()
+	-- §8: every screen closes with a single Back. Escape on keyboard, B on a gamepad.
+	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if processed or not scrim.Visible then
+			return
+		end
+		local keyboardBack = input.UserInputType == Enum.UserInputType.Keyboard
+			and input.KeyCode == Enum.KeyCode.Escape
+		local padBack = input.UserInputType == Enum.UserInputType.Gamepad1
+			and input.KeyCode == Enum.KeyCode.ButtonB
+		if keyboardBack or padBack then
+			closeMap()
+		end
+	end)
 
 	return api
 end

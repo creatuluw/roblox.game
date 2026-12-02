@@ -3,6 +3,7 @@ type: Learning
 title: Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio
 description: "Two verified findings while building LeonTycoon's economy engine:"
 tags: [leon-tycoon, market-model, open-cloud, gotchas]
+resource: games/leon-tycoon/src/shared/MarketLogic.luau
 timestamp: "2026-12-01T20:02:57.194Z"
 ---
 

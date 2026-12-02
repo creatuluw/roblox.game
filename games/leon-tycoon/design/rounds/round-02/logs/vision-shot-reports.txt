@@ -1,0 +1,58 @@
+ROUND-02 per-shot QA checklist results (zai analyze_image, strict pixel-based prompts).
+Condensed from the full vision reports; all counts/quotes are the judge's own words.
+
+after-street-avenue-a.jpg (day, park-ring avenue east)
+- On-road cars ~8 (queue of ~6 with yellow dashed centerline + 1 cross-street + 2 far right); motion not provable in stills.
+- Pedestrians ~10-12 (crosswalk cluster, curbs, park benches, bottom-right).
+- Facades: "No building presents a genuine front (door/awning/entrance) to the camera" — left cluster shows flat grey window bands; mid-ground = blank white boxes; two tall towers = plain untextured prisms.
+- Sign text: none readable in-world (billboard, signboards, road text all too small/blurred). Only HUD readable.
+- Verdict: buildings read as "placeholder boxes — no window reveals, no doorways, no trim, no awnings, no roof details."
+
+after-street-business-row.jpg (Bakery B11 / Grocer B22 / Cinema B33)
+- Signs: only "CAFE" readable (gold fascia band, ~10-15 studs); green sign panels present but illegible at 20-30 studs. "Beyond roughly 15-20 studs, fascia text fails to read."
+- Facades: CAFE building faces street (door + green awning strip + windows); row on right = "blank white walls toward the road... read as backs or unactivated plots."
+- Variety: "identical template... differentiation comes almost entirely from colored sign panels." Only the dark tower is structurally distinct.
+- Peds ~5, cars ~4-5.
+
+after-street-bakery-corner.jpg (blind A/B p3 = ours WON clear)
+- "Crisp brick coursing on two buildings, white plaster walls with navy cornice trim, wood-plank double door with visible grain, multi-pane windows with sills; soft directional shadow under the corner building and cars."
+- ~3 peds, ~2 clearly moving cars (green sedan, dark sedan), zebra crosswalks, yellow centerlines.
+- Weakness: sign text not readable at distance; magenta overlay is loud.
+
+after-street-avenue-b.jpg (park vista; blind A/B p4 = ours WON clear)
+- ~11 pedestrians clearly counted (purple x3, orange, maroon, green, teal, white x3, tan) walking paths; ~6-7 cars (white/teal sedan, yellow taxi, x2 parked right).
+- Soft directional shadows under every tree; pastel-cohesive palette.
+- Weaknesses: "grass is a flat single-tone green and trees are repeated sphere-on-cylinder clones"; "one in-world billboard is an unreadable red-brick slab and background storefront signs are sub-10px smudges."
+
+after-plaza-spawn.jpg
+- Octagonal terrace, brass rim + gold stair rails, gold "PLAZA MAYOR" sign plate.
+- AUCTION BOARD labeled right (3-4 navy panels); left board wall ~2 dark panels, one "partially legible '...OWNED BUIL...'".
+- Benches ~5, lamps ~6 (gold posts, dark spherical heads), planters 4-6; NPCs loitering; spawn pad centered.
+- "Advisor kiosk: NOT clearly identifiable from pixels."
+- Verdict: "looks like a finished civic space, not a stub."
+
+after-park.jpg
+- 9-10 trees (double-bubble blob style), 4-5 yellow/orange slat benches, extensive grass + mint paths, brick sign wall + yellow pergola grounded.
+- NO floating/broken elements. Peds 7-8 (varied shirt colors).
+
+after-docks-canal.jpg
+- Teal flat water (no waves/reflections), 2 bare plank piers with mooring posts at landward end only — "right-hand pier looks like it's hovering" (no pilings into water).
+- Rail station NOT visible in frame (tracks/station exist elsewhere in Workspace but not evidenced here).
+- "Reads as placeholder / early-stage": no dock furniture, no boats, no bollards/crates.
+
+after-aerial-45deg.jpg (day 12:00)
+- Plot grid readable; empty-vs-built distinction inconsistent (plates colored, buildings pale).
+- Landmarks: "Only 1 clearly tall tower is visible... No clock tower — no clock face is visible on any structure."
+- Carpets/kerbs visible (purple, teal, pink strips along plot borders).
+- Park: central green w/ trees, ~3-5% green coverage.
+- "Checkerboard monotony: YES, pronounced" — near-identical white/grey boxes, color at district scale only.
+- No floating/glowing plates. City slab sits on flat teal void ("artificial board-game feel").
+
+after-golden-17h-aerial.jpg (vs after-aerial-45deg.jpg, blind two-image diff)
+- The two images DIFFER VISIBLY (~70% match): sky teal→dark blue-teal, global exposure down, saturation down.
+- BUT: "no golden/orange warm cast" and "sun angle / shadow length: NO VISIBLE CHANGE" — reads as dusk, not golden hour. Directional light appears unchanged; only ambient/sky dropped.
+
+after-night-22h-street.jpg
+- Visibly night: near-black navy sky, faint pinprick stars.
+- 1-2 lamps lit (warm bloom); lit windows 5-8 (teal + magenta clusters); "mostly atmospheric — depth and mood rather than a daytime scene with a dark filter."
+- Weakness: "tree canopies and large lawn areas crush to near-uniform black"; billboard faces unlit; no lit sign text readable.

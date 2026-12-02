@@ -1,46 +1,76 @@
 --!strict
 -- src/client/ui/Hud.luau
--- Pure-builder HUD for LeonTycoon v1 (GAME_SPEC §8 HUD + §9 FTUE advisor card).
+-- Pure-builder HUD for LeonTycoon v1 (GAME_SPEC §8 HUD + §9 FTUE advisor card), CORE-08 / LTY-10.
 --
 -- Everything here is created from Instance code — no prefabs, no Studio-authored GUI — so the disk
 -- copy under src/client stays the single source of truth (AGENTS.md: one writer per script).
 --
--- The HUD is display-only: it never reads the clock or the profile itself. init.client.luau
--- computes the clock text with ClockLogic and feeds cash / streak values in from remote payloads,
--- so every number this file renders is a pure function of its arguments (and the clock text stays
--- testable in Lune).
+-- The HUD is display-only: it never reads a service or the clock. init.client.luau reads Lighting
+-- (the server's own clock, see Hud.clock) plus the remote payloads and feeds finished text in, so
+-- every pixel this file renders is a pure function of its arguments — and the text half is
+-- headless-testable (tests/life_view.spec.luau).
+--
+-- ROUND-00/01 FIXES (the critic's two HUD bugs):
+--   1. The clock chip drew a mojibake box before "NIGHT" (the mun glyphs U+2600/U+263E are not in
+--      the Gotham atlas). The chip is now TEXT-ONLY: "DAY" / "NIGHT" / "CLOSED" plus a colour
+--      stripe — no exotic glyph, so nothing can fall back to a tofu box.
+--   2. "next settlement in" was clipped and the time never rendered: the old chip asked a 164 px
+--      wide, 68 px tall panel for three 18 px lines. The chip is now 196x100 with a fixed row
+--      layout ("next settlement" caption + "in 2h 14m" value), sized so nothing wraps or truncates.
 --
 -- Mobile-first: laid out for a 390x844 phone. Touch targets are >= 56 px and no text is smaller
--- than 18 px (§8 accessibility). The clock chip sits on a second row under the cash bar: 390 px
--- cannot hold "cash | clock" side by side at those text sizes without clipping.
+-- than 18 px (§8 accessibility; the theme's `min` is asserted by the spec).
 --
 -- SYNC GAP (documented for the caller): the server has no ProfileSync / SettlementDigest remote
 -- in v1, so setCash is only ever fed by replies that happen to carry `cash`
 -- (CitySync, CityBuySlabReply, BusinessPlaceReply, BusinessConfigReply). StaffReply, permit
 -- changes and settlement digests carry no cash, so the label can drift until the next such reply.
+--
+-- SETTLEMENT-TIME GAP: no payload carries `nextSettlementAt` (CitySync does not), so Hud.clock
+-- rebuilds the next settlement instant from Lighting.ClockTime, which LightingSystem refreshes
+-- four times a second — at most 0.25 s stale, and the chip is minute-granular. The one-line server
+-- addition that would make it exact is `nextSettlementAt = ClockLogic.nextSettlementAt(now)` on
+-- the CitySync payload (CitySystem, M2 scope); bind it here and the estimate can go.
 
-local BRICK = Color3.fromHex("#B5482F")
-local CREAM = Color3.fromHex("#F2E8D5")
-local SLATE = Color3.fromHex("#4A5568")
-local CANAL = Color3.fromHex("#2E8B8B")
-local BRASS = Color3.fromHex("#D9A441")
-local INK = Color3.fromHex("#2B2118")
+--- The slice of ClockLogic this HUD formats with (injected, so the file stays headless-testable).
+export type ClockLogicModule = {
+	DAY_SECONDS: number,
+	phaseAt: (unixSeconds: number) -> string,
+	secondsUntilNextSettlement: (unixSeconds: number) -> number,
+	formatCountdown: (seconds: number) -> string,
+}
 
--- Text sizes: nothing below 18 px on any device (§8 accessibility).
-local TITLE_TEXT = 34
-local BODY_TEXT = 18
-local CHIP_TEXT = 18
-
--- Glyph escapes (kept as escapes so the file stays plain ASCII on disk).
-local GLYPH_SUN = "\u{2600}"
-local GLYPH_MOON = "\u{263E}"
-local GLYPH_CLOSED = "\u{2014}"
-local GLYPH_OK = "\u{2713}"
-local GLYPH_BAD = "\u{2717}"
-local GLYPH_CASH = "$"
+--- The slice of Theme this HUD paints with (same reason: no require at load time).
+export type ThemeModule = {
+	palette: (
+	) -> {
+		brick: Color3,
+		cream: Color3,
+		slate: Color3,
+		canal: Color3,
+		park: Color3,
+		brass: Color3,
+		asphalt: Color3,
+		ink: Color3,
+	},
+	Text: { title: number, heading: number, body: number, chip: number, min: number },
+	Radius: { chip: number, card: number, panel: number, pill: number },
+	Space: { xs: number, sm: number, md: number, lg: number, xl: number },
+	Touch: number,
+}
 
 type FormatModule = {
 	compact: (value: number) -> string,
+}
+
+--- What the clock chip needs to render, already decided (see Hud.clock).
+export type ClockFace = {
+	-- "day" | "night" | "closed" — the TRADING phase, not the sky bucket.
+	phase: string,
+	-- "DAY" | "NIGHT" | "CLOSED" — plain ASCII on purpose (round-00 mojibake bug).
+	phaseText: string,
+	-- "in 2h 14m" — always carries the time, never bare "next settlement in".
+	countdown: string,
 }
 
 export type StreakChip = {
@@ -48,12 +78,15 @@ export type StreakChip = {
 	detail: string,
 	-- Positive chips show a check glyph, negative ones a cross (colour is never the only cue).
 	positive: boolean,
+	-- A muted chip is the empty state ("No business yet"): dash glyph, no ✓/✗ claim.
+	muted: boolean?,
 }
 
 export type Deps = {
 	-- Usually the ScreenGui; the HUD root frame is parented here.
 	parent: Instance,
 	format: FormatModule,
+	theme: ThemeModule,
 	-- Bottom-right "My Business" button; the caller opens the manage panel from here.
 	onManage: (() -> ())?,
 }
@@ -61,24 +94,85 @@ export type Deps = {
 export type HudApi = {
 	frame: Frame,
 	setCash: (cash: number) -> (),
-	setClock: (phase: string, countdownText: string) -> (),
+	setClock: (face: ClockFace) -> (),
 	setStreaks: (chips: { StreakChip }) -> (),
 	showAdvisor: (message: string, seconds: number) -> (),
 	hideAdvisor: () -> (),
 	destroy: () -> (),
 }
 
-local PHASE_TEXT: { [string]: string? } = {
-	day = `{GLYPH_SUN} DAY`,
-	night = `{GLYPH_MOON} NIGHT`,
-	closed = `{GLYPH_CLOSED} CLOSED`,
+--- Chip text for each trading phase. ASCII only — no astronomical glyphs, no icon fonts.
+local PHASE_TEXT: { [string]: string } = {
+	day = "DAY",
+	night = "NIGHT",
+	closed = "CLOSED",
 }
 
-local PHASE_COLOUR: { [string]: Color3? } = {
-	day = BRASS,
-	night = CANAL,
-	closed = SLATE,
+--- Phase -> palette key, for the chip's text colour and colour stripe.
+local PHASE_COLOUR_KEY: { [string]: string } = {
+	day = "brass",
+	night = "canal",
+	closed = "slate",
 }
+
+-- Glyph escapes (kept as escapes so the file stays plain ASCII on disk). U+2713 / U+2717 are in
+-- the Gotham atlas — they are the §8/LTY-10 streak cue; the clock chip uses NO glyph at all.
+local GLYPH_OK = "\u{2713}"
+local GLYPH_BAD = "\u{2717}"
+local GLYPH_MUTED = "-"
+local GLYPH_CASH = "$"
+
+--- Sky bucket (the `Bucket` attribute LightingSystem writes on Lighting) -> trading phase.
+--- "golden" is the 17:00-18:00 handover and "dawn" the 06:00-09:00 run-up; the books are CLOSED in
+--- both, exactly what ClockLogic.phaseAt reports for those hours. nil = unknown bucket.
+local function bucketPhase(bucket: string): string?
+	if bucket == "day" then
+		return "day"
+	elseif bucket == "night" then
+		return "night"
+	elseif bucket == "golden" or bucket == "dawn" then
+		return "closed"
+	end
+	return nil
+end
+
+local Hud = {}
+
+--- The whole clock chip as plain text — the piece that used to render a tofu box and clip the
+--- time. Two inputs, both already replicated to the client:
+---   * `bucket`     Lighting's "Bucket" attribute (LightingSystem writes it 4x/s). When present it
+---                  is the SERVER's phase, so the chip agrees with the sun and with QA Clock.set.
+---   * `clockTime`  Lighting.ClockTime, which is the server's hour of day (ClockLogic's
+---                  sunClockTimeAt is the identity mapping), so rebuilding the epoch second from
+---                  it makes the countdown follow the server clock rather than the local one.
+--- With neither (Lighting has not replicated yet) the local clock is used, which is the same
+--- minute-granular answer for every player.
+function Hud.clock(
+	clock: ClockLogicModule,
+	bucket: string?,
+	clockTime: number?,
+	now: number
+): ClockFace
+	local phase: string
+	if bucket ~= nil then
+		local fromBucket = bucketPhase(bucket)
+		phase = if fromBucket ~= nil then fromBucket else clock.phaseAt(now)
+	else
+		phase = clock.phaseAt(now)
+	end
+
+	local stamp = now
+	if bucket ~= nil and clockTime ~= nil and clockTime >= 0 and clockTime < 24 then
+		local dayStart = now - now % clock.DAY_SECONDS
+		stamp = dayStart + clockTime * 3600
+	end
+
+	return {
+		phase = phase,
+		phaseText = PHASE_TEXT[phase] or PHASE_TEXT.closed,
+		countdown = `in {clock.formatCountdown(clock.secondsUntilNextSettlement(stamp))}`,
+	}
+end
 
 local function round(parent: Instance, radius: number): ()
 	local corner = Instance.new("UICorner")
@@ -132,11 +226,14 @@ local function label(
 	return textLabel
 end
 
-local Hud = {}
-
 --- Build the whole HUD into `deps.parent` and return the handle the client drives it with.
 function Hud.build(deps: Deps): HudApi
 	local format = deps.format
+	local theme = deps.theme
+	local colours = theme.palette()
+	local text = theme.Text
+	local space = theme.Space
+	local radius = theme.Radius
 
 	local root = Instance.new("Frame")
 	root.Name = "Hud"
@@ -146,29 +243,29 @@ function Hud.build(deps: Deps): HudApi
 	root.Parent = deps.parent
 
 	-- Cash: top centre, the largest thing on screen after the 3D city itself.
-	local cashPanel = panel(root, "CashPanel", CREAM)
+	local cashPanel = panel(root, "CashPanel", colours.cream)
 	cashPanel.AnchorPoint = Vector2.new(0.5, 0)
-	cashPanel.Position = UDim2.new(0.5, 0, 0, 12)
+	cashPanel.Position = UDim2.new(0.5, 0, 0, space.lg)
 	cashPanel.Size = UDim2.fromOffset(200, 80)
 	cashPanel.ZIndex = 6
-	round(cashPanel, 16)
-	outline(cashPanel, BRASS, 2)
-	pad(cashPanel, 6)
+	round(cashPanel, radius.panel)
+	outline(cashPanel, colours.brass, 2)
+	pad(cashPanel, space.sm)
 
-	local cashCaption = label(cashPanel, "Caption", "CASH", BODY_TEXT, SLATE)
+	local cashCaption = label(cashPanel, "Caption", "CASH", text.chip, colours.slate)
 	cashCaption.Size = UDim2.new(1, 0, 0, 20)
 
-	local cashLabel = label(cashPanel, "Amount", `{GLYPH_CASH} --`, TITLE_TEXT, INK)
+	local cashLabel = label(cashPanel, "Amount", `{GLYPH_CASH} --`, text.title, colours.ink)
 	cashLabel.Position = UDim2.fromOffset(0, 20)
 	cashLabel.Size = UDim2.new(1, 0, 1, -20)
 	cashLabel.Font = Enum.Font.GothamBold
 
 	-- Streak chips: left of the second row, one chip per locally known business.
-	local streakPanel = panel(root, "StreakPanel", CREAM)
+	local streakPanel = panel(root, "StreakPanel", colours.cream)
 	streakPanel.BackgroundTransparency = 1
 	streakPanel.AnchorPoint = Vector2.new(0, 0)
-	streakPanel.Position = UDim2.fromOffset(12, 100)
-	streakPanel.Size = UDim2.fromOffset(150, 0)
+	streakPanel.Position = UDim2.fromOffset(space.lg, 100)
+	streakPanel.Size = UDim2.fromOffset(156, 0)
 	streakPanel.AutomaticSize = Enum.AutomaticSize.Y
 	streakPanel.ZIndex = 6
 
@@ -177,77 +274,105 @@ function Hud.build(deps: Deps): HudApi
 	streakLayout.FillDirection = Enum.FillDirection.Vertical
 	streakLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	streakLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	streakLayout.Padding = UDim.new(0, 6)
+	streakLayout.Padding = UDim.new(0, space.sm)
 	streakLayout.Parent = streakPanel
 
-	-- Clock chip: right of the second row (see the mobile-first note in the header).
-	local clockPanel = panel(root, "ClockPanel", CREAM)
+	-- Clock chip: right of the second row. 196x100 with a fixed three-row layout so the countdown
+	-- can never wrap out of the panel again (round-00 bug 2); the colour stripe carries the phase
+	-- without needing an icon glyph (bug 1).
+	local clockPanel = panel(root, "ClockPanel", colours.cream)
 	clockPanel.AnchorPoint = Vector2.new(1, 0)
-	clockPanel.Position = UDim2.new(1, -12, 0, 100)
-	clockPanel.Size = UDim2.fromOffset(164, 68)
+	clockPanel.Position = UDim2.new(1, -space.lg, 0, 100)
+	clockPanel.Size = UDim2.fromOffset(196, 100)
 	clockPanel.ZIndex = 6
-	round(clockPanel, 14)
-	outline(clockPanel, SLATE, 1)
-	pad(clockPanel, 6)
+	round(clockPanel, radius.panel)
+	outline(clockPanel, colours.slate, 1)
+	pad(clockPanel, space.sm)
 
-	local phaseLabel = label(clockPanel, "Phase", `{GLYPH_CLOSED} CLOSED`, BODY_TEXT, SLATE)
-	phaseLabel.Size = UDim2.new(1, 0, 0, 22)
+	local clockStripe = Instance.new("Frame")
+	clockStripe.Name = "PhaseStripe"
+	clockStripe.BackgroundColor3 = colours.slate
+	clockStripe.BorderSizePixel = 0
+	clockStripe.Size = UDim2.new(0, 6, 1, 0)
+	clockStripe.ZIndex = 7
+	clockStripe.Parent = clockPanel
+	round(clockStripe, 3)
+
+	local phaseLabel = label(clockPanel, "Phase", "CLOSED", text.heading, colours.ink)
+	phaseLabel.Position = UDim2.fromOffset(space.lg, 0)
+	phaseLabel.Size = UDim2.new(1, -space.xl, 0, 26)
 	phaseLabel.Font = Enum.Font.GothamBold
+	phaseLabel.TextXAlignment = Enum.TextXAlignment.Left
 
-	local clockLabel = label(clockPanel, "Countdown", "next settlement in --", BODY_TEXT, SLATE)
-	clockLabel.Position = UDim2.fromOffset(0, 22)
-	clockLabel.Size = UDim2.new(1, 0, 1, -22)
-	clockLabel.TextWrapped = true
+	local settlementCaption =
+		label(clockPanel, "SettlementCaption", "next settlement", text.chip, colours.slate)
+	settlementCaption.Position = UDim2.fromOffset(space.lg, 26)
+	settlementCaption.Size = UDim2.new(1, -space.xl, 0, 22)
+	settlementCaption.TextXAlignment = Enum.TextXAlignment.Left
+
+	local clockLabel = label(clockPanel, "Countdown", "in --h --m", text.body, colours.ink)
+	clockLabel.Position = UDim2.fromOffset(space.lg, 48)
+	clockLabel.Size = UDim2.new(1, -space.xl, 0, 30)
+	clockLabel.Font = Enum.Font.GothamBold
+	clockLabel.TextXAlignment = Enum.TextXAlignment.Left
+	-- One line, never wrapped or truncated: the whole bug was a clipped countdown.
+	clockLabel.TextWrapped = false
+	clockLabel.TextTruncate = Enum.TextTruncate.None
 
 	-- Business tracker: bottom right, 64 px tall so it clears the 56 px touch minimum.
 	local manageButton = Instance.new("TextButton")
 	manageButton.Name = "ManageButton"
 	manageButton.Text = "My Business"
-	manageButton.TextSize = 20
+	manageButton.TextSize = text.body
 	manageButton.Font = Enum.Font.GothamBold
-	manageButton.TextColor3 = INK
-	manageButton.BackgroundColor3 = BRASS
+	manageButton.TextColor3 = colours.ink
+	manageButton.BackgroundColor3 = colours.brass
 	manageButton.BorderSizePixel = 0
 	manageButton.AutoButtonColor = true
 	manageButton.Selectable = true
 	manageButton.AnchorPoint = Vector2.new(1, 1)
-	manageButton.Position = UDim2.new(1, -12, 1, -16)
+	manageButton.Position = UDim2.new(1, -space.lg, 1, -space.xl)
 	manageButton.Size = UDim2.fromOffset(180, 64)
 	manageButton.ZIndex = 7
 	manageButton.Parent = root
-	round(manageButton, 16)
-	outline(manageButton, INK, 2)
+	round(manageButton, radius.panel)
+	outline(manageButton, colours.ink, 2)
 
 	-- FTUE / advisor card: bottom centre, above the tracker button (§9: one line, no popups).
-	local advisorCard = panel(root, "AdvisorCard", CREAM)
+	local advisorCard = panel(root, "AdvisorCard", colours.cream)
 	advisorCard.AnchorPoint = Vector2.new(0.5, 1)
 	advisorCard.Position = UDim2.new(0.5, 0, 1, -96)
 	advisorCard.Size = UDim2.fromOffset(320, 0)
 	advisorCard.AutomaticSize = Enum.AutomaticSize.Y
 	advisorCard.Visible = false
 	advisorCard.ZIndex = 8
-	round(advisorCard, 14)
-	outline(advisorCard, BRASS, 2)
-	pad(advisorCard, 14)
+	round(advisorCard, radius.card)
+	outline(advisorCard, colours.brass, 2)
+	pad(advisorCard, space.xl)
 
 	local advisorAccent = Instance.new("Frame")
 	advisorAccent.Name = "Accent"
-	advisorAccent.BackgroundColor3 = BRICK
+	advisorAccent.BackgroundColor3 = colours.brick
 	advisorAccent.BorderSizePixel = 0
-	advisorAccent.AnchorPoint = Vector2.new(0, 0)
-	advisorAccent.Position = UDim2.new(0, 0, 0, 0)
+	advisorAccent.Position = UDim2.fromOffset(0, 0)
 	advisorAccent.Size = UDim2.new(0, 6, 1, 0)
 	advisorAccent.ZIndex = 9
 	advisorAccent.Parent = advisorCard
 	round(advisorAccent, 3)
 
-	local advisorText = label(advisorCard, "Message", "", 20, INK)
-	advisorText.Position = UDim2.fromOffset(12, 0)
-	advisorText.Size = UDim2.new(1, -12, 0, 0)
+	local advisorText = label(advisorCard, "Message", "", text.body, colours.ink)
+	advisorText.Position = UDim2.fromOffset(space.lg, 0)
+	advisorText.Size = UDim2.new(1, -space.lg, 0, 0)
 	advisorText.AutomaticSize = Enum.AutomaticSize.Y
 	advisorText.TextWrapped = true
 	advisorText.TextXAlignment = Enum.TextXAlignment.Left
 	advisorText.TextYAlignment = Enum.TextYAlignment.Top
+
+	local phaseColours: { [string]: Color3 } = {
+		brass = colours.brass,
+		canal = colours.canal,
+		slate = colours.slate,
+	}
 
 	local advisorToken = 0
 	local api = {} :: HudApi
@@ -256,14 +381,18 @@ function Hud.build(deps: Deps): HudApi
 
 	function api.setCash(cash: number): ()
 		cashLabel.Text = `{GLYPH_CASH} {format.compact(cash)}`
-		cashLabel.TextColor3 = if cash < 0 then BRICK else INK
+		cashLabel.TextColor3 = if cash < 0 then colours.brick else colours.ink
 	end
 
-	function api.setClock(phase: string, countdownText: string): ()
-		local key = string.lower(phase)
-		phaseLabel.Text = PHASE_TEXT[key] or `{GLYPH_CLOSED} CLOSED`
-		phaseLabel.TextColor3 = PHASE_COLOUR[key] or SLATE
-		clockLabel.Text = `next settlement in {countdownText}`
+	function api.setClock(face: ClockFace): ()
+		local key = string.lower(face.phase)
+		local colour = phaseColours[PHASE_COLOUR_KEY[key] or "slate"] or colours.slate
+		-- The word is the cue (§8: colour is never the only one); the stripe is the colour.
+		phaseLabel.Text = face.phaseText
+		clockStripe.BackgroundColor3 = colour
+		-- Never rendered as bare "next settlement": the caption is its own static row and this
+		-- label always carries the time.
+		clockLabel.Text = face.countdown
 	end
 
 	function api.setStreaks(chips: { StreakChip }): ()
@@ -272,31 +401,42 @@ function Hud.build(deps: Deps): HudApi
 				child:Destroy()
 			end
 		end
-		for index, chip in chips do
-			local chipFrame = panel(streakPanel, `Chip{index}`, CREAM)
+		-- Empty state instead of an empty column: one muted chip, no ✓/✗ claim about a business
+		-- the player does not have yet (round-02: "scaffold otherwise, no mojibake").
+		local rows: { StreakChip } = chips
+		if #rows == 0 then
+			rows = { { label = "No business yet", detail = "", positive = false, muted = true } }
+		end
+		for index, chip in rows do
+			local muted = chip.muted == true
+			local accent = if muted
+				then colours.slate
+				elseif chip.positive then colours.park
+				else colours.brick
+			local chipFrame = panel(streakPanel, `Chip{index}`, colours.cream)
 			chipFrame.Size = UDim2.new(1, 0, 0, 36)
 			chipFrame.LayoutOrder = index
 			chipFrame.ZIndex = 6
-			round(chipFrame, 10)
-			outline(chipFrame, if chip.positive then CANAL else BRICK, 2)
+			round(chipFrame, radius.chip)
+			outline(chipFrame, accent, 2)
 
-			local glyph = label(
-				chipFrame,
-				"Glyph",
-				if chip.positive then GLYPH_OK else GLYPH_BAD,
-				CHIP_TEXT,
-				if chip.positive then CANAL else BRICK
-			)
+			local glyphText = if muted
+				then GLYPH_MUTED
+				elseif chip.positive then GLYPH_OK
+				else GLYPH_BAD
+			local glyph = label(chipFrame, "Glyph", glyphText, text.chip, accent)
 			glyph.AnchorPoint = Vector2.new(0, 0.5)
-			glyph.Position = UDim2.new(0, 8, 0.5, 0)
+			glyph.Position = UDim2.new(0, space.sm, 0.5, 0)
 			glyph.Size = UDim2.fromOffset(22, 22)
 			glyph.Font = Enum.Font.GothamBold
 
-			local text = label(chipFrame, "Text", `{chip.label} {chip.detail}`, CHIP_TEXT, SLATE)
-			text.Position = UDim2.fromOffset(34, 0)
-			text.Size = UDim2.new(1, -38, 1, 0)
-			text.TextXAlignment = Enum.TextXAlignment.Left
-			text.TextTruncate = Enum.TextTruncate.AtEnd
+			local detail = if chip.detail == "" then "" else ` {chip.detail}`
+			local chipLabel =
+				label(chipFrame, "Text", `{chip.label}{detail}`, text.chip, colours.slate)
+			chipLabel.Position = UDim2.fromOffset(34, 0)
+			chipLabel.Size = UDim2.new(1, -38, 1, 0)
+			chipLabel.TextXAlignment = Enum.TextXAlignment.Left
+			chipLabel.TextTruncate = Enum.TextTruncate.AtEnd
 		end
 	end
 

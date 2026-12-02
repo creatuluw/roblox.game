@@ -416,16 +416,46 @@ local function businessPlace(player: Player, parsed: ParsedArgs): Response
 	end
 
 	local explicit = parsed.slabId
+	local explicitBlock = parsed.blockId
 	local slabId: string? = nil
 	if type(explicit) == "string" then
 		local id = explicit :: string
 		if not CityLogic.isValidSlabId(id) then
 			return fail(`"{id}" is not a slab on the city map`)
 		end
+		-- The park refusal must outrank ownership: Slab.grant refuses park grants, so an owned
+		-- park slab can never exist — the honest answer is "protected", not "you do not own".
+		if CityLogic.isParkSlab(id) then
+			return fail("park blocks are protected")
+		end
 		if data.slabs[id] ~= true or CityStore.ownerOf(id) ~= player.UserId then
 			return fail(`you do not own slab {id} - run Slab.grant first`)
 		end
 		slabId = id
+	elseif type(explicitBlock) == "string" then
+		-- A named block resolves INSIDE that block only. A park block is refused outright;
+		-- never silently substitute a different slab when the caller named one (round-02 hole).
+		local row, col = CityLogic.parseBlockId(explicitBlock :: string)
+		if row == nil or col == nil then
+			return fail(`"{explicitBlock}" is not a block on the city map`)
+		end
+		if CityLogic.isParkCenter(row, col) then
+			return fail("park blocks are protected")
+		end
+		for _, id in CityLogic.slabsOfBlock(explicitBlock :: string) do
+			if
+				data.slabs[id] == true
+				and CityStore.ownerOf(id) == player.UserId
+				and CityStore.businessAt(id) == nil
+				and findBusiness(data, id) == nil
+			then
+				slabId = id
+				break
+			end
+		end
+		if slabId == nil then
+			return fail(`no owned empty slab in {explicitBlock} - run Slab.grant first`)
+		end
 	else
 		slabId = firstEmptyOwnedSlab(data)
 		if slabId == nil then

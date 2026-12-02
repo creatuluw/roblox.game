@@ -13,5 +13,31 @@ build/
 __pycache__/
 .DS_Store
 
+# Vendored Wally packages (games/<name>/Packages) — third-party code, never doc-worthy,
+# causes hundreds of false staleness hits on every wally install/update
+Packages/_Index/
+Packages/Janitor.lua
+Packages/Promise.lua
+Packages/Signal.lua
+
+# Binary visual reference screenshots — durable assets, already documented as wiki
+# concepts (learnings/mt-visual-fidelity-refs-live-in-docs, pages/artifacts/
+# monopoly-tycoon-visual-reference-set); per-file mtime tracking is noise
+docs/reference/visual-refs/
+
+# Rojo build output
+build/
+
+# Critic's session-local review rounds — working notes of the round-based build loop,
+# churn every session, not doc-worthy (rounds are summarized into DECISIONS.md/PROGRESS.md)
+games/leon-tycoon/design/rounds/
+
+# Generated live progress dashboard (design session artifact)
+games/leon-tycoon/design/progress-live.html
+
+# Agent tooling state + lockfile — session/config noise, never doc-worthy
+games/leon-tycoon/.agents/
+games/leon-tycoon/skills-lock.json
+
 # Secrets — never wiki-tracked
 .env

@@ -1,0 +1,32 @@
+[boot] DataSystem ok
+[profilestore]: Roblox API services unavailable - data will not be saved
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync, district look)
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest)
+[StaffSystem] ready (StaffRequest / StaffReply)
+[SettlementSystem] ready - next settlement (day 0) in 0h 29m
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 18 commands; invoke "help")
+[QA] clock offset now = 0s (≈ 00:00 UTC)
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[WorldGen] ok
+[CityLife] 96 citizens, 54 cars, 3 buses (phase closed, 1079 B/tick)
+[LightingSystem] rig ready: Atmosphere.Density=0.35, Bloom=0.3/24, stars=3000
+[LightingSystem] rig instances: CityHaze (Atmosphere), CityBloom (BloomEffect), CitySky (Sky)
+[LightingSystem] Lighting.Technology is not script-writable on this engine build; ... For the CORE-07 engine probe set Technology=Future on the place (Studio -> Lighting -> Technology) or via rojo $properties.
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[PlazaSystem] plaza ready - 151 props
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7 (Music/SFX/UI nested under Master, 0 volume corrections)
+[server] LeonTycoon boot complete
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   x3
+Remote event invocation queue exhausted for ReplicatedStorage.Remotes.CityLife; did you forget to implement OnClientEvent? (grew 1 -> 2 -> 4 -> ... -> 1024 events dropped, continuing)
+[QA] Clock.set before - clock offset now = 0s (≈ 00:00 UTC)
+[QA] Clock.set after - clock offset now = 23285s (≈ 06:28 UTC)
+[LightingSystem] QA clock offset +23285s -> sun 12:00 (day), darkness=0.00
+[QA] Clock.set before - clock offset now = 23285s (≈ 06:28 UTC)
+[QA] Clock.set after - clock offset now = 41211s (≈ 11:26 UTC)
+[LightingSystem] QA clock offset +41211s -> sun 17:00 (golden), darkness=0.50
+[QA] Clock.set before - clock offset now = 41211s (≈ 11:26 UTC)
+[QA] Clock.set after - clock offset now = 59194s (≈ 16:26 UTC)
+[LightingSystem] QA clock offset +59194s -> sun 22:00 (night), darkness=1.00

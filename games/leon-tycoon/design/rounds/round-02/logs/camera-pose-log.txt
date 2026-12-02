@@ -1,0 +1,21 @@
+ROUND-02 camera poses (screen_capture camera_position/look_at_position, Play mode; same recipe as round-01 — city spans X 0..560(+canal), Z 0..416, center (280,208)):
+
+after-aerial-45deg.jpg           pos (636,420,508) look (336,0,208)  [Clock.set 12, day]
+after-street-avenue-a.jpg        pos (352,14,140)  look (300,8,208)  [park ring avenue east side]
+after-street-avenue-b.jpg        pos (208,14,140)  look (280,8,200)  [park ring avenue west side]
+after-plaza-spawn.jpg            pos (280,10,240)  look (280,6,208)
+after-street-business-row.jpg    pos (66,11,130)   look (220,9,220)  [Bakery B11 / Grocer B22 / Cinema B33]
+after-street-bakery-corner.jpg   pos (60,11,60)    look (76,9,76)
+after-park.jpg                   pos (206,14,180)  look (240,7,200)
+after-docks-canal.jpg            pos (540,16,120)  look (600,4,130)
+after-golden-17h-aerial.jpg      pos (636,420,508) look (336,0,208)  [after Clock.set 17]
+after-golden-17h-street.jpg      pos (352,14,140)  look (300,8,208)  [after Clock.set 17]
+after-night-22h-aerial.jpg       pos (636,420,508) look (336,0,208)  [after Clock.set 22]
+after-night-22h-street.jpg       pos (352,14,140)  look (300,8,208)  [after Clock.set 22]
+after-night-22h-plaza.jpg        pos (280,10,240)  look (280,6,208)  [after Clock.set 22]
+
+Engine verification timeline (live Lighting reads via Client datamodel):
+- boot: ClockTime 5.53 (pre-dawn default), Atmosphere/Sky/Bloom present from boot
+- after Clock.set 12 (+5s): ClockTime=12.00, Brightness 3.00
+- after Clock.set 17: ClockTime=17.00, Brightness 1.89, OutAmb (0.53,0.45,0.39)
+- after Clock.set 22 (+5s): ClockTime=22.00, Brightness 0.90, OutAmb (0.17,0.23,0.31) dark blue, FogColor (0.08,0.11,0.16), StarCount=3000

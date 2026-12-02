@@ -230,6 +230,11 @@ local COMMANDS: { CommandSpec } = {
 		args = {
 			id("archetypeId", "archetypeId", 'Catalog archetype, e.g. "Bakery"'),
 			optionalId("slabId", "slabId", "slab to build on (default: first owned empty slab)"),
+			optionalId(
+				"blockId",
+				"blockId",
+				"block to build in (default: first owned empty slab anywhere)"
+			),
 		},
 		aliases = { "placeBusiness" },
 		example = 'Business.place { archetypeId = "Bakery" }',

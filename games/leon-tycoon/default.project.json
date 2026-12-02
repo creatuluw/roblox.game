@@ -38,6 +38,12 @@
    },
    "$ignoreUnknownInstances": true
   },
+  "Lighting": {
+   "$properties": {
+    "Technology": "Future",
+    "GlobalShadows": true
+   }
+  },
   "SoundService": {
    "$properties": {
     "RespectFilteringEnabled": true

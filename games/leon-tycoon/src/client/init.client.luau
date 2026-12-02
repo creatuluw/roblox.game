@@ -9,7 +9,15 @@
 --   * Hud: cash / clock chip / streak chips / "My Business" tracker / advisor card,
 --   * ManagePanel: price, auto-stock, staff, manager and quality for one business,
 --   * CityMap: HUD minimap + full-screen 2D map (colour-coded blocks, owned/business dots),
---   * ClockLogic tick loop every 5 s (pure local math — no server needed),
+--   * LifeView: the ONLY consumer of the 10 Hz CityLife remote (roster + packed batches), so the
+--     client event queue drains instead of overflowing (round-02 console-flood bug),
+--   * SettingsPanel (CORE-11 client half): Master/Music/SFX/UI mix sliders bound to the SoundGroups
+--     AudioSystem creates server-side, plus the camera readout,
+--   * CameraRig (CORE-09): the orbit tycoon camera — wheel/pinch zoom 15-160 studs, pitch 20-75° —
+--     asleep until the player moves it so a scripted (screenshot) camera is never fought over,
+--   * InputMap (CORE-09): §8 panel actions on keyboard + gamepad, the single Back route through
+--     whatever panel is open, and the touch-target (≥ 56 px) audit printed at boot,
+--   * clock chip loop every 5 s, fed by Lighting (the server's own clock) via Hud.clock,
 --   * the existing server remotes as the only mutation path (client-side 0.5 s click throttle).
 --
 -- The client is a thin view: it never invents state. Cash, business records and streaks come
@@ -29,9 +37,16 @@
 --   3. No permit count in any payload, so the "permits: N" chip from §8 is omitted rather than
 --      guessed. Add it to setStreaks here once a payload carries it.
 --   4. The 7-day ledger is not replicated — ManagePanel shows its placeholder block.
+--   5. NO settings remote exists (§5 `settings = { music, sfx }` is server-side only), so a mix
+--      change from SettingsPanel lasts for the session. SettingsPanel.onApply is the one-line hook
+--      for a future SettingsRequest/SettingsSync pair.
+--   6. CitySync carries `ownerBlocks` (blockId -> dominant owner userId) and this file now feeds it
+--      to CityMap, so rival blocks paint in their owner colour; the client still never invents an
+--      owner for a block the payload did not name.
 
 print("[client] boot")
 
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -41,12 +56,21 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Net = require(Game:WaitForChild("Net"))
 local Catalog = require(Game:WaitForChild("Catalog"))
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
+local LifePlan = require(Game:WaitForChild("LifePlan"))
 local Format = require(Shared:WaitForChild("format"))
 
 local uiFolder = script:WaitForChild("ui")
 local Hud = require(uiFolder:WaitForChild("Hud"))
 local ManagePanel = require(uiFolder:WaitForChild("ManagePanel"))
 local CityMap = require(uiFolder:WaitForChild("CityMap"))
+local SettingsPanel = require(uiFolder:WaitForChild("SettingsPanel"))
+local Theme = require(uiFolder:WaitForChild("Theme"))
+local LifeView = require(script:WaitForChild("life"):WaitForChild("LifeView"))
+
+-- CORE-09 client half: the orbit camera and the platform input map (§8).
+local inputFolder = script:WaitForChild("input")
+local CameraRig = require(inputFolder:WaitForChild("CameraRig"))
+local InputMap = require(inputFolder:WaitForChild("InputMap"))
 
 -- Client-side click floor (R15 client politeness; the server rate-limits independently).
 local CLICK_MIN_INTERVAL = 0.5
@@ -90,6 +114,9 @@ local lastFireAt: { [string]: number } = {}
 -- CityMap paints a white dot per owned slab and a gold dot per business slab.
 local ownedSlabs: { [string]: boolean } = {}
 local ownedOrder: { string } = {}
+-- CitySync `ownerBlocks`: blockId -> dominant owner userId, for the map's rival colours. Empty until
+-- the first CitySync, and only ever filled from that payload (never invented client-side).
+local ownerBlocks: { [string]: number } = {}
 -- Built after the HUD; declared here so the reply handlers below can refresh it.
 local cityMap: CityMap.MapApi? = nil
 
@@ -179,6 +206,7 @@ local openManage: () -> () = function() end
 local hud = Hud.build({
 	parent = screenGui,
 	format = Format,
+	theme = Theme,
 	onManage = function()
 		openManage()
 	end,
@@ -213,7 +241,7 @@ local managePanel = ManagePanel.build({
 
 -- 2D city map: a permanent HUD minimap plus the full-screen map (exact colour-coded blocks).
 -- Both read the state tracked above, so a purchase or a placement shows up on the next refresh.
-cityMap = CityMap.build({
+local cityMapApi = CityMap.build({
 	parent = screenGui,
 	getOwnedSlabs = function(): { string }
 		return ownedOrder
@@ -221,11 +249,85 @@ cityMap = CityMap.build({
 	getBusinesses = function(): { string }
 		return businessOrder
 	end,
+	-- Rival ownership: CitySync's blockId -> dominant owner userId (empty until the first payload).
+	getOwnerBlocks = function(): { [string]: number }
+		return ownerBlocks
+	end,
+	getLocalUserId = function(): number
+		return player.UserId
+	end,
+})
+cityMap = cityMapApi
+
+-- CORE-09 camera: orbit rig with the §8 bounds (15-160 studs, 20-75° pitch). Asleep until the
+-- player actually moves the camera, so a Studio screenshot camera that owns Camera.CFrame is
+-- never fought over (CameraRig.luau explains the protocol).
+local cameraRig = CameraRig.build({
+	onEngage = function(device: string): ()
+		print(`[camera] engaged via {device}`)
+	end,
+	onRelease = function(reason: string): ()
+		print(`[camera] released ({reason})`)
+	end,
+})
+
+-- Settings (§8 Screens + CORE-11): the four AudioSystem mix groups as sliders, plus the camera
+-- readout. Self-contained: it draws its own 56 px HUD entry button in the right strip, so no edit
+-- to Hud.luau was needed to make it reachable by touch.
+local settingsPanel = SettingsPanel.build({
+	parent = screenGui,
+	getCameraState = function()
+		return cameraRig.state()
+	end,
+	onResetCamera = function(): ()
+		cameraRig.reset()
+	end,
+	-- PERSISTENCE GAP (documented in SettingsPanel.luau): there is no settings remote yet, so a
+	-- mix change lasts for the session. When one ships, forward it here and call
+	-- `settingsPanel.refresh()` on the reply — nothing else in this file changes.
+})
+
+-- §8 input map: keyboard + gamepad panel actions, one Back route, and the touch-target audit.
+-- `back` is routed inside InputMap, so the panels are listed in close order (topmost first).
+local inputMap = InputMap.build({
+	root = screenGui,
+	theme = Theme,
+	handlers = {
+		map = function(): ()
+			cityMapApi.toggle()
+		end,
+		manage = function(): ()
+			openManage()
+		end,
+		settings = function(): ()
+			settingsPanel.toggle()
+		end,
+	},
+	panels = {
+		{
+			id = "settings",
+			isOpen = settingsPanel.isOpen,
+			close = settingsPanel.close,
+			container = settingsPanel.frame,
+		},
+		{
+			id = "manage",
+			isOpen = managePanel.isOpen,
+			close = managePanel.close,
+			container = managePanel.frame,
+		},
+		{
+			id = "map",
+			isOpen = cityMapApi.isOpen,
+			close = cityMapApi.close,
+			container = cityMapApi.frame,
+		},
+	},
 })
 
 --- Rebuild the top-left chips from the locally known businesses (§8: ✓/✗ glyphs, no colour-only).
 local function refreshChips(): ()
-	local chips: { { label: string, detail: string, positive: boolean } } = {}
+	local chips: { Hud.StreakChip } = {}
 	for _, slabId in businessOrder do
 		local record = businesses[slabId]
 		if record ~= nil then
@@ -238,6 +340,10 @@ local function refreshChips(): ()
 	-- Permits chip from §8: omitted in v1 — no payload carries the permit count (gap 3 above).
 	hud.setStreaks(chips)
 end
+
+-- Boot the streak stack's empty state ("No business yet") instead of an invisible blank column:
+-- the player should see the §8 chip slot before they own anything.
+refreshChips()
 
 local function setCashFrom(payload: Payload): ()
 	local amount = payloadNumber(payload, "cash")
@@ -289,6 +395,23 @@ local function onCitySync(payload: unknown): ()
 				trackOwnedSlab(slabId)
 			end
 		end
+		refreshMap()
+	end
+	-- Block ownership (blockId -> dominant owner userId): what colours a rival's block on the map.
+	local blocks = body.ownerBlocks
+	if type(blocks) == "table" then
+		local parsed: { [string]: number } = {}
+		for blockId, ownerId in blocks :: { [string]: unknown } do
+			if
+				type(blockId) == "string"
+				and type(ownerId) == "number"
+				and ownerId > 0
+				and ownerId % 1 == 0
+			then
+				parsed[blockId] = ownerId
+			end
+		end
+		ownerBlocks = parsed
 		refreshMap()
 	end
 end
@@ -427,6 +550,32 @@ remotes.configReply.OnClientEvent:Connect(onConfigReply)
 remotes.staffReply.OnClientEvent:Connect(onStaffReply)
 remotes.manageOpen.OnClientEvent:Connect(onManageOpen)
 
+-- CityLife consumer (round-02 fix). CityLife broadcasts one packed batch every 100 ms; with no
+-- OnClientEvent handler the client queues them until the budget blows and the console floods with
+-- "did you forget to implement OnClientEvent?". LifeView is that handler: it decodes, keeps a
+-- stats cache and (only if the server ever hands rendering over) draws cheap proxies. Started in a
+-- task + pcall so a missing remote can never hold up or kill the rest of the client UI.
+local cityLifePlan: LifeView.Plan = {
+	unpackBatch = LifePlan.unpackBatch,
+	variantColor = LifePlan.variantColor,
+	GEOMETRY = {
+		roadTopY = LifePlan.GEOMETRY.roadTopY,
+		sidewalkTopY = LifePlan.GEOMETRY.sidewalkTopY,
+	},
+}
+
+local function startCityLife(): boolean
+	LifeView.start({ remote = Net.remote("CityLife"), plan = cityLifePlan })
+	return true
+end
+
+task.spawn(function()
+	local ok, cityLifeErr = pcall(startCityLife)
+	if not ok then
+		warn(`[client] CityLife consumer failed to start: {cityLifeErr}`)
+	end
+end)
+
 -- "My Business" tracker: open the panel on the record we know, or coach the player forward.
 function openManage(): ()
 	local record = selectedRecord()
@@ -437,14 +586,21 @@ function openManage(): ()
 	managePanel.open(record)
 end
 
--- Clock chip: pure local math from the shared clock (phase + countdown to the next 06:00 grid
--- instant). No server round-trip, so it stays correct while offline in the menu.
+-- Clock chip: phase + countdown to the next settlement instant, both derived from the SERVER's
+-- own clock. LightingSystem writes Lighting.ClockTime (the sun's hour, which ClockLogic maps 1:1
+-- to UTC) plus the "Bucket" attribute four times a second, and both replicate — so the chip agrees
+-- with the sky and with QA clock staging, not with whatever the local machine's clock says.
+-- Hud.clock falls back to the local clock until Lighting has replicated.
 task.spawn(function()
 	while screenGui.Parent ~= nil do
-		local now = os.time()
-		local phase = ClockLogic.phaseAt(now)
-		local countdown = ClockLogic.formatCountdown(ClockLogic.secondsUntilNextSettlement(now))
-		hud.setClock(phase, countdown)
+		local bucket = Lighting:GetAttribute("Bucket")
+		local face = Hud.clock(
+			ClockLogic,
+			if type(bucket) == "string" then bucket else nil,
+			Lighting.ClockTime,
+			os.time()
+		)
+		hud.setClock(face)
 		task.wait(CLOCK_TICK_SECONDS)
 	end
 end)
@@ -465,3 +621,29 @@ if player.Character ~= nil then
 end
 
 print("[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)")
+
+-- CORE-09 boot evidence: the §8 binding table in one line, then — one second later, once layout has
+-- resolved and AbsoluteSize is real — the §8 touch-target audit of the HUD strip. Panels audit
+-- themselves on open (InputMap prints "<panel> touch targets: N/N at least 56 px").
+print(`[input] keys: {inputMap.helpText()}`)
+task.delay(1.5, function()
+	local report = inputMap.checkTouchTargets(screenGui)
+	print(`[input] hud touch targets: {report.ok}/{report.total} at least {Theme.Touch} px`)
+	if #report.undersized > 0 then
+		print(`[input] hud smaller controls: {table.concat(report.undersized, ", ")}`)
+	end
+end)
+
+-- One line the critic can check against this list: every controller that came up. A missing entry
+-- means a controller failed to build (the print is the checklist, not decoration).
+local CONTROLLERS: { string } = {
+	"Hud",
+	"ManagePanel",
+	"CityMap",
+	"LifeView",
+	"SettingsPanel",
+	"CameraRig",
+	"InputMap",
+}
+print(`[client] ready ({#CONTROLLERS} controllers: {table.concat(CONTROLLERS, ", ")})`)
+print(`[settings] mix: {settingsPanel.describe()}`)

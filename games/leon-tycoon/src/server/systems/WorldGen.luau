@@ -7,22 +7,29 @@
 -- creates Instances. Nothing here is random or time-dependent, so every server builds the
 -- same city and a re-init is a no-op.
 --
--- Idempotence: Workspace.City is the marker. If it already holds exactly plan.meta.total
--- parts the city is left untouched; if it holds anything else (a stale or partial build from
--- an older plan) it is destroyed and rebuilt, so a layout change self-heals on boot instead
--- of leaving half a city behind.
+-- Idempotence: Workspace.City is the marker. If it already holds exactly the city's part count
+-- (plan.meta.total minus the horizon ring, which lives elsewhere) the city is left untouched; if it
+-- holds anything else (a stale or partial build from an older plan) it and Workspace.Horizon are
+-- destroyed and rebuilt, so a layout change self-heals on boot instead of leaving half a city.
 --
--- Cost (plots-first revision, design/DECISIONS.md 2026-12-01b): the city's cost depends on which
--- rung of the kit ladder answers.
---   * box fallback (no BuildingKit, or every kit call failed): 6,344 anchored parts — 2,352 slabs
+-- Workspace.City holds the city; Workspace.Horizon (round-03) holds the distant hill/tree-line ring
+-- in a Model marked ModelStreamingMode.Persistent, because 1,200-1,600 studs out is past the
+-- streaming radius and a horizon that streams out is a horizon nobody ever sees.
+--
+-- Cost (round-03 aerial pass on top of the plots-first revision, design/DECISIONS.md 2026-12-01b):
+-- the city's cost depends on which rung of the kit ladder answers. The CEILING is 18,000 parts
+-- (tests/world_gen_plan.spec.luau asserts it, planCapacity in WorldGenPlan sizes for it).
+--   * box fallback (no BuildingKit, or every kit call failed): 7,121 anchored parts — 2,352 slabs
 --     + 16 roads + canal/bridges/plaza + 626 street-paint parts (218 lane dashes + 408 zebra bars)
---     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 192 ownership carpet strips +
---     528 lot-line kerbs + 1,935 for-sale plates + 474 ambience box parts (216 shops) + 27
---     landmark parts (4 quadrant boxes + the 11-part clock tower) + 48 sunk block outlines.
+--     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 14 canal shoreline rims +
+--     192 ownership carpet strips + 528 lot-line kerbs + 1,935 for-sale plates + 1,193 ambience
+--     parts (216 shops: 216 bodies, 127 window bands, 216 roof caps and 719 cluster parts) + 39
+--     landmark parts (4 x 44..48-stud towers + the 23-part clock tower) + 48 sunk block outlines
+--     + 32 horizon masses.
 --   * kit buildings (the live game — BuildingKit.planFor when it exists, else BuildingKit.plan):
---     12,572 parts. Same city, but each of the 216 ambience slabs carries a real shopfront
---     (6,446 parts, ~30 each) and each of the 4 quadrant landmarks a 48-stud Hotel tower
---     (283 landmark parts including the clock tower).
+--     ~15,900 parts. Same city, but each of the 216 ambience slabs carries a real shopfront (~44
+--     parts each) under the same round-03 roof dressing, and each of the 4 quadrant landmarks a
+--     48-stud Hotel tower.
 -- Either way the city is created once at server start and never touched again. Physics is idle
 -- (anchored; decoration parts are CanCollide false) and StreamingEnabled lets clients stream it in.
 -- Labels: 1 SurfaceGui per street-name carpet strip (96) + 2 on the station plate, never extra parts.
@@ -47,6 +54,10 @@ local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
 local CITY_FOLDER_NAME = "City"
 -- The one plan part that must be a SpawnLocation rather than a plain Part.
 local SPAWN_PART_NAME = "SpawnLocation"
+-- Round-03 horizon ring: distant hills and tree-lines, 1,200-1,600 studs out. They live in their
+-- own Model, marked Persistent so StreamingEnabled never culls them (see buildCity).
+local HORIZON_FOLDER_NAME = "Horizon"
+local HORIZON_TAG = "Horizon"
 
 -- Plan material names (strings — the plan stays engine-free) mapped to real materials.
 -- Anything unknown falls back to Plastic rather than failing the whole build.
@@ -70,6 +81,9 @@ local MATERIALS: { [string]: Enum.Material } = {
 	Asphalt = Enum.Material.Asphalt,
 	-- The OldTown clock tower's shaft is brick (§7 palette role).
 	Brick = Enum.Material.Brick,
+	-- Round-03 context: the canal shoreline rim (sand / wet clay) and the distant hills.
+	Sand = Enum.Material.Sand,
+	Ground = Enum.Material.Ground,
 }
 
 -- Plan shape names ("Block" when absent) mapped to real part shapes.
@@ -180,9 +194,12 @@ local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	part.Name = spec.name
 	part.Anchored = true
 	part.Size = Vector3.new(spec.sx, spec.sy, spec.sz)
-	-- ry is the only rotation the plan uses (street plates face their street); it is in degrees.
+	-- Rotation is degrees, in the plan's XYZ order: ry faces street plates and roofs their street,
+	-- and round-03's clock hands add rx / rz to lie in the plane of the tower face they hang on.
 	local yaw = math.rad(spec.ry or 0)
-	part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z)) * CFrame.Angles(0, yaw, 0)
+	local pitch = math.rad(spec.rx or 0)
+	local roll = math.rad(spec.rz or 0)
+	part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z)) * CFrame.Angles(pitch, yaw, roll)
 	part.Color = Color3.fromRGB(spec.color.r, spec.color.g, spec.color.b)
 	part.Material = materialFor(spec.material)
 	part.Transparency = transparency
@@ -225,16 +242,47 @@ local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	return part
 end
 
+--- True when a spec carries `tag`.
+local function hasTag(spec: WorldGenPlan.PartSpec, tag: string): boolean
+	for _, value in spec.tags do
+		if value == tag then
+			return true
+		end
+	end
+	return false
+end
+
 --- The city folder holding one part per plan spec, parented last so clients never stream in
---- a half-built city.
+--- a half-built city. Round-03's horizon ring is split out into Workspace.Horizon, a Model marked
+--- ModelStreamingMode.Persistent: it stands 1,200-1,600 studs out, well past the streaming radius,
+--- and a persistent model is the only way Roblox keeps it loaded — a horizon that streams out is a
+--- horizon the player never sees.
 local function buildCity(plan: WorldGenPlan.Plan): Folder
 	local city = Instance.new("Folder")
 	city.Name = CITY_FOLDER_NAME
+	local horizon: Model? = nil
 	for _, spec in plan.parts do
 		local part = createPart(spec)
-		part.Parent = city
+		if hasTag(spec, HORIZON_TAG) then
+			if horizon == nil then
+				local model = Instance.new("Model")
+				model.Name = HORIZON_FOLDER_NAME
+				-- Best-effort like StreamingEnabled itself: a place that refuses the property keeps a
+				-- distance-streamed horizon instead of a failed build.
+				pcall(function(): ()
+					model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+				end)
+				horizon = model
+			end
+			part.Parent = horizon
+		else
+			part.Parent = city
+		end
 	end
 	city.Parent = workspace
+	if horizon ~= nil then
+		horizon.Parent = workspace
+	end
 	return city
 end
 
@@ -474,15 +522,30 @@ function WorldGen.init(): ()
 	WorldGenPlan.bind(CityLogic)
 	local plan = WorldGenPlan.plan(nil, resolveFillerSource(), resolveKitSource())
 
+	-- The horizon ring is not under Workspace.City (see buildCity), so the city folder holds
+	-- plan.meta.total minus the horizon parts.
+	local expectedCityParts = plan.meta.total - plan.meta.horizonCount
 	local existing = workspace:FindFirstChild(CITY_FOLDER_NAME)
 	if existing ~= nil then
-		if existing:IsA("Folder") and #existing:GetChildren() == plan.meta.total then
+		local existingHorizon = workspace:FindFirstChild(HORIZON_FOLDER_NAME)
+		local horizonParts = if existingHorizon ~= nil then #existingHorizon:GetChildren() else 0
+		if
+			existing:IsA("Folder")
+			and #existing:GetChildren() == expectedCityParts
+			and horizonParts == plan.meta.horizonCount
+		then
 			inited = true
 			WorldGen.applied = true
 			return
 		end
 		-- A partial or outdated build: the plan is authoritative, so start over.
 		existing:Destroy()
+	end
+
+	-- A leftover horizon model (a partial build, or a place saved mid-build) would double the ring.
+	local staleHorizon = workspace:FindFirstChild(HORIZON_FOLDER_NAME)
+	if staleHorizon ~= nil then
+		staleHorizon:Destroy()
 	end
 
 	buildCity(plan)

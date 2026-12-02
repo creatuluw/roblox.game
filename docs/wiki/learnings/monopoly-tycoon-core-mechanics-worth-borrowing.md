@@ -3,6 +3,7 @@ type: Learning
 title: Monopoly Tycoon core mechanics worth borrowing
 description: "Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, building quality, an"
 tags: [game-design, economy]
+resource: docs/research/monopoly-tycoon-city-tycoon-research.md
 timestamp: "2026-12-01T17:53:45.505Z"
 ---
 

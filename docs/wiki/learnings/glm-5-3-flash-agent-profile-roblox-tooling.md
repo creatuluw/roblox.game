@@ -3,6 +3,7 @@ type: Learning
 title: GLM-5.3-Flash agent profile and its Roblox tooling implications
 description: Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox 
 tags: [glm-5.3-flash, roblox, agentic-coding, windows]
+resource: docs/research/roblox-agent-stack.md
 timestamp: "2026-12-01T17:21:58.001Z"
 ---
 

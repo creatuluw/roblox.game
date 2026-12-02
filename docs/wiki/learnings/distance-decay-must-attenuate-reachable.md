@@ -3,6 +3,7 @@ type: Learning
 title: Distance decay must attenuate reachable demand, not just relative capture weights
 description: First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct mode
 tags: [leon-tycoon, market-logic, game-design]
+resource: games/leon-tycoon/src/shared/MarketLogic.luau
 timestamp: "2026-12-01T20:03:22.634Z"
 ---
 

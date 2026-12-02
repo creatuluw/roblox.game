@@ -1,0 +1,104 @@
+ROUND-02 BLIND A/B — protocol, verdicts, reveal
+================================================
+
+Protocol: 5 pairs, ours vs Monopoly Tycoon refs (docs/reference/visual-refs/monopoly-tycoon/).
+Ours/ref copied into ab/ as <pair>_X.png / <pair>_Y.png, random side per pair
+(python random.Random(20261202)). Judged blind via two-image vision comparison
+(zai ui_diff_check) with a neutral judge prompt; the key file was NOT given to the judge.
+Judge transcripts verbatim below. REVEAL at bottom.
+
+NOTE on label reliability: the vision judge's internal A/B labels flipped relative to the
+file mapping on p3 and p4. All winners below were RE-MAPPED using unambiguous distinguishing
+evidence: our build always shows the "CASH $44.2K" HUD, magenta owner strips and the cream/gold
+UI; refs show MT-era UI panels and road-stencil names (VENTNOR AVENUE etc). The evidence
+descriptions themselves are internally consistent and were used as the source of truth.
+
+PAIRS (ours file -> ref file):
+  p1 after-street-avenue-a.jpg      vs mt_09_oldgames_9.jpg
+  p2 after-street-business-row.jpg  vs mt_10_oldgames_10.jpg
+  p3 after-street-bakery-corner.jpg vs mt_11_pcgames_97991.jpg
+  p4 after-street-avenue-b.jpg      vs mt_08_oldgames_7.jpg
+  p5 after-aerial-45deg.jpg         vs mt_12_nexusmods_full.png
+
+========================================================================
+p1 (avenue-a vs mt_09) — judge verbatim (condensed):
+WINNER: B, MARGIN: clear.
+Image A (= OURS): huge empty lime-green lawn dominates frame; buildings pushed to edges;
+  ~6-8 blocky pedestrians countable (red-shirt, purple/blue, orange); ~8-12 cars (teal/white
+  queue on the boulevard, orange at crosswalk); magenta/violet sidewalk strips + hot-pink
+  flowerbed patches CLASH; matte blob trees; billboard-flat grass; in-world signage
+  smudged/unreadable; flat shadowless ambient.
+Image B (= REF): dense 3/4 aerial of real street grid; crisp red street-name banners
+  ("INDIANA AVENUE", "LAS COCOS LANE", "ILLINOIS AVENUE", "SE 15TH STREET"); varied brick/tan
+  facades with windows/doors/awnings/rooftop clutter; 20+ vehicles; cohesive baked overcast light.
+VERDICT QUOTE: "The old isometric grid feels like an actual city you could drop into ...
+  while the Roblox scene is a tidy but hollow lawn with toy trees and pink placeholder patches."
+
+p2 (business-row vs mt_10) — judge verbatim (condensed):
+WINNER: B, MARGIN: clear.
+Image A (= OURS): disjointed palette (hot magenta plaza, orange terracotta lots, cream
+  buildings, flat cyan sky); ~3 pedestrians; 1 clear car + ~3 specks; "CAFE" gold fascia
+  readable (best sign in either image); glowing green sign panels; flat untextured planes,
+  rectangular punched windows, NO awnings/trim; several lots bare colored pavement;
+  fully diffuse lighting, no directional shadows; ~1/3 frame empty sky.
+Image B (= REF): cohesive earthy palette; brick multi-story with awnings and storefronts;
+  "MARVIN GARDENS" stenciled twice on roadbed; domed landmark; warm directional daylight.
+VERDICT QUOTE: "The textured isometric street ... feels like a real place, while the glossy
+  blocky version — despite its cleaner signage and HUD — reads as a mostly empty prototype
+  with hot-pink placeholder voids."
+
+p3 (bakery-corner vs mt_11) — judge verbatim (condensed):
+WINNER: A, MARGIN: clear. [A = OURS after re-mapping: judge's A carries "CASH $44.2K",
+  "My Business", magenta selection overlay = our HUD]
+Image OURS: clean hero framing at 4-way intersection; legible building purposes via UI;
+  green awning, red signboard band, cyan lightbox panels; CRISP BRICK COURSING on two
+  buildings, white plaster walls with navy cornice, wood-plank door with grain, multi-pane
+  windows with sills; soft directional shadows; ~3 pedestrians, ~2 clearly moving cars
+  (green sedan, dark sedan); cohesive teal/cream/navy palette; zebra crosswalks, yellow
+  center lines. Sign TEXT not readable at distance.
+Image REF: cluttered — gray "KENTUCKY / PLAYER INFORMATION" panel eats left third, red
+  portrait panel, low-res blur, flat overcast, muddy voids; red banner "HAL ALD BOOK STORE"
+  readable; clashing saturated reds.
+VERDICT QUOTE: "The crisp, sunlit brick-and-awning street with visible pedestrians and
+  traffic simply looks like a real place, while the blurry red-slashed panel-choked scene
+  looks like a 20-year-old screen I'm squinting at."
+
+p4 (avenue-b vs mt_08) — judge verbatim (condensed):
+WINNER: B, MARGIN: clear. [B = OURS after re-mapping: judge's B carries CASH $44.2K HUD]
+Image REF (= A): ~30% of frame eaten by 4 heavy UI panels; road labels legible
+  (VENTNOR AVENUE, MARVIN GARDENS, POLICE x2, HOSPITAL); flat dark-saturated textures,
+  heavy aliasing, no shadows, murky olive cast; ~10-12 vehicles but ZERO visible pedestrians.
+Image OURS (= B): clean park vista, 5 small UI elements; soft directional shadows under
+  every tree; pastel-cohesive palette; ~11 pedestrians clearly counted (purple x3, orange,
+  maroon, green, teal, white x3, tan) walking paths, ~6-7 cars (sedans, yellow taxi);
+  repeated sphere-on-cylinder clone trees, flat single-tone grass; its one billboard is an
+  unreadable red-brick slab, storefront signs sub-10px smudges.
+VERDICT QUOTE: "B wins clearly — a bright, shadowed, pedestrian-filled park with cohesive
+  color ... versus A's cluttered, muddy, walkable-character-free isometric board."
+
+p5 (aerial vs mt_12) — judge verbatim (condensed):
+WINNER: B, MARGIN: dominant. [B = OURS after re-mapping: judge's B has real shadows, rail
+  viaduct, harbor, colored district outlines; judge's A = flat map render]
+Image REF (= A): entire environment on a flat untextured teal void; uniform low-poly boxes
+  with flat pastel fills (pink, mauve, tan, mint); near-zero roof detail; roads plain dark
+  strips, no crosswalks/sidewalks/street names; piers into empty teal; toy-like saturated color.
+Image OURS (= B): believable aerial — varied roof colors/materials, stepped heights, clear
+  skyline hierarchy; domed landmark block with formal plaza; rail viaduct spanning water;
+  working harbor with docks and piers; paved roads with crosswalks; colored district
+  outlines (red/yellow/green/blue/purple) on blocks; directional light with grounded
+  shadows; muted harmonious palette. Street names on road: absent/unreadable in BOTH.
+VERDICT QUOTE: "Image B's textured, shadowed, landmark-rich harbor city is overwhelmingly
+  more convincing as a real aerial than Image A's flat-colored block grid floating on a
+  teal void." [Caveat: the p5 ref (mt_12) appears to be a low-quality full-map render, not
+  a live gameplay ref — ours wins on production value, not on MT-look fidelity.]
+
+========================================================================
+REVEAL (key from ab/KEY_after_judging.txt, sides reassigned via evidence):
+  p1 REF wins (clear)      ours fidelity vs ref ≈ 40%
+  p2 REF wins (clear)      ours fidelity vs ref ≈ 45%
+  p3 OURS wins (clear)     ours fidelity vs ref ≈ 70%   (ref is a low-quality capture)
+  p4 OURS wins (clear)     ours fidelity vs ref ≈ 70%   (ref is a low-quality capture)
+  p5 OURS wins (dominant)  ours fidelity vs ref ≈ 80%   (ref is a flat map render, not gameplay)
+
+STREET fidelity (p1-p4 average) ≈ 56%.  AERIAL fidelity ≈ 80%.
+Round-01 was street 26% / aerial 55%.

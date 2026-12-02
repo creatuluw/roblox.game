@@ -1,0 +1,5 @@
+p1: X=OURS  Y=REF
+p2: X=OURS  Y=REF
+p3: X=REF  Y=OURS
+p4: X=OURS  Y=REF
+p5: X=REF  Y=OURS

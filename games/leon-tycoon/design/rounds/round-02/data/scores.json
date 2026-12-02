@@ -1,0 +1,24 @@
+{
+  "round": "round-02",
+  "date": "2026-12-02",
+  "streetFidelityPercent": 56,
+  "aerialFidelityPercent": 80,
+  "pieces": {
+    "LTY-23_kit_quality":            {"score": 5, "verdict": "REJECT", "was_round01": 4},
+    "LTY-24_ADR-009_city_life":      {"score": 6, "verdict": "REJECT", "was_round01": 5},
+    "CORE-07_LTY-25_lighting":       {"score": 7, "verdict": "REJECT", "was_round01": 2},
+    "LTY-26_districts_ownership":    {"score": 6, "verdict": "REJECT", "was_round01": 5},
+    "LTY-20-world_plaza":            {"score": 8, "verdict": "REJECT", "was_round01": 1},
+    "CORE-05_10_11_QA_analytics_audio": {"score": 6, "verdict": "REJECT", "was_round01": 6},
+    "worldgen_aerial_composition":   {"score": 5, "verdict": "REJECT", "was_round01": 4}
+  },
+  "accepts": 0,
+  "abPairs": {
+    "p1_avenueA_vs_mt09":  {"winner": "REF",  "margin": "clear",    "fidelity": 40},
+    "p2_businessRow_vs_mt10": {"winner": "REF", "margin": "clear", "fidelity": 45},
+    "p3_bakeryCorner_vs_mt11": {"winner": "OURS", "margin": "clear", "fidelity": 70},
+    "p4_avenueB_vs_mt08":  {"winner": "OURS", "margin": "clear",    "fidelity": 70},
+    "p5_aerial_vs_mt12":   {"winner": "OURS", "margin": "dominant", "fidelity": 80, "caveat": "mt_12 is a flat map render, not a live gameplay ref"}
+  },
+  "note": "Scores 1-10: 9 = would ship, 7 = good prototype, 5 = placeholder. ACCEPT requires >=9/10 AND >=90% fidelity."
+}

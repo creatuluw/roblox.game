@@ -1,0 +1,50 @@
+ROUND-02 QA transcript (all via Remotes.QACommand InvokeServer, Client datamodel; fresh playtest, Rojo live)
+
+help                -> "LeonTycoon QA commands (18 commands, 12 legacy aliases)" [list matches claim: Clock.set, Slab.grant, Business.place, Permits.set, Settlement.run, State.dump, Analytics.*, Audio.state, Audio.setVolume]
+
+--- PARK GUARD ---
+Slab.grant  {blockId="B44"}  -> {ok=false, result="park blocks are protected"}
+Slab.grant  {blockId="B45"}  -> {ok=false, result="park blocks are protected"}
+Business.place {blockId="B44", archetypeId="Bakery"} (no owned slab)  -> {ok=false, result="no owned slab is free - run Slab.grant first"}
+Business.place {blockId="B44", archetypeId="Bakery"} (AFTER granting B11, cash 50000)
+                             -> {ok=true, slabId="B11:S11", archetype=Bakery, cost=800, cash=49200}
+  >>> CLAIM 6 SECOND HALF FALSE: Business.place does NOT refuse a park blockId; it silently
+      ignores the blockId and places on the first free owned slab. No park-refusal message ever
+      surfaces from Business.place. (Not an exploit - server-authoritative, slab is owned - but
+      the claimed "refused near park" path does not exist through QA.)
+
+--- SETUP FOR CAPTURES ---
+Permits.set {value=5}        -> {ok=true, result=5}
+Slab.grant B22 / B33 / B37   -> slabs=2/3/4 (B22:S11, B33:S11, B37:S11)
+Business.place Grocer        -> {ok=true, slabId="B22:S11", cost=1000}
+Business.place Hotel         -> {ok=false, result="placement refused: locked"}   (even after Permits.set 5)
+Business.place Cinema        -> {ok=true, slabId="B33:S11", cost=4000}
+Cash.grant {amount=50000}    -> {ok=true, result=50000}
+Settlement.run               -> {ok=true, day=0, owners=1, businesses=3, totalNet=801, insolvent=0}
+
+--- CLOCK / LIGHTING ---
+Lighting pre:                ClockTime=5.53, Atmosphere/Sky/Bloom all present at boot
+Clock.set {hour=12}          -> {ok=true, advancedSeconds=23285, timeOffset=23285}; console prints
+                                "[QA] Clock.set before - clock offset now = 0s (≈ 00:00 UTC)"
+                                "[QA] Clock.set after - clock offset now = 23285s (≈ 06:28 UTC)"
+                                "[LightingSystem] QA clock offset +23285s -> sun 12:00 (day), darkness=0.00"
+Lighting +5s:                ClockTime=12.00, Brightness=3.00   (moved within <=4s tick - claim VERIFIED)
+Clock.set {hour=17}          -> console: "sun 17:00 (golden), darkness=0.50"
+Lighting:                    ClockTime=17.00, Brightness=1.89
+Clock.set {hour=22}          -> console: "sun 22:00 (night), darkness=1.00"
+Lighting +5s:                ClockTime=22.00, Brightness=0.90, OutdoorAmbient=(0.173,0.227,0.314),
+                             FogColor=(0.078,0.106,0.157) dark blue, Sky.StarCount=3000
+
+--- STATE / AUDIO ---
+State.dump {}                -> {permits=1, cash=500, businesses=0, day=-1, timeOffset=0}  (pre-setup)
+Audio.state {}               -> {groups: Master=0.9, Music=0.55, SFX=0.8, UI=0.7; targets match;
+                                 parents: Music/SFX/UI all under Master; mix string matches boot print}
+
+--- WORKSPACE COUNTS ---
+Plaza folder: 218 descendants, 151 BaseParts (claim "151 props" matches boot print "[PlazaSystem] plaza ready - 151 props")
+CollectionService tag "OwnerCarpet": 192 parts (City/OwnerCarpet_<block>_<N|S|E|W>)
+OwnerCarpet_B11_S (owned):   Color=(0.878,0.208,0.608) MAGENTA owner tint, Transparency=0.25
+OwnerCarpet_B22_S (owned):   Color=(0.878,0.208,0.608) MAGENTA
+OwnerCarpet_B12_S (unowned): Color=(0.851,0.643,0.255) district star-tint (yellow = 2-star), Trans=0.25
+citizen models: 101 at night 22h (boot print said 96 at closed phase) -> night pool did NOT drop
+car models: 54 (same as boot)

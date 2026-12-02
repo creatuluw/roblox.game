@@ -3,6 +3,7 @@ type: Learning
 title: "New requirements: marketing and cost-optimization features"
 description: "Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit."
 tags: [marketing, cost-optimization, scope]
+resource: docs/adr/016-marketing-cost-optimization-mixed.md
 timestamp: "2026-12-01T18:30:21.352Z"
 ---
 

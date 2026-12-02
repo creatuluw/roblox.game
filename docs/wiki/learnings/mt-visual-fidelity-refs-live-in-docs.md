@@ -3,6 +3,7 @@ type: Learning
 title: MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon
 description: Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources in README.md). These 
 tags: [leon-tycoon, visual-refs, monopoly-tycoon, fidelity]
+resource: docs/reference/visual-refs/monopoly-tycoon/README.md
 timestamp: "2026-12-01T22:00:38.112Z"
 ---
 

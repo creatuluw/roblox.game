@@ -2,10 +2,10 @@
 type: Artifact
 title: File tree
 description: Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail.
-timestamp: "2026-12-01T18:58:34.234Z"
+timestamp: "2026-12-02T01:31:38.789Z"
 ---
 
-# File tree — structural map (2026-12-01)
+# File tree — structural map (2026-12-02)
 
 Represents the multi-game monorepo. Full per-file listings change too fast to track here — this captures the stable structure; use `wiki_search` for area detail.
 
@@ -20,7 +20,8 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 ├── rokit.toml                  # Pinned toolchain (rojo, selene, stylua, luau-lsp, lune, wally)
 ├── selene.toml / stylua.toml   # Lint + format config (shared by all games)
 ├── docs/
-│   ├── adr/                    # ADR-0001…0012 — locked city-tycoon design decisions
+│   ├── adr/                    # ADR-0001…0016 — locked city-tycoon design decisions
+│   ├── reference/visual-refs/  # Monopoly Tycoon fidelity screenshots (mt_01…mt_14) + manifest
 │   ├── research/               # monopoly-tycoon-city-tycoon-research.md, roblox-agent-stack.md
 │   └── wiki/                   # This OKF knowledge bundle (authoritative project map)
 ├── games/
@@ -33,7 +34,21 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 │   │   ├── design/GAME_SPEC.md # Game pitch/spec
 │   │   ├── art/refs/           # Reference images for vision judging
 │   │   └── wally.toml          # Per-game package deps
-│   └── example-arena/          # Second game — same anatomy as starter
+│   ├── example-arena/          # Second game — same anatomy as starter
+│   └── leon-tycoon/            # Current build — MT-style shared-city tycoon (M1 playable +
+│       │                       #   city life LTY-24, day/night lighting LTY-25, V2 streetscape LTY-26)
+│       ├── … starter anatomy (default.project.json, moon.yml, game.json, src/, tests/)
+│       │                       #   src/server/systems: WorldGen, CitySystem, CityLife, Buildings,
+│       │                       #   Business, Staff, Settlement, Data, FillerClear, Plaza,
+│       │                       #   Lighting, Audio, Analytics, QACommands, CityStore
+│       │                       #   src/shared: WorldGenPlan, CityLogic, ClockLogic, BuildingKit,
+│       │                       #   LifePlan, MarketLogic, SettlementLogic, BusinessLogic,
+│       │                       #   Catalog, CityStoreLogic, Net, QACommandSet
+│       ├── design/             # GAME_SPEC.md, features.json (49 features, 14 done),
+│       │                       #   DECISIONS.md (ADR→spec overrides + revision 2026-12-01b),
+│       │                       #   PROGRESS.md (build log); design/rounds/ = critic's
+│       │                       #   session-local review rounds (wiki-ignored, do not document)
+│       └── Packages/           # Vendored wally deps (Janitor, Promise, Signal; _Index/) — wiki-ignored
 ├── lib/
 │   └── shared/                 # Strict-Luau modules shared by every game (format.luau, ...)
 ├── build/                      # Throwaway dev builds (dev.rbxlx) — gitignored artifact

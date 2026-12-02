@@ -1,23 +1,29 @@
 ---
 type: Learning
 title: "Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase"
-description: "Zoomed-out fidelity (MT reference look) is produced by **two pure-plan additions** in `WorldGenPlan.plan()`, not by new server systems:"
-tags: [leon-tycoon, worldgen, city-map, ui]
-timestamp: "2026-12-01T22:27:51.786Z"
+description: "Zoomed-out fidelity lives in `WorldGenPlan.plan()`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing and the horizon ring — not new server systems"
+tags: [leon-tycoon, worldgen, city-map, ui, lty-26, round-03]
+resource: games/leon-tycoon/src/shared/WorldGenPlan.luau
+timestamp: "2026-12-02T08:04:31.690Z"
 ---
 
 # Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase
 
-Zoomed-out fidelity (MT reference look) is produced by **two pure-plan additions** in `WorldGenPlan.plan()`, not by new server systems:
+Zoomed-out fidelity (MT reference look) is produced in `WorldGenPlan.plan()` — pure-plan additions, no new server systems. Current state after the plots-first revision (2026-12-01b, round-02) and the round-03 aerial pass (2026-12-02):
 
-- **Fillers** — 2 parts per sellable slab (body `Filler_<slabId>` 7 x h x 7 with h = 8 + (hash(slabId) % 13), roof `Filler_<slabId>_Roof` 7.4 x 0.5 x 7.4), tag `Filler`. Skipped on the 2x2 central park (`layout.isParkCenter`, rows 3-4 / cols 4-5) and within 20 studs of the city centre (plaza pad). Totals: **2,156 buildings / 4,312 parts**.
-- **Block outlines** — one `BlockOutline_<blockId>` 56 x 0.15 x 56 plate per block at y 2.2, material Neon, Transparency 0.75, tinted by district stars (1 teal #2E8B8B, 2 yellow #D9A441, 3 green #5A8F4C, 4 purple #8B4B8B, 5 red #B5482F). Totals: **48**.
-- Plan total is now **6,733 parts** (2,352 slabs + 16 roads + canal/bridges/plaza + 4,312 fillers + 48 outlines). `plan.meta` gained `fillerCount` (PARTS, not buildings) and `outlineCount`.
+- **Plots-first composition (revision 2026-12-01b)** — there is no filler carpet any more. ~90% of building slabs render as **empty plots** (paved slab + kerb + a subtle for-sale plate — 1,935 plates); ~10% (seeded, hash-ranked inside a fixed per-district quota, `WorldGenPlan.isAmbienceSlab` is the single source of truth) carry **permanent NPC ambience shops** (216 slabs), and 4 quadrant slabs carry **landmark towers** (44–48 studs, kit-built or box fallback + a 23-part OldTown clock tower with a real clock face on each of its four sides). `plan(city, kitSource/fillerSource)` still injects the look: a nil/failing/invalid kit source falls back to the plan's own seeded box, so a cross-piece API change can never break a city build. FillerClear must clear **both** plot/filler parts and ambience parts on the slab a player builds on.
+- **Block outlines** — one `BlockOutline_<blockId>` 56 x 0.15 x 56 plate per block at y 2.2, material Neon, Transparency 0.75, tinted by district stars (1 teal #2E8B8B, 2 yellow #D9A441, 3 green #5A8F4C, 4 purple #8B4B8B, 5 red #B5482F); the four park blocks wear park green instead of their 5-star red. Totals: **48**.
+- **V2 streetscape (LTY-26)** — lane paint (two dashed centreline dashes per 72-stud segment on all 16 through roads), 3-bar zebra crossings on all four approaches of every interior intersection, park trees (trunk + two canopy balls) and brass benches jittered per slab by hash, 22 kerbside street-name plates on the two main avenues only (avenue A east-west through the park/plaza, avenue B the dock road; text on both plate faces via `label`), and three timber piers with mooring posts + brass lamps + the rail-station hint across the canal (tagged `RailStation`). `meta` counts these as `markingCount` / `dashCount` / `crosswalkCount` / `signCount` / `parkPartCount`.
+- **Round-03 aerial pass** — the round-02 critic read the ambience shops as "near-identical small white/grey boxes". Fixes, all in the plan:
+  - **Per-slab roof dressing** on every ambience shop: one flat cap in one of three roof families (`slate` Slate/#4A5568, `shingle` RoofShingles/terracotta, `tar` SmoothPlastic dark deck) plus a 2–4-part cluster of AC units, chimneys, parapet lips, vents and skylights; the footprint + cluster are yawed ±15° off the street grid by per-slab hash (`ROOF_YAW_JITTER`, landmarks stay cardinal). `FILLER_FOOTPRINT` shrank 7 → 6.4 so a yawed box still stands inside its 4-stud slab half-width. `meta` carries `roofDetailCount`/`roofCapCount`/`roofClusterCount`/`roofSlateCount`/`roofShingleCount`/`roofTarCount`/`roofYawCount`.
+  - **Skyline**: landmarks must clear the 8..20-stud roofline — a kit tower under the 40-stud floor is REFUSED, not shrunk; PartSpec gained `rx`/`rz` (XYZ-order degrees) for the clock hands that lie in the ±X/±Z tower faces.
+  - **Horizon context**: `buildHorizon` emits 32 distant hill/tree-line masses 1,200–1,600 studs out (30–80 studs tall) plus 14 sand/clay shoreline rims along the canal, tagged `Horizon`/`Shoreline`. WorldGen puts them in **Workspace.Horizon**, a Model with `ModelStreamingMode.Persistent` — past the streaming radius a non-persistent model would stream out and never be seen. Idempotence counts them separately: the city marker is `plan.meta.total` minus the horizon parts.
+- **Budget**: part CEILING is 18,000 (`planCapacity` in WorldGenPlan, asserted by tests/world_gen_plan.spec.luau); box fallback ≈ 7,121 parts, live kit path ≈ 15,900 parts (each ambience shop ~44 kit parts). `plan.meta.total` is PARTS, not buildings.
 
 Gotchas worth remembering:
 
 1. **Variation without RNG**: `hashOf(id)` is a 31-multiplier polynomial hash with a `% 1000003` modulus (stays inside 2^53 so doubles stay exact). `math.random` anywhere would break the "same city on every server" invariant and the determinism spec.
-2. **`PartSpec.transparency` is load-bearing**: WorldGen applies it and sets `CanCollide = transparency == 0`, so a transparent plan part can never block citizens/characters. Outlines rely on this.
+2. **`PartSpec.transparency` is load-bearing**: WorldGen applies it and leaves CanCollide off for see-through decoration, so a transparent plan part can never block citizens/characters. Outlines rely on this; structural parts default to colliding, but street paint and tree canopies pass `collide = false` explicitly (PartSpec gained `collide`, `shape` (Block/Ball/Cylinder), `ry` rotation and `label: {text, pixelsPerStud?}` for the two-faced text plates).
 3. **`CityLayout` structural type needs full-shape mirrors**: `districtData: (id) -> DistrictInfo?` had to duplicate CityLogic.DistrictData's fields exactly (id/stars/slabPrice/bandMix). A narrower `{ stars: number }?` is rejected by luau-lsp strict — function return types are not width-subtyped here.
 4. **Purchase swap**: `BusinessSystem` calls `FillerClear.clearSlab(slabId)` (pcall'd, cosmetic) after `BuildingsSystem.placeBusiness`, and again in `restoreBusinesses` so a rejoin does not draw a building inside its filler. Fillers are found by name prefix in `Workspace.City` — no state to keep in sync.
 5. **2D map mirrors the 3D palette**: `src/client/ui/CityMap.luau` builds 8x6 tiles from `CityLogic.districtForBlock`/`districtData` (so map and world cannot drift), 140 px HUD minimap + full-screen card, white dots for owned slabs (tracked from `CitySync.slabs` / `CityBuySlabReply`) and gold dots for businesses.

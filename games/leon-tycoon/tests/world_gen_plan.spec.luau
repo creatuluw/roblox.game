@@ -1,12 +1,24 @@
 --!strict
 -- tests/world_gen_plan.spec.luau
 -- Contract for src/shared/WorldGenPlan.luau: the deterministic city blockout (CORE-06 / LTY-26,
--- GAME_SPEC §7) AFTER the plots-first revision (design/DECISIONS.md 2026-12-01b).
+-- GAME_SPEC §7) AFTER the plots-first revision (design/DECISIONS.md 2026-12-01b) AND the round-03
+-- aerial pass (per-slab roof dressing, a skyline that clears the roofline, a real clock face, and a
+-- horizon ring that stops the city reading as a board game on a teal void).
 --
 -- What this pins:
---   * the part census and the budget: 6,344 parts without a kit source (down from the 8,259
---     filler-carpet city) and 11,884 with a real BuildingKit plan on every ambience slab and every
---     quadrant landmark (the live game's rung of WorldGen's kit ladder);
+--   * the part census and the budget: 7,121 parts without a kit source and ~15,900 with a real
+--     BuildingKit plan on every ambience slab and every quadrant landmark (the live game's rung of
+--     WorldGen's kit ladder), against the 18,000-part ceiling raised in round-03;
+--   * round-03 AERIAL READ: every ambience shop wears one of three roof families (slate cap /
+--     terracotta shingle crown / dark tar-gravel deck) plus a 2-4-part cluster (AC unit, chimney,
+--     parapet lip, water tank, vent) and a skylight on every third roof, and its roof/footprint is
+--     yawed ±15° off the street
+--     grid by a per-slab hash — the checkerboard of identical boxes is gone;
+--   * round-03 SKYLINE: all five landmarks clear the 8..20-stud roofline by 20+ studs (44..56), a
+--     squat kit tower is refused rather than shrunk into the skyline, and the OldTown tower carries
+--     a real clock face on each side (black ring, 4-stud white dial, two black hands);
+--   * round-03 CONTEXT: a 32-part hill/tree-line horizon ring 1,200-1,600 studs out and 14 sand/clay
+--     rims along both canal banks;
 --   * ~90% of the sellable slabs are EMPTY PLOTS: district paving, a district kerb grid, one
 --     small brass, non-glowing for-sale plate at the road corner (tag ForSaleSign, Plot tag on
 --     the slab itself);
@@ -48,6 +60,8 @@ type PartSpec = {
 	collide: boolean?,
 	shape: string?,
 	ry: number?,
+	rx: number?,
+	rz: number?,
 	label: LabelSpec?,
 	attributes: { [string]: string }?,
 }
@@ -76,6 +90,15 @@ type PlanMeta = {
 	treeCount: number,
 	benchCount: number,
 	dockCount: number,
+	roofDetailCount: number,
+	roofCapCount: number,
+	roofClusterCount: number,
+	roofSlateCount: number,
+	roofShingleCount: number,
+	roofTarCount: number,
+	roofYawCount: number,
+	horizonCount: number,
+	shorelineCount: number,
 	total: number,
 }
 
@@ -169,6 +192,8 @@ return function(t, m)
 			tostring(part.collide),
 			tostring(part.shape),
 			tostring(part.ry),
+			tostring(part.rx),
+			tostring(part.rz),
 			if part.label ~= nil then part.label.text else "-",
 			if part.label ~= nil then tostring(part.label.face) else "-",
 			table.concat(attributes, ","),
@@ -211,13 +236,14 @@ return function(t, m)
 		return string.match(part.name, "^Filler_(B%d%d:S%d%d)_")
 	end
 
-	-- World-space half extents of a part, honouring the plan's 90-degree yaws.
+	-- World-space half extents of a part's footprint under ANY yaw (round-03 turns ambience roofs by
+	-- ±15°, so the old 90-degree-only shortcut is not enough): the axis-aligned box around a rotated
+	-- rectangle is (sx·|cos| + sz·|sin|, sx·|sin| + sz·|cos|).
 	local function halfExtents(part: PartSpec): (number, number)
-		local yaw = math.abs((part.ry or 0) % 180)
-		if math.abs(yaw - 90) < 0.001 then
-			return part.sz / 2, part.sx / 2
-		end
-		return part.sx / 2, part.sz / 2
+		local radians = math.rad(part.ry or 0)
+		local cos = math.abs(math.cos(radians))
+		local sin = math.abs(math.sin(radians))
+		return (part.sx * cos + part.sz * sin) / 2, (part.sx * sin + part.sz * cos) / 2
 	end
 
 	-- True when the part sticks out of its 8x8 slab (the kit's footprint invariant).
@@ -238,7 +264,7 @@ return function(t, m)
 
 	local SLAB_LIMIT = 60 -- the plan's skyline ceiling (a 48-stud Hotel + its roof crown)
 
-	t:test("census: 6344 parts, 1935 plots, 216 shops, 5 landmarks, 96 street names", function()
+	t:test("census: 7121 parts, 1935 plots, 216 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
 		assert(plan.meta.roadCount == 16, `roadCount is {plan.meta.roadCount}, expected 16`)
 		assert(plan.meta.plotCount == 1935, `plotCount is {plan.meta.plotCount}, expected 1935`)
@@ -281,7 +307,32 @@ return function(t, m)
 			"parkPartCount disagrees with 3 parts per tree + 4 per bench"
 		)
 		assert(plan.meta.dockCount == 33, `dockCount is {plan.meta.dockCount}, expected 33`)
-		assert(plan.meta.total == 6344, `total is {plan.meta.total}, expected 6344`)
+		-- Round-03 aerial pass: one roof cap + a 2-4-part cluster per ambience shop (935 parts),
+		-- five 44+ stud landmarks (39 parts), the 32-part horizon ring and the 14 canal rims.
+		assert(plan.meta.roofCapCount == 216, `roofCapCount is {plan.meta.roofCapCount}`)
+		assert(plan.meta.roofCapCount == plan.meta.ambienceCount, "every shop needs one roof cap")
+		assert(
+			plan.meta.roofDetailCount == plan.meta.roofCapCount + plan.meta.roofClusterCount,
+			"roofDetailCount is not caps + cluster parts"
+		)
+		assert(
+			plan.meta.roofClusterCount >= plan.meta.ambienceCount * 2,
+			"every roof cluster needs at least two parts"
+		)
+		assert(
+			plan.meta.roofSlateCount + plan.meta.roofShingleCount + plan.meta.roofTarCount
+				== plan.meta.ambienceCount,
+			"the three roof families do not add up to the ambience shops"
+		)
+		assert(
+			plan.meta.horizonCount == 32,
+			`horizonCount is {plan.meta.horizonCount}, expected 32`
+		)
+		assert(
+			plan.meta.shorelineCount == 14,
+			`shorelineCount is {plan.meta.shorelineCount}, expected 14`
+		)
+		assert(plan.meta.total == 7121, `total is {plan.meta.total}, expected 7121`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
 
 		-- The filler carpet is gone: no part may be tagged Filler any more.
@@ -318,10 +369,19 @@ return function(t, m)
 		assert(#tagged("ParkTree") == plan.meta.treeCount * 3, "each tree is 3 parts")
 		assert(#tagged("ParkBench") == plan.meta.benchCount * 4, "each bench is 4 parts")
 		assert(#tagged("Pier") == 15, "three piers of three planks + two mooring posts")
+		assert(
+			#tagged("Horizon") == plan.meta.horizonCount,
+			"Horizon-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("Shoreline") == plan.meta.shorelineCount,
+			"Shoreline-tagged parts disagree with meta"
+		)
 		assert(#tagged("RailStation") == 18, "rail station parts disagree with dockCount")
 
-		-- The plots-first city is CHEAPER than the filler carpet it replaced (8,259 parts).
-		assert(#parts <= 7000, `the plot city costs {#parts} parts, over the 7000-part ceiling`)
+		-- The plot city (7,121 parts) is still far below the 18,000 ceiling in WorldGen.luau's header,
+		-- even with the round-03 roof dressing and the horizon ring.
+		assert(#parts <= 8000, `the plot city costs {#parts} parts, over the 8000-part ceiling`)
 	end)
 
 	t:test("composition: ~90% plots / ~10% shops / 5 landmarks over every sellable slab", function()
@@ -770,19 +830,34 @@ return function(t, m)
 		)
 
 		for slab, bucket in bySlab do
-			-- Box fallback: body + roof (+ a window band on every third), 8..20 studs tall.
-			assert(#bucket >= 2 and #bucket <= 3, `ambience {slab} has {#bucket} parts`)
+			-- Box fallback plus the round-03 roof dressing: body (+ a window band on every third),
+			-- one roof cap, a 2-4-part cluster and a skylight on every third roof.
+			assert(
+				#bucket >= 4 and #bucket <= 8,
+				`ambience {slab} has {#bucket} parts, expected 4..8`
+			)
 			local body: PartSpec? = nil
 			local roof: PartSpec? = nil
+			local clusters, skylights = 0, 0
 			for _, part in bucket do
 				if string.find(part.name, "_Body$") ~= nil then
 					body = part
 				elseif string.find(part.name, "_Roof$") ~= nil then
 					roof = part
+				elseif string.find(part.name, "^Filler_B%d%d:S%d%d_Amb_Roof%u") ~= nil then
+					clusters += 1
+					if string.find(part.name, "_RoofSkylight$") ~= nil then
+						skylights += 1
+					end
 				end
 				assert(insideSlab(part, slab), `ambience part "{part.name}" leaves its slab`)
 			end
 			assert(body ~= nil and roof ~= nil, `ambience {slab} has no body/roof`)
+			assert(
+				clusters >= 2 and clusters <= 5,
+				`ambience {slab} has {clusters} roof cluster parts, expected 2..4 (+ a skylight)`
+			)
+			assert(skylights <= 1, `ambience {slab} has {skylights} skylights`)
 			local box = body :: PartSpec
 			assert(
 				box.sy >= 8 and box.sy <= 20,
@@ -794,10 +869,138 @@ return function(t, m)
 			)
 			local cap = roof :: PartSpec
 			assert(cap.y > box.y, `ambience {slab} roof is not above its body`)
+			assert(
+				cap.material == "Slate"
+					or cap.material == "RoofShingles"
+					or cap.material == "SmoothPlastic",
+				`ambience {slab} roof is {cap.material}, expected a slate/shingle/tar cap`
+			)
+			assert(
+				cap.sx <= 6.4 and cap.sz <= 6.4,
+				`ambience {slab} roof cap is wider than its slab`
+			)
 			local centerX, centerZ = CityLogic.slabCenterWorld(slab)
 			assert(box.x == centerX and box.z == centerZ, `ambience {slab} is not centred`)
 		end
 	end)
+
+	-- The street a shop faces (the plan's facingFor): nearest block edge, ties to the south edge.
+	local function facingOf(slabId: string): number
+		local _, _, x, y = CityLogic.parseSlabId(slabId)
+		local toWest = x
+		local toEast = 7 + 1 - x
+		local toNorth = y
+		local toSouth = 7 + 1 - y
+		local best = toSouth
+		local yaw = 0
+		if toWest < best then
+			best = toWest
+			yaw = 270
+		end
+		if toEast < best then
+			best = toEast
+			yaw = 90
+		end
+		if toNorth < best then
+			yaw = 180
+		end
+		return yaw
+	end
+
+	t:test(
+		"roof dressing: three roof families, 2-4-part clusters and a ±15° yaw spread",
+		function()
+			local caps: { [string]: number } = {}
+			local shops: { [string]: boolean } = {}
+			local clusterParts = 0
+			local yawCounts: { [number]: number } = {}
+			local yawed = 0
+			for _, part in tagged("Ambience") do
+				local slab = slabOf(part)
+				assert(slab ~= nil, `ambience part "{part.name}" carries no slab id`)
+				if string.find(part.name, "_Roof$") ~= nil then
+					assert(not shops[slab], `ambience {slab} has two roof caps`)
+					shops[slab] = true
+					caps[part.material] = (caps[part.material] or 0) + 1
+				elseif string.find(part.name, "^Filler_B%d%d:S%d%d_Amb_Roof%u") ~= nil then
+					clusterParts += 1
+				end
+			end
+			assert(countOf(shops) == plan.meta.ambienceCount, "not every shop has a roof cap")
+			assert(
+				caps["Slate"] == plan.meta.roofSlateCount,
+				"slate roof count disagrees with meta"
+			)
+			assert(
+				caps["RoofShingles"] == plan.meta.roofShingleCount,
+				"terracotta shingle count disagrees with meta"
+			)
+			assert(
+				caps["SmoothPlastic"] == plan.meta.roofTarCount,
+				"tar-gravel roof count disagrees with meta"
+			)
+			assert(
+				clusterParts == plan.meta.roofClusterCount,
+				`{clusterParts} cluster parts, meta says {plan.meta.roofClusterCount}`
+			)
+
+			-- Variety, not a token one: each family covers at least a fifth of the shops and none
+			-- dominates (the round-02 critic: "colour applied at district scale, not per plot").
+			for _, family in { "Slate", "RoofShingles", "SmoothPlastic" } do
+				local count = caps[family] or 0
+				assert(
+					count >= math.floor(plan.meta.ambienceCount * 0.2),
+					`roof family {family} covers only {count} of {plan.meta.ambienceCount} shops`
+				)
+				assert(
+					count <= math.ceil(plan.meta.ambienceCount * 0.5),
+					`roof family {family} covers {count} shops — too dominant to read as variety`
+				)
+			end
+
+			-- The yaw jitter is a real ±15°, deterministic per slab, and most shops take it: a city where
+			-- every roof is axis-aligned is exactly the grid the critic called artificial.
+			for _, part in tagged("Ambience") do
+				if string.find(part.name, "_Roof$") ~= nil then
+					local slab = slabOf(part) :: string
+					local delta = ((part.ry or 0) - facingOf(slab) + 720) % 360
+					local jitter = if delta > 180 then delta - 360 else delta
+					assert(
+						jitter == 0 or jitter == 15 or jitter == -15,
+						`ambience {slab} roof yaw is {jitter}° off its street, expected -15/0/+15`
+					)
+					yawCounts[jitter] = (yawCounts[jitter] or 0) + 1
+					if jitter ~= 0 then
+						yawed += 1
+					end
+				end
+			end
+			assert(
+				yawed == plan.meta.roofYawCount,
+				`{yawed} yawed roofs, meta says {plan.meta.roofYawCount}`
+			)
+			assert(
+				(yawCounts[15] or 0) > 0 and (yawCounts[-15] or 0) > 0,
+				"the yaw jitter only ever leans one way"
+			)
+			assert(
+				yawed >= plan.meta.ambienceCount * 0.4,
+				`only {yawed} of {plan.meta.ambienceCount} roofs are yawed — the grid survives`
+			)
+
+			-- Cluster furniture varies too: all five kinds appear somewhere on the map.
+			local kinds: { [string]: number } = {}
+			for _, part in tagged("Ambience") do
+				local kind = string.match(part.name, "_Roof(%a+)%d+$")
+				if kind ~= nil then
+					kinds[kind] = (kinds[kind] or 0) + 1
+				end
+			end
+			for _, kind in { "AC", "Chimney", "Parapet", "Vent", "Tank" } do
+				assert((kinds[kind] or 0) > 0, `no ambience roof carries a {kind}`)
+			end
+		end
+	)
 
 	-- The game injects BuildingKit.planFor; here the same contract is exercised with a real
 	-- BuildingKit building (BuildingKit.plan on the slab), which is what planFor returns.
@@ -854,9 +1057,22 @@ return function(t, m)
 			kitPlan.meta.total > plan.meta.total,
 			"kit buildings must add parts over the box fallback"
 		)
+		-- CEILING — raised from 16,000 to 18,000 in round-03, deliberately and with the accounting in
+		-- meta (planCapacity carries the same growth): the round-03 aerial pass adds the per-slab roof
+		-- dressing to every ambience shop (216 caps + 634 cluster parts + skylights ≈ +950 on the kit
+		-- rung) plus the 32-part horizon ring and 14 canal rims. That is +996 real parts on a rung that
+		-- already stood at ~14,944, and it leaves ~2,000 studs of headroom for the BuildingKit detail
+		-- pass landing in parallel. Everything above is counted in meta, so the ceiling cannot drift
+		-- silently: roofDetailCount + horizonCount + shorelineCount are asserted against the tags.
 		assert(
-			kitPlan.meta.total <= 16000,
-			`the kit city costs {kitPlan.meta.total} parts, over the 16000-part ceiling`
+			kitPlan.meta.total <= 18000,
+			`the kit city costs {kitPlan.meta.total} parts, over the 18000-part ceiling`
+		)
+		assert(
+			kitPlan.meta.roofDetailCount
+					== kitPlan.meta.roofCapCount + kitPlan.meta.roofClusterCount
+				and kitPlan.meta.roofCapCount == kitPlan.meta.ambienceCount,
+			"the kit rung's roof accounting is not honest"
 		)
 
 		-- The kit is asked for one low-rise shop per ambience slab and a tall tower per landmark.
@@ -928,7 +1144,7 @@ return function(t, m)
 		end
 	end)
 
-	t:test("four 35+ stud quadrant towers and the slender OldTown clock tower", function()
+	t:test("four 44+ stud quadrant towers and the slender OldTown clock tower", function()
 		local landmarkSlabs: { [string]: boolean } = {}
 		local quadrantSlabs: { [string]: boolean } = {}
 		local tops: { [string]: number } = {}
@@ -971,6 +1187,13 @@ return function(t, m)
 		for slab, top in tops do
 			assert(top <= 56, `landmark {slab} tops out at {top} studs, expected <= 56`)
 			assert(top <= SLAB_LIMIT, `landmark {slab} breaks the city skyline ceiling`)
+			-- Round-03 skyline rule: the surrounding roofline runs 8..20 studs, so a landmark must
+			-- clear it by 20 studs — 40 is the floor and 44 the target the plan actually delivers, on
+			-- the box fallback AND on the kit rung (a squat kit tower is refused, see the test below).
+			assert(
+				top >= 44,
+				`landmark {slab} tops out at {top} studs, under the 44-stud skyline target`
+			)
 			if slab ~= clockSlab then
 				local body = bodies[slab] or 0
 				assert(
@@ -980,7 +1203,21 @@ return function(t, m)
 			end
 		end
 
-		-- The clock tower: slender, 40+ studs, four brass clock plates, in OldTown.
+		-- Landmarks stay CARDINAL: the round-03 yaw jitter is ambience-only, so no quadrant tower or
+		-- clock part may carry a footprint yaw (the clock's dial hands use rx/rz in a face plane,
+		-- which is a different thing and is checked with the clock below).
+		for _, part in tagged("Landmark") do
+			if string.find(part.name, "_Clock_") == nil then
+				local yaw = (part.ry or 0) % 360
+				assert(
+					yaw == 0 or yaw == 90 or yaw == 180 or yaw == 270,
+					`landmark part "{part.name}" has a non-cardinal yaw of {part.ry}`
+				)
+				assert(part.rx == nil and part.rz == nil, `landmark part "{part.name}" is rolled`)
+			end
+		end
+
+		-- The clock tower: slender, 40+ studs, a real clock face on each side, in OldTown.
 		assert(clockSlab ~= nil, "no clock tower")
 		local clock = clockSlab :: string
 		local row, col = CityLogic.parseSlabId(clock)
@@ -995,9 +1232,12 @@ return function(t, m)
 				table.insert(clockParts, part)
 			end
 		end
-		assert(#clockParts == 11, `{#clockParts} clock parts, expected 11`)
+		-- 7 structure parts (plinth, shaft, band, stage, spire, cap, finial) + 4 faces x 4 dial parts.
+		assert(#clockParts == 23, `{#clockParts} clock parts, expected 7 + 4 x 4`)
 
-		local plates = 0
+		local rings, dials, hands = 0, 0, 0
+		local ringDiameter, dialDiameter = 0, 0
+		local handRotated = 0
 		local shaft: PartSpec? = nil
 		local top = 0
 		for _, part in clockParts do
@@ -1006,28 +1246,266 @@ return function(t, m)
 			if string.find(part.name, "_Shaft$") ~= nil then
 				shaft = part
 			end
-			if string.find(part.name, "^Filler_B%d%d:S%d%d_Clock_Clock") ~= nil then
-				plates += 1
+			if string.find(part.name, "_Face%a+_Ring$") ~= nil then
+				rings += 1
+				-- A round black ring behind the dial: a cylinder disc facing out of its side.
 				assert(
-					isRgb(part.color, 217, 164, 65) and part.material == "Metal",
-					`clock plate "{part.name}" is not brass Metal`
+					isRgb(part.color, 26, 27, 30),
+					`clock ring "{part.name}" is not black (26, 27, 30)`
 				)
-				-- A square plate 0.22 thick on whichever face it hangs (E/W plates run in Z).
-				local face = math.max(part.sx, part.sz)
-				local depth = math.min(part.sx, part.sz)
+				assert(part.shape == "Cylinder", `clock ring "{part.name}" is not a disc`)
+				ringDiameter = math.max(part.sy, part.sz)
 				assert(
-					face == 2.6 and part.sy == 2.6 and depth == 0.22,
-					`clock plate "{part.name}" is {part.sx}x{part.sy}x{part.sz}, expected 2.6x2.6x0.22`
+					ringDiameter == 4.4,
+					`clock ring "{part.name}" is {ringDiameter} studs across`
 				)
+				assert(math.min(part.sx, part.sz) == 0.16, `clock ring "{part.name}" is too thick`)
+			elseif string.find(part.name, "_Face%a+_Dial$") ~= nil then
+				dials += 1
+				-- The white face plate: 4 studs across, high on the tower (the stage is at y 39.4).
+				assert(
+					isRgb(part.color, 247, 244, 236),
+					`clock dial "{part.name}" is not white (247, 244, 236)`
+				)
+				assert(part.shape == "Cylinder", `clock dial "{part.name}" is not a disc`)
+				dialDiameter = math.max(part.sy, part.sz)
+				assert(
+					dialDiameter == 4,
+					`clock dial "{part.name}" is {dialDiameter} studs, expected 4`
+				)
+				assert(
+					part.y >= 30,
+					`clock dial "{part.name}" sits at y {part.y}, expected high on the tower`
+				)
+			elseif
+				string.find(part.name, "_Face%a+_Hour$") ~= nil
+				or string.find(part.name, "_Face%a+_Minute$") ~= nil
+			then
+				hands += 1
+				assert(
+					isRgb(part.color, 26, 27, 30),
+					`clock hand "{part.name}" is not black (26, 27, 30)`
+				)
+				assert(part.collide == false, `clock hand "{part.name}" collides`)
+				assert(
+					part.y >= 30,
+					`clock hand "{part.name}" sits at y {part.y}, expected high on the tower`
+				)
+				-- A hand has to lie IN its face plane, so it is rotated about the face normal: rz for
+				-- the ±Z faces, rx for the ±X faces. Either way it must not be axis-aligned.
+				local rolled = (part.rz ~= nil and math.abs(part.rz) > 1e-6)
+					or (part.rx ~= nil and math.abs(part.rx) > 1e-6)
+				assert(rolled, `clock hand "{part.name}" is not rotated`)
+				handRotated += 1
 			end
 		end
-		assert(plates == 4, `{plates} clock plates, expected one per face`)
-		assert(top >= 40, `the clock tower tops out at {top} studs, expected >= 40`)
+		assert(rings == 4, `{rings} clock rings, expected one per face`)
+		assert(dials == 4, `{dials} clock dials, expected one per face`)
+		assert(hands == 8, `{hands} clock hands, expected an hour + a minute per face`)
+		assert(handRotated == hands, "a clock hand is not rotated in its face plane")
+		assert(
+			ringDiameter > dialDiameter,
+			"the black ring is not wider than the white dial it surrounds"
+		)
+		assert(top >= 44, `the clock tower tops out at {top} studs, expected >= 44`)
 		assert(shaft ~= nil, "the clock tower has no shaft")
 		local tower = shaft :: PartSpec
 		assert(tower.sx <= 4, `the clock tower shaft is {tower.sx} wide, expected a slender tower`)
 		assert(tower.sy >= 30, `the clock tower shaft is only {tower.sy} studs tall`)
 		assert(tower.material == "Brick", `the clock tower shaft is {tower.material}`)
+	end)
+
+	t:test("a kit tower under the skyline floor is refused, not shrunk into the skyline", function()
+		-- A kit that answers every ask with the same squat three-part box (6.8 studs of roof deck).
+		-- Ambience may wear it (a shop is low-rise by definition), but a quadrant landmark may not:
+		-- the plan must throw the squat answer away and stand its own 44..48-stud tower instead.
+		local function squat(): { KitPart }?
+			return {
+				{
+					name = "SquatBody",
+					x = 0,
+					y = 3,
+					z = 0,
+					sx = 6,
+					sy = 6,
+					sz = 6,
+					color = { r = 200, g = 196, b = 186 },
+					material = "Concrete",
+				},
+				{
+					name = "SquatBand",
+					x = 0,
+					y = 6.2,
+					z = 0,
+					sx = 6.2,
+					sy = 0.4,
+					sz = 6.2,
+					color = { r = 74, g = 85, b = 104 },
+					material = "Slate",
+				},
+				{
+					name = "SquatRoof",
+					x = 0,
+					y = 6.6,
+					z = 0,
+					sx = 5.6,
+					sy = 0.4,
+					sz = 5.6,
+					color = { r = 74, g = 85, b = 104 },
+					material = "Slate",
+				},
+			}
+		end
+
+		local squatPlan: Plan = WorldGenPlan.plan(CityLogic, nil, squat)
+		assert(
+			squatPlan.meta.ambienceKitCount == squatPlan.meta.ambienceCount,
+			"shops refused a squat kit"
+		)
+		assert(squatPlan.meta.landmarkKitCount == 0, "a 6.8-stud box was accepted as a landmark")
+		assert(squatPlan.meta.landmarkCount == 5, "the plan lost a landmark over a squat kit")
+
+		local tops: { [string]: number } = {}
+		for _, part in squatPlan.parts do
+			if hasTag(part, "Landmark") then
+				local slab = slabOf(part)
+				assert(slab ~= nil, `landmark part "{part.name}" carries no slab id`)
+				tops[slab] = math.max(tops[slab] or 0, part.y + part.sy / 2)
+			end
+		end
+		assert(countOf(tops) == 5, `${countOf(tops)} landmark slabs, expected 5`)
+		for slab, top in tops do
+			assert(
+				top >= 44,
+				`landmark {slab} tops out at {top} studs after a squat kit — the skyline rule failed`
+			)
+		end
+	end)
+
+	t:test(
+		"horizon: 32 non-colliding hills and tree-lines ring the city 1200-1600 studs out",
+		function()
+			local horizon = tagged("Horizon")
+			assert(
+				#horizon == plan.meta.horizonCount,
+				`{#horizon} horizon parts, meta says {plan.meta.horizonCount}`
+			)
+			assert(#horizon >= 24 and #horizon <= 40, `{#horizon} horizon parts, expected 24..40`)
+
+			local wedges: { [number]: number } = {}
+			for _, part in horizon do
+				assert(part.collide == false, `horizon part "{part.name}" collides`)
+				assert(
+					#part.tags == 1 and hasTag(part, "Horizon"),
+					`"{part.name}" carries extra tags`
+				)
+				-- 30..80 studs of ridge, standing on the city's ground plane (base at y 0).
+				assert(
+					part.sy >= 30 and part.sy <= 80,
+					`horizon part "{part.name}" is {part.sy} studs tall, expected 30..80`
+				)
+				assert(
+					math.abs(part.y - part.sy / 2) < 1e-9,
+					`horizon part "{part.name}" does not stand on the ground plane`
+				)
+				-- Distant, and green: a dark park-green mass, never a bright block.
+				local dx = part.x - 280
+				local dz = part.z - 208
+				local radius = math.sqrt(dx * dx + dz * dz)
+				assert(
+					radius >= 1200 - 1 and radius <= 1600 + 1,
+					`horizon part "{part.name}" is {radius} studs out, expected 1200..1600`
+				)
+				assert(
+					part.color.g > part.color.r and part.color.g > part.color.b,
+					`horizon part "{part.name}" is not green`
+				)
+				assert(
+					part.color.g <= 130,
+					`horizon part "{part.name}" is too bright for a distant ridge`
+				)
+				assert(
+					part.material == "Grass" or part.material == "LeafyGrass",
+					`horizon part "{part.name}" is {part.material}`
+				)
+				-- The ring has to wrap ALL the way round: count the compass wedge each mass sits in.
+				local angle = math.atan2(dz, dx)
+				local wedge = math.floor(((angle + math.pi) / (math.pi * 2)) * 8) % 8
+				wedges[wedge] = (wedges[wedge] or 0) + 1
+			end
+			for wedge = 0, 7 do
+				assert(
+					(wedges[wedge] or 0) >= 2,
+					`compass wedge {wedge} of the horizon ring is empty — the city has a bald skyline`
+				)
+			end
+		end
+	)
+
+	t:test("shoreline: sand and clay rims blend both canal banks into the paving", function()
+		local rims = tagged("Shoreline")
+		assert(
+			#rims == plan.meta.shorelineCount,
+			`{#rims} shoreline parts, meta says {plan.meta.shorelineCount}`
+		)
+		assert(#rims >= 12 and #rims <= 20, `{#rims} shoreline rims, expected 12..20`)
+
+		local west, east = 0, 0
+		local materials: { [string]: number } = {}
+		for _, rim in rims do
+			assert(rim.collide == false, `shoreline "{rim.name}" collides with characters`)
+			assert(#rim.tags == 1 and hasTag(rim, "Shoreline"), `"{rim.name}" carries extra tags`)
+			assert(
+				rim.material == "Sand" or rim.material == "Ground",
+				`shoreline "{rim.name}" is {rim.material}, expected a sand/clay rim`
+			)
+			materials[rim.material] = (materials[rim.material] or 0) + 1
+			-- Straddles a canal bank (canal x 576..608): half on the land, half in the water.
+			local bank = if rim.x < 592 then 576 else 608
+			if bank == 576 then
+				west += 1
+			else
+				east += 1
+			end
+			assert(
+				math.abs(rim.x - bank) < 1e-6,
+				`shoreline "{rim.name}" at x {rim.x} is not on a canal bank`
+			)
+			assert(rim.sx == 3.4, `shoreline "{rim.name}" is {rim.sx} wide, expected 3.4`)
+			-- Top 5 cm proud of the water surface (0.75), bottom below it: a wet rim, not a wall.
+			assert(
+				math.abs((rim.y + rim.sy / 2) - 0.8) < 1e-6,
+				`shoreline "{rim.name}" top is at {rim.y + rim.sy / 2}, expected 0.8`
+			)
+			assert(
+				rim.y - rim.sy / 2 < 0.75,
+				`shoreline "{rim.name}" floats above the water instead of meeting it`
+			)
+			-- Inside the canal's own run, and clear of every pier / bridge deck / forecourt.
+			assert(
+				rim.z - rim.sz / 2 > -8 and rim.z + rim.sz / 2 < 424,
+				`shoreline "{rim.name}" runs past the end of the canal`
+			)
+			local noGo = if bank == 576 then { 28, 96, 168, 244, 336 } else { 28, 244 }
+			for _, z in noGo do
+				assert(
+					math.abs(rim.z - z) > rim.sz / 2 + 4,
+					`shoreline "{rim.name}" grows through the dockwork at z {z}`
+				)
+			end
+			if bank == 608 then
+				-- The station forecourt owns the east bank at z 4..52.
+				assert(
+					rim.z - rim.sz / 2 > 52,
+					`shoreline "{rim.name}" grows through the station forecourt`
+				)
+			end
+		end
+		assert(west >= 4, `{west} rims on the city bank, expected the water edge to be dressed`)
+		assert(east >= 4, `{east} rims on the station bank`)
+		-- Two tones, both present: a single tone would read as a painted line, not a shoreline.
+		assert((materials["Sand"] or 0) >= 4, "the shoreline has too few pale sand rims")
+		assert((materials["Ground"] or 0) >= 4, "the shoreline has too few wet clay rims")
 	end)
 
 	t:test("a broken, lying or absent kit source degrades to the seeded box", function()
@@ -1208,8 +1686,9 @@ return function(t, m)
 					`part {index} ({part.name}) has an out-of-range colour`
 				)
 				if part.shape ~= nil then
+					-- Cylinder arrived in round-03 with the round clock dials and the roof water tanks.
 					assert(
-						part.shape == "Block" or part.shape == "Ball",
+						part.shape == "Block" or part.shape == "Ball" or part.shape == "Cylinder",
 						`part {index} has unknown shape "{part.shape}"`
 					)
 				end
@@ -1608,6 +2087,15 @@ return function(t, m)
 				and firstMeta.treeCount == secondMeta.treeCount
 				and firstMeta.benchCount == secondMeta.benchCount
 				and firstMeta.dockCount == secondMeta.dockCount
+				and firstMeta.roofDetailCount == secondMeta.roofDetailCount
+				and firstMeta.roofCapCount == secondMeta.roofCapCount
+				and firstMeta.roofClusterCount == secondMeta.roofClusterCount
+				and firstMeta.roofSlateCount == secondMeta.roofSlateCount
+				and firstMeta.roofShingleCount == secondMeta.roofShingleCount
+				and firstMeta.roofTarCount == secondMeta.roofTarCount
+				and firstMeta.roofYawCount == secondMeta.roofYawCount
+				and firstMeta.horizonCount == secondMeta.horizonCount
+				and firstMeta.shorelineCount == secondMeta.shorelineCount
 				and firstMeta.total == secondMeta.total,
 			"meta differs between calls"
 		)

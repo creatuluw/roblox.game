@@ -209,10 +209,10 @@ var WIKI_CONTENT = {
 type: Artifact
 title: File tree
 description: Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail.
-timestamp: "2026-12-01T18:58:34.234Z"
+timestamp: "2026-12-02T01:31:38.789Z"
 ---
 
-# File tree — structural map (2026-12-01)
+# File tree — structural map (2026-12-02)
 
 Represents the multi-game monorepo. Full per-file listings change too fast to track here — this captures the stable structure; use \`wiki_search\` for area detail.
 
@@ -227,7 +227,8 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 ├── rokit.toml                  # Pinned toolchain (rojo, selene, stylua, luau-lsp, lune, wally)
 ├── selene.toml / stylua.toml   # Lint + format config (shared by all games)
 ├── docs/
-│   ├── adr/                    # ADR-0001…0012 — locked city-tycoon design decisions
+│   ├── adr/                    # ADR-0001…0016 — locked city-tycoon design decisions
+│   ├── reference/visual-refs/  # Monopoly Tycoon fidelity screenshots (mt_01…mt_14) + manifest
 │   ├── research/               # monopoly-tycoon-city-tycoon-research.md, roblox-agent-stack.md
 │   └── wiki/                   # This OKF knowledge bundle (authoritative project map)
 ├── games/
@@ -240,7 +241,21 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 │   │   ├── design/GAME_SPEC.md # Game pitch/spec
 │   │   ├── art/refs/           # Reference images for vision judging
 │   │   └── wally.toml          # Per-game package deps
-│   └── example-arena/          # Second game — same anatomy as starter
+│   ├── example-arena/          # Second game — same anatomy as starter
+│   └── leon-tycoon/            # Current build — MT-style shared-city tycoon (M1 playable +
+│       │                       #   city life LTY-24, day/night lighting LTY-25, V2 streetscape LTY-26)
+│       ├── … starter anatomy (default.project.json, moon.yml, game.json, src/, tests/)
+│       │                       #   src/server/systems: WorldGen, CitySystem, CityLife, Buildings,
+│       │                       #   Business, Staff, Settlement, Data, FillerClear, Plaza,
+│       │                       #   Lighting, Audio, Analytics, QACommands, CityStore
+│       │                       #   src/shared: WorldGenPlan, CityLogic, ClockLogic, BuildingKit,
+│       │                       #   LifePlan, MarketLogic, SettlementLogic, BusinessLogic,
+│       │                       #   Catalog, CityStoreLogic, Net, QACommandSet
+│       ├── design/             # GAME_SPEC.md, features.json (49 features, 14 done),
+│       │                       #   DECISIONS.md (ADR→spec overrides + revision 2026-12-01b),
+│       │                       #   PROGRESS.md (build log); design/rounds/ = critic's
+│       │                       #   session-local review rounds (wiki-ignored, do not document)
+│       └── Packages/           # Vendored wally deps (Janitor, Promise, Signal; _Index/) — wiki-ignored
 ├── lib/
 │   └── shared/                 # Strict-Luau modules shared by every game (format.luau, ...)
 ├── build/                      # Throwaway dev builds (dev.rbxlx) — gitignored artifact
@@ -416,12 +431,36 @@ Locked: players start with a free low-prestige district slab, a free first busin
 - [ADR-011: focused v1 archetype catalog, config-driven](./adr-011-focused-v1-archetype-catalog-config-driven.md) - Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating hours, utility cost
 - [ADR-012: Onboarding starter economics](./adr-012-onboarding-starter-economics.md) - Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/archetype advisor shi
 - [Monetization direction for v1: cosmetics-only](./monetization-direction-for-v1-cosmetics-only.md) - Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa
+- [LeonTycoon: plots-first world, ~10% permanent NPC buildings](./leontycoon-plots-first-npc-buildings.md) - Plots-first city with 10% NPC buildings (DECISIONS.md revision 2026-12-01b, not yet implemented in WorldGenPlan)
+`,
+  "decisions/leontycoon-plots-first-npc-buildings.md": `---
+type: Decision
+title: "LeonTycoon: plots-first world, ~10% permanent NPC buildings"
+description: Plots-first city with 10% NPC buildings
+tags: [leon-tycoon, worldgen, visual-fidelity, adr]
+status: accepted
+timestamp: "2026-12-02T01:28:11.193Z"
+resource: games/leon-tycoon/design/DECISIONS.md
+---
+
+# LeonTycoon: plots-first world, ~10% permanent NPC buildings
+
+# Plots-first city with 10% NPC buildings
+
+**Context:** LeonTycoon's world originally generated filler buildings on every slab (2 per slab, 4,312 parts). Round-00 aerial evidence + user review: reads as a monotone checkerboard, fails Monopoly Tycoon fidelity (mt_08..mt_12 show varied low-rise city with breathing room), and visually buries player-built businesses.
+
+**Choice:** ~90% of building slabs render as empty plots (paved, kerbed, subtle for-sale hint) until a player builds; ~10% carry permanent seeded NPC-run general-purpose buildings (café/newsstand/florist/barbershop/bookstore/deli) built from BuildingKit archetypes, low height bands, tagged \`Ambience\`, non-interactive in v1. Park (2x2) stays green.
+
+**Alternatives considered:** (a) keep 100% filler with more variety — rejected: still monotone aerial, player builds don't stand out; (b) zero ambient buildings — rejected: city feels empty pre-players, street walls vanish at intersections.
+
+**Consequences:** WorldGenPlan filler pass becomes plots+ambience pass; FillerClear must clear filler AND ambience parts on build; CityLogic gains isAmbienceSlab seeded map; businesses remain the visual protagonists. Recorded in games/leon-tycoon/design/DECISIONS.md revision 2026-12-01b. **Not yet implemented** — as of 2026-12-02 \`WorldGenPlan.plan()\` still fills every sellable slab (2,156 filler buildings), the plots+ambience pass is pending in the worldgen files.
 `,
   "decisions/monetization-direction-for-v1-cosmetics-only.md": `---
 type: Decision
 title: "Monetization direction for v1: cosmetics-only"
 description: "Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa"
 tags: [monetization, adr, v1-scope]
+resource: docs/adr/013-monetization-cosmetics-only.md
 timestamp: "2026-12-01T18:38:58.273Z"
 ---
 
@@ -549,7 +588,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 58 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-01T19:00:43.624Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 92 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-02T01:32:37.750Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -564,14 +603,18 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 
 ### Pages
 
+- [CONTEXT.md + ADR 0001–0016 design record](pages/artifacts/context-md-adr-0001-0016-design-record.md) — The city-tycoon design interview produced a frozen record: \`CONTEXT.md\` (glossary + decision index), \`docs/adr/0001–0016\`, and a research doc. All 16 decisions 
 - [docs/roblox-dev/ best-practices doc set](pages/artifacts/docs-roblox-dev-best-practices-doc-set.md) — Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index + 
+- [LeonTycoon game (universe/place wiring)](pages/artifacts/leontycoon-game-universe-place-wiring.md) — Live Roblox experience: placeId 130801253090344. Studio session mirrors the repo build (ReplicatedStorage → Shared + Game systems + Packages + Client); M1 core loop playtest-verified in-engine.
 - [Monopoly Tycoon city-tycoon research doc](pages/artifacts/monopoly-tycoon-city-tycoon-research-doc.md) — \`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex r
+- [Monopoly Tycoon visual reference set](pages/artifacts/monopoly-tycoon-visual-reference-set.md) — 14 reference screenshots downloaded into \`docs/reference/visual-refs/monopoly-tycoon/\` (naming scheme \`mt_NN_source_description.ext\`, e.g. \`mt_01_myabandonware_
 - [Roblox Agent Stack Research Report](pages/artifacts/roblox-agent-stack-research-report.md) — Deep-research deliverable defining the recommended CLIs, MCP servers, and skills for building Roblox games with GLM-5.3-Flash-class models in the pi harness on
 - [Roblox Dev Best-Practices Doc Set](pages/artifacts/roblox-dev-best-practices-doc-set.md) — Artifact: extracted best-practices documentation for professional-level Roblox game building.
 - [Second leaderboard: business count per player](pages/artifacts/second-leaderboard-business-count-per-player.md) — Alongside the profit-per-business leaderboard, a second leaderboard ranks players by number of businesses owned (descending). The profit metric itself is still
 - [Bootstrap gates A–E for Roblox toolchain](pages/concepts/bootstrap-gates-a-e-for-roblox-toolchain.md) — Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via Assistant → ⋯ → Manage
 - [Persistent async-friendly economy](pages/concepts/persistent-async-friendly-economy.md) — Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is needed. Businesses ru
 - [ADR-013: Cosmetics-only monetization](pages/entities/adr-013-cosmetics-only-monetization.md) — Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitl
+- [LeonTycoon spec revision 1](pages/entities/leontycoon-spec-revision-1.md) — Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4), DECISIONS.md (ADR→spec mapping + overrides). Build under way: M1 core loop playable and playtest-verified.
 - [Page Templates](pages/TEMPLATES.md) — Reference templates for Concept, Entity, and Artifact pages. Follow these when using wiki_note_page.
 
 ### Decisions
@@ -586,6 +629,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [ADR-009: Pooled demand ledger + cosmetic citizen pool](decisions/adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md) — Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 people and ≤120 cars o
 - [ADR-011: focused v1 archetype catalog, config-driven](decisions/adr-011-focused-v1-archetype-catalog-config-driven.md) — Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating hours, utility cost
 - [ADR-012: Onboarding starter economics](decisions/adr-012-onboarding-starter-economics.md) — Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/archetype advisor shi
+- [LeonTycoon: plots-first world, ~10% permanent NPC buildings](decisions/leontycoon-plots-first-npc-buildings.md) — Plots-first city with 10% NPC buildings
 - [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa
 - [Multi-game monorepo managed by moonrepo (moon)](decisions/multi-game-monorepo-managed-by-moonrepo-moon.md) — moonrepo (moon 2.6.8) as the monorepo manager: games as sibling projects with per-project moon.yml tasks, affected-graph CI via \`moon ci\`, shared Luau in lib/ via Rojo $path, and tools/new-game.ps1 scaffolding — superseding the roblox-agent-kit stack decision for repo organization
 - [Per-player persistent city for v1 (pending lock)](decisions/per-player-persistent-city-for-v1-pending-lock.md) — Superseded: the per-player private city was the interim recommendation before the user locked the persistent shared city (ADR-003). Shared-city rivalry is v1, not post-v1
@@ -594,43 +638,72 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 
 ### Rules
 
+- [Agent must drive a real playtest before claiming done](rules/agent-must-drive-a-real-playtest-before.md) — For game build turns, a first version is not "done" until the agent has personally started a playtest (Studio MCP \`start_play\`), verified boot logs, walked gene
+- [Delegate pure-logic modules to parallel workers, write economy-critical failures inline](rules/delegate-pure-logic-modules-to-parallel.md) — Parallel workers landed BusinessLogic (24 tests) and SettlementLogic (20 tests) green, but the MarketLogic worker died silently mid-run (files never materialize
 - [Gates must fail loudly on zero tests](rules/gates-must-fail-loudly-on-zero-tests.md) — A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the \`l
+- [Repo game-build workflow: scaffold → game-spec → build-game](rules/repo-game-build-workflow-scaffold-game-spec.md) — When starting a new game in this repo: scaffold via \`tools/new-game.ps1 <name>\`, then run the \`game-spec\` skill to convert CONTEXT.md + ADRs into \`design/GAME_S
 - [Separate API keys for test vs publish](rules/separate-api-keys-for-test-vs-publish.md) — When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-pl
+- [Use native vision directly for visual QA](rules/use-native-vision-directly-for-visual-qa.md) — Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (one refused the atta
+- [Visual fidelity gates must compare against stored refs](rules/visual-fidelity-gates-must-compare-against.md) — When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in \`docs/reference/vis
 
 ### Learnings
 
 - [ADR-005: net profit gate at 6am settlement](learnings/adr-005-net-profit-gate-at-6am-settlement.md) — ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-business settlement led
 - [ADR-010: operational middle delegation scope locked](learnings/adr-010-operational-middle-delegation-scope-locked.md) — Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency penalty. Recorded as ADR
+- [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models with night windows (resolved)
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 - [Deep Red post-mortem lessons](learnings/deep-red-post-mortem-lessons.md) — From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted fa
 - [Delegation must stay strictly worse than active play](learnings/delegation-worse-than-active-play.md) — Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a sing
+- [Distance decay must attenuate reachable demand, not just relative capture weights](learnings/distance-decay-must-attenuate-reachable.md) — First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct mode
 - [Experience must be published before Open Cloud restriction lists it](learnings/experience-publish-before-open-cloud-limit.md) — When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` — fillers, block outlines and the V2 streetscape (lane paint, crosswalks, park trees, street names, docks), not by new server systems
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-roblox-tooling.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
 - [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) witho
 - [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
+- [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
+- [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom
 - [Lune require + luau.load gotchas](learnings/lune-require-luau-load-gotchas.md) — In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property,
+- [Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio](learnings/market-capture-needs-reach-normalized.md) — Two verified findings while building LeonTycoon's economy engine:
 - [New requirements: marketing and cost-optimization features](learnings/marketing-cost-optimization-levers.md) — Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit.
+- [Min-2-business floor for profit-average leaderboard](learnings/min-2-business-floor-for-profit-average.md) — The profit-per-business board divides trailing 7-settlement net by business count; a minimum of 2 businesses qualifies a player, preventing a single lucky first
 - [Monopoly Tycoon core mechanics worth borrowing](learnings/monopoly-tycoon-core-mechanics-worth-borrowing.md) — Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, building quality, an
 - [Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths](learnings/monorepo-wiring-gotchas-lune-rokit.md) — Verified-on-machine findings while wiring the multi-game Roblox monorepo (Windows, moon 2.6.8, Rokit 1.2.0, Lune 0.11.0, Rojo 7.7.1):
 - [moon v2 schema changes from v1](learnings/moon-v2-schema-changes-from-v1.md) — moonrepo 2.x dropped the \`type\` field from \`moon.yml\` project configs, and task \`runFrom\` paths became the boolean \`runFromWorkspaceRoot: true\`. Older moon docs
 - [MT citizen model provides half-specified NPC demand](learnings/mt-citizen-model-npc-demand.md) — The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the NPC demand engine c
+- [MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon](learnings/mt-visual-fidelity-refs-live-in-docs.md) — Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources in README.md). These
 - [Offline sim makes delegation a core mechanic](learnings/offline-sim-makes-delegation-a-core-mechanic.md) — With deterministic offline settlement, delegation is not optional flavor — the business must be configurable enough (stock, staff, pricing) to genuinely run una
 - [Roblox Open Cloud restrict-by-experience replaced by API Extensions](learnings/open-cloud-restrict-by-experience-gone.md) — The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles under "API Extensions".
 - [Roblox Open Cloud scope dropdown names vs scope strings](learnings/open-cloud-scope-dropdown-names.md) — In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable by searching "place" 
+- [OrderedDataStore supports negative leaderboard values](learnings/ordereddatastore-supports-negative.md) — Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clamping or offset scheme
+- [ProfileStore yields forever in Studio without API access](learnings/profilestore-yields-forever-in-studio.md) — When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCancel\` callback is NO
+- [QA remotes take table args and return {ok, result}](learnings/qa-remotes-take-table-args-and-return-ok-result.md) — The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the nested \`result\` field
 - [repos.md is a URL index, not a practices doc](learnings/repos-md-is-a-url-index-not-a-practices-doc.md) — \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
 - [Roblox API key gotchas: name field and unused-key expiry](learnings/roblox-api-key-gotchas.md) — On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key auto-expires after 6
+- [Roblox Open Cloud upload workflow: Saved vs published versions](learnings/roblox-open-cloud-upload-workflow-saved.md) — Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's late
 - [Rojo 7.7.1 doesn't support $optional](learnings/rojo-7-7-1-doesn-t-support-optional.md) — The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before buil
+- [Rojo mapping must include src/shared; worker modules need it mounted](learnings/rojo-mapping-must-include-src-shared.md) — Initial Rojo config did not map the game's \`src/shared\` into the build — worker A flagged it. Always verify Rojo mappings cover all source dirs workers write to
 - [Rojo plugin install fails before Studio first run](learnings/rojo-plugin-install-fails-before-studio-first-run.md) — \`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of thumb: launch Studio
+- [Rojo plugin needs one manual connect click per Studio session](learnings/rojo-plugin-needs-one-manual-connect.md) — On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port, press Connect). Af
+- [Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua](learnings/rojo-studio-sync-pitfalls-case.md) — Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — match disk; (2) a pl
 - [rokit add has no non-interactive trust prompt](learnings/rokit-add-has-no-non-interactive-trust-prompt.md) — \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md)
 - [Rokit trust prompts cannot be automated](learnings/rokit-trust-prompts-cannot-be-automated.md) — \`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; ro
 - [selene exclusion machinery is unreliable for defs files](learnings/selene-exclusion-unreliable-for-defs.md) — Selene's top-level \`exclude\` array and glob patterns failed to match the \`declare\`-syntax definitions file, and \`[files]\` table syntax didn't parse either. Robu
 - [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-malware-bait.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
+- [Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth](learnings/spec-artifact-doesn-t-exist-yet-adrs.md) — The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been generated. Until scaffolding happens, \`CONTEXT.md\` (glossary + decision index) and t
+- [Specs are linted not type-checked; selene fails on module-name type annotations](learnings/specs-are-linted-not-type-checked.md) — Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene —
+- [Studio edit lock blocks place uploads with 'Server is busy'](learnings/studio-edit-lock-blocks-place-uploads.md) — While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cl
+- [Studio MCP pipeline verified end-to-end on LeonTycoon](learnings/studio-mcp-pipeline-verified-end-to-end.md) — The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, \`pers
+- [Studio open session blocks Saved-place uploads via Open Cloud](learnings/studio-open-session-blocks-saved-place.md) — Publishing a \`.rbxl\` (Saved version) to place 130801253090344 while the LeonTycoon place is open in a live Studio session fails with "Server is busy" — Studio h
 - [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp 
+- [Studio screenshot black-viewport gotcha](learnings/studio-screenshot-black-viewport-gotcha.md) — Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D world: Studio's vie
 - [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](learnings/studio-ships-studiomcp-exe-not-mcp-bat.md) — Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritt
+- [wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install](learnings/wally-ignores-server-and-dev-sections.md) — Symptom
+- [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads show
 
 ### Preferences
 
 - [~10-14 archetypes for v1 (focused scope over faithful)](preferences/archetypes-v1-focused-scope.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark
+- [Judge screenshots with native vision — no external vision delegation](preferences/judge-screenshots-with-native-vision.md) — PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context
 <!-- wiki-nav:end -->
 
 An [OKF](https://github.com/earendil-works/okf) bundle documenting this project.
@@ -666,11 +739,27 @@ timestamp: "2026-12-01T18:30:21.337Z"
 
 Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency penalty. Recorded as ADR-010 with archetype-agnostic levers, so per-archetype cost is mostly art/config, not mechanics.
 `,
+  "learnings/building-placement-registers-state-before-visuals.md": `---
+type: Learning
+title: Building placement registers state before visuals
+description: "Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models with night windows (resolved)"
+tags: [buildings, boot-order, m3, lty-23, resolved]
+resource: games/leon-tycoon/src/server/systems/BuildingsSystem.luau
+timestamp: "2026-12-02T01:31:38.789Z"
+---
+
+# Building placement registers state before visuals
+
+**Historical gotcha (resolved):** placement flow originally registered state only; the building kit visual/interaction layer (LTY-23) was queued for M3, leaving placed buildings invisible on the map. The visual + walk-up 'Manage' interaction was pulled forward from M3 and wired via a BuildingsSystem added to boot order.
+
+**Since verified (2026-12-02):** BuildingsSystem now builds the full multi-part archetype model under \`Workspace.City.Businesses\` — Body (the only collidable part), Door with ProximityPrompt (\`Manage <name>\`), Neon Sign on a SignFrame with the archetype name painted via SurfaceGui, tagged Window/Roof/Accent parts, and attributes (slabId/archetype/height/roofShape/windowPattern/floors) so later systems never parse part names. Night windows (LTY-25): a 30 s watcher reads \`LightingSystem.isNight()\` and swaps tagged glass to warm Neon lamp colours at night, restoring day colours by day — degrading to "always day" if LightingSystem is missing. Restore pass rebuilds indexed models at boot.
+`,
   "learnings/day-night-cycle-rules-out-lighting-bakes.md": `---
 type: Learning
 title: Day/night cycle is a gameplay signal, ruling out static lighting bakes
 description: Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 tags: [graphics, design]
+resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
 timestamp: "2026-12-01T18:57:48.125Z"
 ---
 
@@ -690,6 +779,26 @@ timestamp: "2026-12-01T17:53:45.512Z"
 
 From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted failure was being too hardcore with too steep a learning curve (store-manager + franchise-owner + magnate roles at once = 'a real job'). This directly validates the project's 'manage or delegate' requirement as the modern fix.
 `,
+  "learnings/delegate-fan-out-failure-modes-429-stream-caps.md": `---
+type: Learning
+title: "Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports"
+description: "Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery:"
+tags: [leon-tycoon, delegation, failure-modes, process]
+timestamp: "2026-12-02T05:30:27.728Z"
+---
+
+# Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports
+
+Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery:
+
+1. **Provider stream cap (429)**: wideband model allows only ~1-2 concurrent streams; a 7-way parallel delegate fan-out got 6× \`429 Your stream is busy\` mid-flight, leaving HALF-EDITED files on disk (spec parse errors, a mid-refactor LightingSystem). Recovery: run the gate to find damage, repair the partial files inline (they were often 90% done), then re-run remaining tasks SEQUENTIALLY (delegate chain or one sync call each). For this setup: parallel builder fan-outs >2 tasks risk 429s; chain when in doubt.
+
+2. **Silent no-op builder runs**: twice a builder's final message was just "I'll start by reading..." with zero edits (V6 plaza round 1, F-Life round 2). Detect by grepping for the expected markers in the target files (e.g. \`grep -c planFor src/shared/BuildingKit.luau\`) rather than trusting completion reports. Recovery: retry once; if it no-ops again, implement inline (both pieces were done faster inline than a third delegation round).
+
+3. **Builder claims ≠ reality**: round-1 builders reported gate-green full success while the in-engine reality was broken (lighting crash the critic caught). The gate cannot catch runtime-only breaks. Always pair builder claims with a Studio playtest critic.
+
+4. **Verification marker list** for the leon-tycoon visual wave: \`planFor\`/\`facadeYaw\` in BuildingKit, \`OwnerCarpet\` in WorldGenPlan+CitySystem, \`timeOffset\` in CityLife+LightingSystem (must re-read per tick), \`avenueCarRoutes\` in LifePlan, \`props\` boot print in PlazaSystem, \`park blocks are protected\` in BusinessLogic+QACommandSet.
+`,
   "learnings/delegation-worse-than-active-play.md": `---
 type: Learning
 title: Delegation must stay strictly worse than active play
@@ -701,6 +810,19 @@ timestamp: "2026-12-01T18:26:29.980Z"
 # Delegation must stay strictly worse than active play
 
 Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a single manager making delegation ≈ active play would hollow the loop. This pushes toward archetype-agnostic levers (price, stock, staff/shift, quality) with a manager efficiency penalty (~±10%) rather than per-archetype unique processes (content cost multiplies with catalog size).
+`,
+  "learnings/distance-decay-must-attenuate-reachable.md": `---
+type: Learning
+title: Distance decay must attenuate reachable demand, not just relative capture weights
+description: First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct mode
+tags: [leon-tycoon, market-logic, game-design]
+resource: games/leon-tycoon/src/shared/MarketLogic.luau
+timestamp: "2026-12-01T20:03:22.634Z"
+---
+
+# Distance decay must attenuate reachable demand, not just relative capture weights
+
+First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct model: distance attenuates the pool of demand a shop can actually serve (reach-normalized capture), with competition sharing applied separately. Tests caught this — pure-logic specs with hand-computed fixtures are doing their job.
 `,
   "learnings/experience-publish-before-open-cloud-limit.md": `---
 type: Learning
@@ -714,11 +836,42 @@ timestamp: "2026-12-01T17:59:17.886Z"
 
 When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in Studio first, then refresh.
 `,
+  "learnings/fillers-and-block-outlines-worldgenplan.md": `---
+type: Learning
+title: "Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase"
+description: "Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing and the horizon ring — not new server systems"
+tags: [leon-tycoon, worldgen, city-map, ui, lty-26, round-03]
+resource: games/leon-tycoon/src/shared/WorldGenPlan.luau
+timestamp: "2026-12-02T08:04:31.690Z"
+---
+
+# Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase
+
+Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` — pure-plan additions, no new server systems. Current state after the plots-first revision (2026-12-01b, round-02) and the round-03 aerial pass (2026-12-02):
+
+- **Plots-first composition (revision 2026-12-01b)** — there is no filler carpet any more. ~90% of building slabs render as **empty plots** (paved slab + kerb + a subtle for-sale plate — 1,935 plates); ~10% (seeded, hash-ranked inside a fixed per-district quota, \`WorldGenPlan.isAmbienceSlab\` is the single source of truth) carry **permanent NPC ambience shops** (216 slabs), and 4 quadrant slabs carry **landmark towers** (44–48 studs, kit-built or box fallback + a 23-part OldTown clock tower with a real clock face on each of its four sides). \`plan(city, kitSource/fillerSource)\` still injects the look: a nil/failing/invalid kit source falls back to the plan's own seeded box, so a cross-piece API change can never break a city build. FillerClear must clear **both** plot/filler parts and ambience parts on the slab a player builds on.
+- **Block outlines** — one \`BlockOutline_<blockId>\` 56 x 0.15 x 56 plate per block at y 2.2, material Neon, Transparency 0.75, tinted by district stars (1 teal #2E8B8B, 2 yellow #D9A441, 3 green #5A8F4C, 4 purple #8B4B8B, 5 red #B5482F); the four park blocks wear park green instead of their 5-star red. Totals: **48**.
+- **V2 streetscape (LTY-26)** — lane paint (two dashed centreline dashes per 72-stud segment on all 16 through roads), 3-bar zebra crossings on all four approaches of every interior intersection, park trees (trunk + two canopy balls) and brass benches jittered per slab by hash, 22 kerbside street-name plates on the two main avenues only (avenue A east-west through the park/plaza, avenue B the dock road; text on both plate faces via \`label\`), and three timber piers with mooring posts + brass lamps + the rail-station hint across the canal (tagged \`RailStation\`). \`meta\` counts these as \`markingCount\` / \`dashCount\` / \`crosswalkCount\` / \`signCount\` / \`parkPartCount\`.
+- **Round-03 aerial pass** — the round-02 critic read the ambience shops as "near-identical small white/grey boxes". Fixes, all in the plan:
+  - **Per-slab roof dressing** on every ambience shop: one flat cap in one of three roof families (\`slate\` Slate/#4A5568, \`shingle\` RoofShingles/terracotta, \`tar\` SmoothPlastic dark deck) plus a 2–4-part cluster of AC units, chimneys, parapet lips, vents and skylights; the footprint + cluster are yawed ±15° off the street grid by per-slab hash (\`ROOF_YAW_JITTER\`, landmarks stay cardinal). \`FILLER_FOOTPRINT\` shrank 7 → 6.4 so a yawed box still stands inside its 4-stud slab half-width. \`meta\` carries \`roofDetailCount\`/\`roofCapCount\`/\`roofClusterCount\`/\`roofSlateCount\`/\`roofShingleCount\`/\`roofTarCount\`/\`roofYawCount\`.
+  - **Skyline**: landmarks must clear the 8..20-stud roofline — a kit tower under the 40-stud floor is REFUSED, not shrunk; PartSpec gained \`rx\`/\`rz\` (XYZ-order degrees) for the clock hands that lie in the ±X/±Z tower faces.
+  - **Horizon context**: \`buildHorizon\` emits 32 distant hill/tree-line masses 1,200–1,600 studs out (30–80 studs tall) plus 14 sand/clay shoreline rims along the canal, tagged \`Horizon\`/\`Shoreline\`. WorldGen puts them in **Workspace.Horizon**, a Model with \`ModelStreamingMode.Persistent\` — past the streaming radius a non-persistent model would stream out and never be seen. Idempotence counts them separately: the city marker is \`plan.meta.total\` minus the horizon parts.
+- **Budget**: part CEILING is 18,000 (\`planCapacity\` in WorldGenPlan, asserted by tests/world_gen_plan.spec.luau); box fallback ≈ 7,121 parts, live kit path ≈ 15,900 parts (each ambience shop ~44 kit parts). \`plan.meta.total\` is PARTS, not buildings.
+
+Gotchas worth remembering:
+
+1. **Variation without RNG**: \`hashOf(id)\` is a 31-multiplier polynomial hash with a \`% 1000003\` modulus (stays inside 2^53 so doubles stay exact). \`math.random\` anywhere would break the "same city on every server" invariant and the determinism spec.
+2. **\`PartSpec.transparency\` is load-bearing**: WorldGen applies it and leaves CanCollide off for see-through decoration, so a transparent plan part can never block citizens/characters. Outlines rely on this; structural parts default to colliding, but street paint and tree canopies pass \`collide = false\` explicitly (PartSpec gained \`collide\`, \`shape\` (Block/Ball/Cylinder), \`ry\` rotation and \`label: {text, pixelsPerStud?}\` for the two-faced text plates).
+3. **\`CityLayout\` structural type needs full-shape mirrors**: \`districtData: (id) -> DistrictInfo?\` had to duplicate CityLogic.DistrictData's fields exactly (id/stars/slabPrice/bandMix). A narrower \`{ stars: number }?\` is rejected by luau-lsp strict — function return types are not width-subtyped here.
+4. **Purchase swap**: \`BusinessSystem\` calls \`FillerClear.clearSlab(slabId)\` (pcall'd, cosmetic) after \`BuildingsSystem.placeBusiness\`, and again in \`restoreBusinesses\` so a rejoin does not draw a building inside its filler. Fillers are found by name prefix in \`Workspace.City\` — no state to keep in sync.
+5. **2D map mirrors the 3D palette**: \`src/client/ui/CityMap.luau\` builds 8x6 tiles from \`CityLogic.districtForBlock\`/\`districtData\` (so map and world cannot drift), 140 px HUD minimap + full-screen card, white dots for owned slabs (tracked from \`CitySync.slabs\` / \`CityBuySlabReply\`) and gold dots for businesses.
+`,
   "learnings/glm-5-3-flash-agent-profile-roblox-tooling.md": `---
 type: Learning
 title: GLM-5.3-Flash agent profile and its Roblox tooling implications
 description: Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox 
 tags: [glm-5.3-flash, roblox, agentic-coding, windows]
+resource: docs/research/roblox-agent-stack.md
 timestamp: "2026-12-01T17:21:58.001Z"
 ---
 
@@ -770,18 +923,44 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth](./spec-artifact-doesn-t-exist-yet-adrs-context-md-are-source-o.md) - The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been generated. Until scaffolding happens, \`CONTEXT.md\` (glossary + decision index) and t
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](./leontycoon-scaffold-maps-to-tycoon-recipe-with-heavy-adr-ove.md) - \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
 - [Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio](./market-capture-needs-reach-normalized-demand-open-cloud-uplo.md) - Two verified findings while building LeonTycoon's economy engine:
+- [Studio open session blocks Saved-place uploads via Open Cloud](./studio-open-session-blocks-saved-place-uploads-via-open-clou.md) - Publishing a \`.rbxl\` (Saved version) to place 130801253090344 while the LeonTycoon place is open in a live Studio session fails with "Server is busy" — Studio h
+- [Distance decay must attenuate reachable demand, not just relative capture weights](./distance-decay-must-attenuate-reachable-demand-not-just-rela.md) - First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct mode
+- [Specs are linted not type-checked; selene fails on module-name type annotations](./specs-are-linted-not-type-checked-selene-fails-on-module-nam.md) - Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene —
+- [Rojo mapping must include src/shared; worker modules need it mounted](./rojo-mapping-must-include-src-shared-worker-modules-need-it-.md) - Initial Rojo config did not map the game's \`src/shared\` into the build — worker A flagged it. Always verify Rojo mappings cover all source dirs workers write to
+- [Studio edit lock blocks place uploads with 'Server is busy'](./studio-edit-lock-blocks-place-uploads-with-server-is-busy.md) - While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cl
+- [Roblox Open Cloud upload workflow: Saved vs published versions](./roblox-open-cloud-upload-workflow-saved-vs-published-version.md) - Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's late
+- [Studio MCP pipeline verified end-to-end on LeonTycoon](./studio-mcp-pipeline-verified-end-to-end-on-leontycoon.md) - The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, \`pers
+- [wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install](./wally-ignores-server-and-dev-sections-only-dependencies-serv.md) - Symptom
+- [Rojo plugin needs one manual connect click per Studio session](./rojo-plugin-needs-one-manual-connect-click-per-studio-sessio.md) - On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port, press Connect). Af
+- [ProfileStore yields forever in Studio without API access](./profilestore-yields-forever-in-studio-without-api-access.md) - When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCancel\` callback is NO
+- [Studio screenshot black-viewport gotcha](./studio-screenshot-black-viewport-gotcha.md) - Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D world: Studio's vie
+- [Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua](./rojo-studio-sync-pitfalls-case-sensitivity-stale-servers-sty.md) - Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — match disk; (2) a pl
+- [QA remotes take table args and return {ok, result}](./qa-remotes-take-table-args-and-return-ok-result.md) - The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the nested \`result\` field
+- [Building placement registers state before visuals](./building-placement-registers-state-before-visuals.md) - Placement flow historically registered state only; the building kit visual/interaction layer (LTY-23) was queued for M3, leaving placed buildings invisible on t
+- [MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon](./mt-visual-fidelity-refs-live-in-docs-reference-visual-refs-m.md) - Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources in README.md). These
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](./fillers-and-block-outlines-worldgenplan-emits-the-dense-city.md) - Zoomed-out fidelity (MT reference look) is produced by **two pure-plan additions** in \`WorldGenPlan.plan()\`, not by new server systems:
+- [Zoomed-out view target locked by mt_01](./zoomed-out-view-target-locked-by-mt-01.md) - The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads show
+- [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](./delegate-fan-out-failure-modes-429-stream-caps.md) - Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery:
+- [Studio black screenshots = minimized/occluded window](./studio-black-screenshots-minimized-occluded-window.md) - If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. Restoring the window
+- [Studio QA surfaces: setTimeOffset and Play-mode camera limits](./studio-qa-surfaces-settimeoffset-and-play-mode.md) - The game exposes a QA interface \`setTimeOffset {value: seconds}\` that shifts the real clock; day phase is 09–17h. Useful for forcing daylight in screenshots.
+- [LeonTycoon campaign baseline](./leontycoon-campaign-baseline.md) - Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primit
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
 title: Internal acceleratable clock for testing
 description: Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) witho
-tags: [testing, time]
-timestamp: "2026-12-01T17:55:30.387Z"
+tags: [testing, time, qa, lty-25]
+resource: games/leon-tycoon/src/shared/ClockLogic.luau
+timestamp: "2026-12-02T01:31:38.789Z"
 ---
 
 # Internal acceleratable clock for testing
 
 Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) without changing production time behavior.
+
+**Mechanism (verified 2026-12-02):** \`QACommands.state.timeOffset\` (seconds, ±30 days) is added by EVERY clock consumer to \`os.time()\` — \`Clock.set\` / \`Clock.advanceMinutes\` / \`Clock.setTimeOffset\` and \`Offline.simulate {hours}\` all move the whole city, not just one reader (offset range ±30 days) — \`SettlementSystem\` (settlement grid + catch-up) and \`LightingSystem\` (sun/day-night) both read it.
+
+**LTY-25 addition:** ClockLogic now also carries the sun mapping the settlement clock shares one source of truth with: sunrise 06:00, noon 12:00, sunset 18:00 (so \`sunClockTimeAt\` is the identity), golden-hour warmth windows (morning 06→10 peaking 08:00, evening 15:30→18:30 peaking 17:00) and dusk from 16:00 — \`LightingSystem\` turns these numbers into Roblox Lighting properties, keeping the day/night cycle headless-testable in \`tests/clock_logic.spec.luau\`.
 `,
   "learnings/leontycoon-architecture-transfers-to-luau-lune.md": `---
 type: Learning
@@ -795,23 +974,92 @@ timestamp: "2026-12-01T17:53:45.517Z"
 
 The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy map cleanly onto Luau modules with Lune specs, per the research doc's requirement→mechanic mapping table.
 `,
-  "learnings/leontycoon-scaffold-maps-to-tycoon-recipe-with-heavy-adr-ove.md": `---
+  "learnings/leontycoon-campaign-baseline.md": `---
+type: Learning
+title: LeonTycoon campaign baseline
+description: "Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primit"
+tags: [leon-tycoon, baseline]
+resource: games/leon-tycoon/design/PROGRESS.md
+timestamp: "2026-12-02T05:30:53.912Z"
+---
+
+# LeonTycoon campaign baseline
+
+Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primitive blockout: identical beige filler boxes, orange dirt park, no lane markings, no street life, broken clock chip glyph + truncated text. Reference DNA (5 of 14 refs reviewed): blocky city grid, colored ownership outlines, lane-marked roads with tiny cars, pedestrian crowds, canal/docks, clock+cash HUD, block-info panels.
+`,
+  "learnings/leontycoon-scaffold-maps-to-tycoon.md": `---
 type: Learning
 title: LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides
 description: "\`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share"
 tags: [leon-tycoon, tycoon-recipe, adr]
-timestamp: "2026-12-01T19:15:27.714Z"
+resource: games/leon-tycoon/design/DECISIONS.md
+timestamp: "2026-12-02T01:31:38.789Z"
 ---
 
 # LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides
 
 \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: shared city, real-time clock, cosmetics-only monetization. DECISIONS.md logs 7 explicit recipe overrides so the recipe defaults don't leak into implementation.
+
+**Revision 2026-12-01b** appended a user decision on top of the overrides: ambient city composition is plots-first (~90% empty plots) with ~10% permanent NPC ambience buildings — see the \`decisions/leontycoon-plots-first-npc-buildings\` concept (pending implementation in WorldGenPlan/WorldGen/CityLogic).
+`,
+  "learnings/luau-lsp-joins-rojo-sourcemap-paths.md": `---
+type: Learning
+title: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute"
+description: Symptom
+tags: [tooling, luau-lsp, rojo, gate, sourcemap]
+timestamp: "2026-12-01T20:27:02.170Z"
+---
+
+# luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute
+
+## Symptom
+
+\`tools/check.cmd <game>\` step 4 (\`luau-lsp analyze\`) fails with, for *any* cross-module require in a game:
+
+\`\`\`
+games/leon-tycoon/src/server/systems/QACommands.luau(25,13): TypeError: Unknown require: e:\\roblox.game\\src\\shared\\Net.luau [game/ReplicatedStorage/Game/Net]
+games/leon-tycoon/src/server/systems/QACommands.luau(26,20): TypeError: Unknown require: unsupported path
+games/leon-tycoon/src/server/systems/QACommands.luau(28,20): TypeError: Unknown type 'DataSystem.ProfileData'
+\`\`\`
+
+The first path is the giveaway: the game file \`games/leon-tycoon/src/shared/Net.luau\` was looked for at
+\`e:\\roblox.game\\src\\shared\\Net.luau\` — the repo root plus the *project-relative* path Rojo wrote.
+
+## Root cause
+
+\`rojo sourcemap\` writes node \`filePaths\` relative to the **project file's directory** (\`src/shared/Net.luau\`),
+but \`luau-lsp analyze\` resolves those paths against the **process CWD**. \`check.cmd\` runs from the repo root,
+so every game-local require — including a sibling \`require(script.Parent.DataSystem)\` ("unsupported path") —
+is unresolvable. \`lib/shared\` only "works" by luck: its mount is \`../../lib/shared\`, which from a game dir
+climbs to the repo root and then misses instead. Nothing in this repo required a module across the sourcemap
+until the server systems landed, which is why the gate looked healthy.
+
+## Fix (verified 2026-12-01)
+
+Add \`--absolute\` to the sourcemap step in \`tools/check.cmd\` (rojo 7.7.1 supports it):
+
+\`\`\`
+call rojo sourcemap "%G%\\default.project.json" -o "build\\%G%\\sourcemap.json" --include-non-scripts --absolute
+\`\`\`
+
+With that single token, all six steps are green from the repo root: selene 0/0, stylua clean, sourcemap ok,
+\`luau-lsp analyze\` exit 0, rojo build ok, \`tests: 100 passed, 0 failed\`.
+
+Equivalent alternative (also green): run the analyzer with the game directory as CWD
+(\`cd games/<game>\` + \`rojo sourcemap default.project.json ...\` + \`luau-lsp analyze ../../lib/shared src\`).
+
+## Rule
+
+A per-game gate that type-checks game modules MUST either generate the sourcemap with \`--absolute\` or run
+luau-lsp from inside the game directory. Never debug "Unknown require" as a code problem before checking the
+CWD the analyzer runs in — and remember step 4's failure blocks steps 5 and 6 from ever running.
 `,
   "learnings/lune-require-luau-load-gotchas.md": `---
 type: Learning
 title: Lune require + luau.load gotchas
 description: In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property, 
 tags: [lune, luau, testing]
+resource: tools/test.luau
 timestamp: "2026-12-01T17:43:40.493Z"
 ---
 
@@ -819,11 +1067,12 @@ timestamp: "2026-12-01T17:43:40.493Z"
 
 In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property, not a function. Dynamic require resolves relative to the runner file, not CWD. \`luau.load\` on a module returns a wrapper — calling it evaluates the module and returns its value; you must call \`chunk()\` then invoke the result. Pre-resolving modules into a map injected into the chunk avoids require entirely.
 `,
-  "learnings/market-capture-needs-reach-normalized-demand-open-cloud-uplo.md": `---
+  "learnings/market-capture-needs-reach-normalized.md": `---
 type: Learning
 title: Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio
 description: "Two verified findings while building LeonTycoon's economy engine:"
 tags: [leon-tycoon, market-model, open-cloud, gotchas]
+resource: games/leon-tycoon/src/shared/MarketLogic.luau
 timestamp: "2026-12-01T20:02:57.194Z"
 ---
 
@@ -840,6 +1089,7 @@ type: Learning
 title: "New requirements: marketing and cost-optimization features"
 description: "Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit."
 tags: [marketing, cost-optimization, scope]
+resource: docs/adr/016-marketing-cost-optimization-mixed.md
 timestamp: "2026-12-01T18:30:21.352Z"
 ---
 
@@ -847,11 +1097,12 @@ timestamp: "2026-12-01T18:30:21.352Z"
 
 Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit. Cost optimization covers supplier contracts, efficiency upgrades, and staffing automation as cost-side levers. Exact semantics (one-off vs timed vs permanent) deliberately deferred to a later question.
 `,
-  "learnings/min-2-business-floor-for-profit-average-leaderboard.md": `---
+  "learnings/min-2-business-floor-for-profit-average.md": `---
 type: Learning
 title: Min-2-business floor for profit-average leaderboard
 description: The profit-per-business board divides trailing 7-settlement net by business count; a minimum of 2 businesses qualifies a player, preventing a single lucky first
 tags: [leaderboard, design]
+resource: docs/adr/015-leaderboard-metrics.md
 timestamp: "2026-12-01T19:01:00.136Z"
 ---
 
@@ -864,6 +1115,7 @@ type: Learning
 title: Monopoly Tycoon core mechanics worth borrowing
 description: "Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, building quality, an"
 tags: [game-design, economy]
+resource: docs/research/monopoly-tycoon-city-tycoon-research.md
 timestamp: "2026-12-01T17:53:45.505Z"
 ---
 
@@ -909,12 +1161,26 @@ type: Learning
 title: MT citizen model provides half-specified NPC demand
 description: The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the NPC demand engine c
 tags: [simulation, npc, research]
+resource: docs/research/monopoly-tycoon-city-tycoon-research.md
 timestamp: "2026-12-01T18:20:38.583Z"
 ---
 
 # MT citizen model provides half-specified NPC demand
 
 The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the NPC demand engine can build on this rather than design from scratch.
+`,
+  "learnings/mt-visual-fidelity-refs-live-in-docs.md": `---
+type: Learning
+title: MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon
+description: Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources in README.md). These 
+tags: [leon-tycoon, visual-refs, monopoly-tycoon, fidelity]
+resource: docs/reference/visual-refs/monopoly-tycoon/README.md
+timestamp: "2026-12-01T22:00:38.112Z"
+---
+
+# MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon
+
+Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources in README.md). These are the visual-fidelity TARGET for city life: pedestrian lanes along roads, walking NPC citizens, lifelike cars driving the road grid in lanes, occasional buses. Policy: gameplay visual/E2E checks compare street-level screenshots against these refs (native-vision judging); life-level acceptance per ADR-009 caps (≤400 people / ≤120 cars). Inspiration only — no assets copied from them.
 `,
   "learnings/offline-sim-makes-delegation-a-core-mechanic.md": `---
 type: Learning
@@ -952,7 +1218,7 @@ timestamp: "2026-12-01T17:59:17.859Z"
 
 In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable by searching "place" — the system is listed as **luau-execution-sessions**, so search "luau" instead. Similarly \`asset:read/write\` lives under **assets**, and place publishing under **universe-places**.
 `,
-  "learnings/ordereddatastore-supports-negative-leaderboard-values.md": `---
+  "learnings/ordereddatastore-supports-negative.md": `---
 type: Learning
 title: OrderedDataStore supports negative leaderboard values
 description: Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clamping or offset scheme 
@@ -963,6 +1229,32 @@ timestamp: "2026-12-01T19:01:00.125Z"
 # OrderedDataStore supports negative leaderboard values
 
 Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clamping or offset scheme is needed. Throttling is acceptable at one write per settlement per player.
+`,
+  "learnings/profilestore-yields-forever-in-studio.md": `---
+type: Learning
+title: ProfileStore yields forever in Studio without API access
+description: "When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCancel\` callback is NO"
+tags: [profilestore, studio, datastores, bootstrap]
+timestamp: "2026-12-01T21:47:28.923Z"
+---
+
+# ProfileStore yields forever in Studio without API access
+
+When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCancel\` callback is NOT honored. Workaround used: race \`startSession\` against a Studio-only timeout (5s) so an in-memory pseudo-profile fallback engages; live servers are unaffected.
+
+Also without a loaded profile, every QA/setCash call silently reads/writes a throwaway fallback — cash appears stuck. Enable File → Studio Settings → Security → 'Enable Studio Access to API Services' for real persistence in Studio (works since the experience is published).
+`,
+  "learnings/qa-remotes-take-table-args-and-return-ok-result.md": `---
+type: Learning
+title: QA remotes take table args and return {ok, result}
+description: The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the nested \`result\` field
+tags: [qa, remotes]
+timestamp: "2026-12-01T21:47:28.965Z"
+---
+
+# QA remotes take table args and return {ok, result}
+
+The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the nested \`result\` field. Also, server-side reads during QA hit sandbox isolation (each call is a fresh VM); the client QA channel is the reliable window into real server state.
 `,
   "learnings/repos-md-is-a-url-index-not-a-practices-doc.md": `---
 type: Learning
@@ -990,6 +1282,22 @@ timestamp: "2026-12-01T17:59:17.877Z"
 
 On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key auto-expires after 60 days of inactivity — regular CI usage keeps it alive. IP restriction should stay off for GitHub runners since their IPs change.
 `,
+  "learnings/roblox-open-cloud-upload-workflow-saved.md": `---
+type: Learning
+title: "Roblox Open Cloud upload workflow: Saved vs published versions"
+description: Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's late
+tags: [roblox, deployment, studio-mcp]
+timestamp: "2026-12-01T20:07:58.448Z"
+---
+
+# Roblox Open Cloud upload workflow: Saved vs published versions
+
+Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's later published/restarted. This lets code-tree uploads be smoke-tested safely via engine scripts on live servers without affecting players.
+
+Smoke test pattern: upload, then run an engine test on Roblox's real servers (returned \`{"ok": true}\`) to confirm code trees load before proceeding.
+
+For live Studio access, the Roblox MCP connection requires the user to enable Studio as an MCP server (Assistant → Manage MCP Servers) and keep the Studio window visible (not minimized).
+`,
   "learnings/rojo-7-7-1-doesn-t-support-optional.md": `---
 type: Learning
 title: Rojo 7.7.1 doesn't support $optional
@@ -1002,6 +1310,18 @@ timestamp: "2026-12-01T17:43:40.499Z"
 
 The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before builds; gate should auto-run it when Packages/ is missing.
 `,
+  "learnings/rojo-mapping-must-include-src-shared.md": `---
+type: Learning
+title: Rojo mapping must include src/shared; worker modules need it mounted
+description: Initial Rojo config did not map the game's \`src/shared\` into the build — worker A flagged it. Always verify Rojo mappings cover all source dirs workers write to
+tags: [rojo, config]
+timestamp: "2026-12-01T20:03:22.684Z"
+---
+
+# Rojo mapping must include src/shared; worker modules need it mounted
+
+Initial Rojo config did not map the game's \`src/shared\` into the build — worker A flagged it. Always verify Rojo mappings cover all source dirs workers write to before the first build.
+`,
   "learnings/rojo-plugin-install-fails-before-studio-first-run.md": `---
 type: Learning
 title: Rojo plugin install fails before Studio first run
@@ -1013,6 +1333,30 @@ timestamp: "2026-12-01T17:52:31.679Z"
 # Rojo plugin install fails before Studio first run
 
 \`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of thumb: launch Studio once before attempting plugin installs on a fresh machine; retry plugin setup after first run.
+`,
+  "learnings/rojo-plugin-needs-one-manual-connect.md": `---
+type: Learning
+title: Rojo plugin needs one manual connect click per Studio session
+description: On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port, press Connect). Af
+tags: [rojo, tooling, studio]
+timestamp: "2026-12-01T21:13:35.009Z"
+---
+
+# Rojo plugin needs one manual connect click per Studio session
+
+On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port, press Connect). After that initial click it auto-resumes on subsequent syncs.
+`,
+  "learnings/rojo-studio-sync-pitfalls-case.md": `---
+type: Learning
+title: "Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua"
+description: "Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — match disk; (2) a pl"
+tags: [rojo, stylua, sync, studio]
+timestamp: "2026-12-01T21:47:28.946Z"
+---
+
+# Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua
+
+Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — match disk; (2) a play session blocks Edit access and Studio can hold a stale rojo connection pushing no changes — kill only your recorded PIDs and restart the sync server; (3) Stylua reformats (e.g. splitting an \`ORDER\` assignment across lines) so sed edits silently miss — read the actual file text before string-matching edits.
 `,
   "learnings/rokit-add-has-no-non-interactive-trust-prompt.md": `---
 type: Learning
@@ -1072,7 +1416,7 @@ While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`
 
 The other four repos vetted clean: rojo-rbx/desert-bus-2077 and MaximumADHD/Super-Nostalgia-Zone are high-trust production code; the two .rbxl archives (KH0DIN uncopylocked library, MiaGobble open-sourced projects) are medium-trust study corpora — never publish from them directly, and pre-2018 archive games are broken under modern FilteringEnabled.
 `,
-  "learnings/spec-artifact-doesn-t-exist-yet-adrs-context-md-are-source-o.md": `---
+  "learnings/spec-artifact-doesn-t-exist-yet-adrs.md": `---
 type: Learning
 title: Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth
 description: The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been generated. Until scaffolding happens, \`CONTEXT.md\` (glossary + decision index) and t
@@ -1086,6 +1430,107 @@ The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been 
 
 Game research lives in \`docs/research/monopoly-tycoon-city-tycoon-research.md\`. All under \`E:\\roblox.game\\\`.
 `,
+  "learnings/specs-are-linted-not-type-checked.md": `---
+type: Learning
+title: Specs are linted not type-checked; selene fails on module-name type annotations
+description: Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene — 
+tags: [luau, selene, testing-conventions]
+timestamp: "2026-12-01T20:03:22.657Z"
+---
+
+# Specs are linted not type-checked; selene fails on module-name type annotations
+
+Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene — omit type annotations in spec files.
+`,
+  "learnings/studio-black-screenshots-minimized-occluded-window.md": `---
+type: Learning
+title: Studio black screenshots = minimized/occluded window
+description: If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. Restoring the window 
+tags: [studio-mcp, screenshots, gotcha]
+timestamp: "2026-12-02T05:30:53.861Z"
+---
+
+# Studio black screenshots = minimized/occluded window
+
+If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. Restoring the window fixed it immediately — the world itself (6,734 replicated parts, correct colors) was fine.
+
+Debug path that wasted time: lighting was ClockTime=14, client parts were replicated, and even a Scriptable aerial camera stayed black. Check window state BEFORE probing Lighting/camera/replication.
+`,
+  "learnings/studio-edit-lock-blocks-place-uploads.md": `---
+type: Learning
+title: Studio edit lock blocks place uploads with 'Server is busy'
+description: While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cl
+tags: [roblox, studio, upload, mcp]
+timestamp: "2026-12-01T20:06:57.993Z"
+---
+
+# Studio edit lock blocks place uploads with 'Server is busy'
+
+While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cloud/MCP) are rejected with a 'Server is busy' error.
+
+Remedy: user closes the place (File → Close, or close Studio entirely), the upload is retried (takes seconds), then Studio can be reopened. Nothing in Studio is lost — uploads create a new version alongside saved work, they don't overwrite it.
+
+Related gate: Studio must also be enabled as an MCP server (Assistant → ⋯ → Manage MCP Servers) for tooling to reach the live place.
+`,
+  "learnings/studio-mcp-pipeline-verified-end-to-end.md": `---
+type: Learning
+title: Studio MCP pipeline verified end-to-end on LeonTycoon
+description: "The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, \`pers"
+tags: [roblox, mcp, setup]
+timestamp: "2026-12-01T20:11:30.545Z"
+---
+
+# Studio MCP pipeline verified end-to-end on LeonTycoon
+
+The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, \`persistedToCloud: true\`, session at version 6 with 246 descendants. The \`@ date\` suffix in Studio's title bar is just the label for a cloud-session local copy, not a sign the wrong file is open.
+`,
+  "learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md": `---
+type: Learning
+title: "Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas"
+description: "Studio MCP facts for E:\\\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops:"
+tags: [leon-tycoon, studio-mcp, gotchas, qa]
+timestamp: "2026-12-02T05:30:27.728Z"
+---
+
+# Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas
+
+Studio MCP facts for E:\\\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops:
+
+- **Minimized/occluded Studio window → uniform dark screenshots** (UI composites but 3D is black). Restore via PowerShell \`ShowWindow(hwnd, 9)\` + \`SetForegroundWindow\` on the RobloxStudio* process before every capture batch. Already a repo rule in AGENTS.md; it re-bites every new session.
+- **screen_capture's camera_position/look_at_position params are edit-time only** — during Play they silently capture the game camera. Control the play camera via \`execute_luau\` datamodel_type="Client": \`workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable; cam.CFrame = CFrame.new(pos, lookAt)\`. The round-01 critic's working poses live in \`games/leon-tycoon/design/rounds/round-01/logs/camera-pose-log.txt\`.
+- **execute_luau sandbox**: rejects multi-line scripts and property reads like \`Lighting.Technology\` (RobloxScriptSecurity, "lacking capability RobloxScript"); keep snippets single-statement, never read security-gated props.
+- **QA surface**: \`ReplicatedStorage.Remotes.QACommand:InvokeServer(command, args)\` from the Client datamodel (18 commands after round 02: Cash.grant, Clock.set (forward-only ≤24h), Clock.advanceMinutes, Slab.grant, Business.place, Settlement.run, Offline.simulate, Data.reset/reload, State.dump, Audio.state/setVolume, Analytics.walkFunnel/custom, help + legacy aliases). \`QACommands.state.timeOffset\` is THE shared clock offset — LightingSystem and CityLife both re-read it per tick.
+- **Game geometry**: city spans 0..560 × 0..416 studs (NOT centered at origin); center ≈ (280, 8, 208); park = central 2×2 blocks (rows 3-4, cols 4-5); park ring road rectangle x 208..352, z 136..280.
+- **Boot asset error** \`rbxassetid://203785492 failed: Asset type does not match\` ×3: NOT in the Rojo tree and NOT in Edit-mode instances (probed) — hunt during Play with script_grep; cosmetic only.
+`,
+  "learnings/studio-open-session-blocks-saved-place.md": `---
+type: Learning
+title: Studio open session blocks Saved-place uploads via Open Cloud
+description: Publishing a \`.rbxl\` (Saved version) to place 130801253090344 while the LeonTycoon place is open in a live Studio session fails with "Server is busy" — Studio h
+tags: [roblox, open-cloud, publishing]
+timestamp: "2026-12-01T20:03:22.622Z"
+---
+
+# Studio open session blocks Saved-place uploads via Open Cloud
+
+Publishing a \`.rbxl\` (Saved version) to place 130801253090344 while the LeonTycoon place is open in a live Studio session fails with "Server is busy" — Studio holds a place lock. Must Save & close in Studio (or close Studio) before Open Cloud uploads will succeed.
+`,
+  "learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md": `---
+type: Learning
+title: "Studio QA surfaces: setTimeOffset and Play-mode camera limits"
+description: "The game exposes a QA interface \`setTimeOffset {value: seconds}\` that shifts the real clock; day phase is 09–17h. Useful for forcing daylight in screenshots."
+tags: [studio-mcp, qa, camera]
+timestamp: "2026-12-02T05:30:53.875Z"
+---
+
+# Studio QA surfaces: setTimeOffset and Play-mode camera limits
+
+The game exposes a QA interface \`setTimeOffset {value: seconds}\` that shifts the real clock; day phase is 09–17h. Useful for forcing daylight in screenshots.
+
+Since the round-02 commit there are two more one-shot evidence surfaces on \`QACommands\`: \`State.dump {}\` returns \`{ timeOffset, cash, permits, businesses, day }\` in a single call (state-before/after JSON for round bundles), and \`Audio.state {}\` returns live SoundGroup volumes + targets + parents for the CORE-11 check. Both take an empty table and follow the same \`table\`-args / \`{ok=...}\` contract as the rest of the QA remotes.
+
+Gotchas: \`screen_capture\` camera params do NOT apply during Play mode, and the player camera can spawn embedded in filler geometry at the map corner (rendering black). Use client Luau Scriptable camera control via the MCP for reliable street-level/aerial shots. City spans ~560×416 studs centered at origin; world lives under \`Workspace.City\`.
+`,
   "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md": `---
 type: Learning
 title: Studio's MCP mcp.bat breaks on every Studio update
@@ -1097,6 +1542,18 @@ timestamp: "2026-12-01T17:22:20.569Z"
 # Studio's MCP mcp.bat breaks on every Studio update
 
 The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp add -l roblox-studio -- tools/studio-mcp.cmd\` so the config survives Studio upgrades.
+`,
+  "learnings/studio-screenshot-black-viewport-gotcha.md": `---
+type: Learning
+title: Studio screenshot black-viewport gotcha
+description: "Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D world: Studio's vie"
+tags: [studio, screenshots, qa]
+timestamp: "2026-12-01T21:47:28.935Z"
+---
+
+# Studio screenshot black-viewport gotcha
+
+Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D world: Studio's viewport is not visible to capture when the Studio window is minimized/occluded on the desktop. HUD parts render fine; the black frame is a capture artifact, not a bug. Bring Studio to foreground before shooting.
 `,
   "learnings/studio-ships-studiomcp-exe-not-mcp-bat.md": `---
 type: Learning
@@ -1110,6 +1567,80 @@ timestamp: "2026-12-01T17:52:31.672Z"
 
 Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritten (commit d90c20d) to resolve the newest \`StudioMCP.exe\` by path search instead.
 `,
+  "learnings/wally-ignores-server-and-dev-sections.md": `---
+type: Learning
+title: "wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install"
+description: Symptom
+tags: [wally, tooling, packaging, profilestore]
+timestamp: "2026-12-01T20:27:02.169Z"
+---
+
+# wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install
+
+## Symptom
+
+\`games/leon-tycoon/wally.toml\` declares
+
+\`\`\`toml
+[server]
+ProfileStore = "lm-loleris/profilestore@1.0.3"
+
+[dev]
+Jest = "roblox/jest@3.20.1"
+JestGlobals = "roblox/jest-globals@3.20.1"
+\`\`\`
+
+\`wally install\` reports success ("Downloaded 18 packages") but **neither ProfileStore nor Jest is installed**:
+\`Packages/\` only gains the \`[dependencies]\` set, \`wally.lock\` has no entry for them, and
+\`Packages/_Index/lm-loleris_profilestore@1.0.3/\` never appears. Requires of
+\`ReplicatedStorage.Packages.ProfileStore\` then fail at runtime (WaitForChild hang) and at type-check
+("Unknown require").
+
+## Root cause
+
+Wally 0.3.2 accepts exactly three dependency tables: \`dependencies\`, \`server-dependencies\`,
+\`dev-dependencies\`. \`[server]\` / \`[dev]\` are silently ignored (no error, no warning) — the packages are
+simply dropped.
+
+## What the correct keys do
+
+- \`[dev-dependencies]\` → \`Packages/\` (dev scope, still installed).
+- \`[server-dependencies]\` → **\`ServerPackages/\`**, a separate folder — NOT \`Packages/\`.
+
+Verified with a scratch project: \`[server-dependencies] ProfileStore = "lm-loleris/profilestore@1.0.3"\`
+produced \`ServerPackages/ProfileStore.lua\` + \`ServerPackages/_Index/lm-loleris_profilestore@1.0.3/profilestore/ProfileStore.luau\`.
+
+Also: a package published with realm \`server\` (ProfileStore is) is rejected from \`[dependencies]\` in a shared
+manifest — \`wally install\` fails with "No packages were found that matched (Shared) ... Are you sure this is
+a Shared dependency?". So it can only be a \`[server-dependencies]\` entry.
+
+## Consequences for this repo
+
+Fixing \`wally.toml\` alone is not enough: \`ServerPackages/\` must be mapped in \`default.project.json\` (e.g.
+\`ServerStorage: { "Packages": { "$path": "ServerPackages" } }\`) and required from \`ServerStorage.Packages\`.
+Until then, a server-only package cannot live under \`ReplicatedStorage.Packages\`.
+
+\`DataSystem\` copes with either wiring: it looks for \`ProfileStore\` under \`ServerStorage.Packages\` **and**
+\`ReplicatedStorage.Packages\`, and if neither exists it warns loudly and runs in-memory (nothing saved) so
+Studio playtests are not blocked by the packaging bug.
+
+## Rule
+
+After editing \`wally.toml\`, prove the install actually happened: grep \`wally.lock\` for the package name and
+check \`Packages/_Index/<owner>_<name>@<version>\` exists. "Downloaded N packages" is not evidence.
+`,
+  "learnings/zoomed-out-view-target-locked-by-mt-01.md": `---
+type: Learning
+title: Zoomed-out view target locked by mt_01
+description: "The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads show"
+tags: [rendering, map, zoomed-out, minimap]
+timestamp: "2026-12-01T22:29:42.575Z"
+---
+
+# Zoomed-out view target locked by mt_01
+
+The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads showing life (vehicles/pedestrians), clearly readable water, plus a 2D minimap that mirrors the per-block colors used in the 3D overview.
+`,
   "memory.md": `---
 okf_version: "0.2"
 ---
@@ -1120,10 +1651,11 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T20:02:57.201Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-02T05:30:53.919Z.
 
 ## Recent Decisions
 
+- [LeonTycoon: plots-first world, ~10% permanent NPC buildings](decisions/leontycoon-plots-first-npc-buildings.md) — Plots-first city with 10% NPC buildings (2026-12-02)
 - [ADR-006: permit gate is a per-business chain](decisions/adr-006-permit-gate-per-business-chain.md) — Locked: business slot N+1 unlocks only after business N posts 3 consecutive profitable real-time days (net settlement, ADR-005) — each busin… (2026-12-01)
 - [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic d… (2026-12-01)
 - [ADR-012: Onboarding starter economics](decisions/adr-012-onboarding-starter-economics.md) — Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/a… (2026-12-01)
@@ -1138,44 +1670,49 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T20
 - [ADR-002: Deterministic offline simulation](decisions/adr-002-deterministic-offline-simulation.md) — City simulation is fully deterministic and seed-replayable; offline time is settled server-authoritatively on rejoin via chunked catch-up ti… (2026-12-01)
 - [Real-time 1:1 time model (ADR-001)](decisions/real-time-1-1-time-model-adr-001.md) — The game clock runs 1:1 with real time: one game day = 24 real hours. Consequences locked into \`docs/adr/0001-time-model-real-time.md\`: the … (2026-12-01)
 - [Multi-game monorepo managed by moonrepo (moon)](decisions/multi-game-monorepo-managed-by-moonrepo-moon.md) — moonrepo (moon 2.6.8) as the monorepo manager: games as sibling projects with per-project moon.yml tasks, affected-graph CI via \`moon ci\`, s… (2026-12-01)
-- [Roblox agent stack chosen around roblox-agent-kit on Windows](decisions/roblox-agent-stack-chosen-agent-kit-windows.md) — Selected **\`roblox-agent-kit\` (JashanMaan28)** as the primary pipeline — the only full kit tested on Windows 11 (41 skills, \`build-game\` pit… (2026-12-01)
 
 ## Active Rules
 
-- [Repo game-build workflow: scaffold → game-spec → build-game](rules/repo-game-build-workflow-scaffold-game-spec-build-game.md) — When starting a new game in this repo: scaffold via \`tools/new-game.ps1 <name>\`, then run the \`game-spec\` skill to convert CONTEXT.md + ADRs… (2026-12-01)
+- [Per-round evidence bundles in design/rounds/](rules/per-round-evidence-bundles-in-design-rounds.md) — Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + … (2026-12-02)
+- [Visual fidelity gates must compare against stored refs](rules/visual-fidelity-gates-must-compare-against.md) — When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in… (2026-12-01)
+- [Use native vision directly for visual QA](rules/use-native-vision-directly-for-visual-qa.md) — Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (… (2026-12-01)
+- [Agent must drive a real playtest before claiming done](rules/agent-must-drive-a-real-playtest-before.md) — For game build turns, a first version is not "done" until the agent has personally started a playtest (Studio MCP \`start_play\`), verified bo… (2026-12-01)
+- [Delegate pure-logic modules to parallel workers, write economy-critical failures inline](rules/delegate-pure-logic-modules-to-parallel.md) — Parallel workers landed BusinessLogic (24 tests) and SettlementLogic (20 tests) green, but the MarketLogic worker died silently mid-run (fil… (2026-12-01)
+- [Repo game-build workflow: scaffold → game-spec → build-game](rules/repo-game-build-workflow-scaffold-game-spec.md) — When starting a new game in this repo: scaffold via \`tools/new-game.ps1 <name>\`, then run the \`game-spec\` skill to convert CONTEXT.md + ADRs… (2026-12-01)
 - [Separate API keys for test vs publish](rules/separate-api-keys-for-test-vs-publish.md) — When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-on… (2026-12-01)
 - [Gates must fail loudly on zero tests](rules/gates-must-fail-loudly-on-zero-tests.md) — A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tes… (2026-12-01)
 
 ## Preferences & Conventions
 
+- [Judge screenshots with native vision — no external vision delegation](preferences/judge-screenshots-with-native-vision.md) — PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the… (2026-12-01)
 - [~10-14 archetypes for v1 (focused scope over faithful)](preferences/archetypes-v1-focused-scope.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains … (2026-12-01)
 
 ## Recent Learnings — development patterns
 
-- [Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio](learnings/market-capture-needs-reach-normalized-demand-open-cloud-uplo.md) — Two verified findings while building LeonTycoon's economy engine: (2026-12-01)
-- [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon-recipe-with-heavy-adr-ove.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADR… (2026-12-01)
-- [Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth](learnings/spec-artifact-doesn-t-exist-yet-adrs-context-md-are-source-o.md) — The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been generated. Until scaffolding happens, \`CONTEXT.md\` (glossary + d… (2026-12-01)
-- [Min-2-business floor for profit-average leaderboard](learnings/min-2-business-floor-for-profit-average-leaderboard.md) — The profit-per-business board divides trailing 7-settlement net by business count; a minimum of 2 businesses qualifies a player, preventing … (2026-12-01)
-- [OrderedDataStore supports negative leaderboard values](learnings/ordereddatastore-supports-negative-leaderboard-values.md) — Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clampi… (2026-12-01)
-- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-01)
-- [New requirements: marketing and cost-optimization features](learnings/marketing-cost-optimization-levers.md) — Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that … (2026-12-01)
-- [ADR-010: operational middle delegation scope locked](learnings/adr-010-operational-middle-delegation-scope-locked.md) — Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency pena… (2026-12-01)
-- [Delegation must stay strictly worse than active play](learnings/delegation-worse-than-active-play.md) — Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain… (2026-12-01)
-- [MT citizen model provides half-specified NPC demand](learnings/mt-citizen-model-npc-demand.md) — The MT research already specifies 5 citizen types with needs × salary bands and a store-choice model (price/quality/prestige/distance) — the… (2026-12-01)
-- [ADR-005: net profit gate at 6am settlement](learnings/adr-005-net-profit-gate-at-6am-settlement.md) — ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-bus… (2026-12-01)
-- [Roblox Open Cloud restrict-by-experience replaced by API Extensions](learnings/open-cloud-restrict-by-experience-gone.md) — The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles und… (2026-12-01)
-- [Offline sim makes delegation a core mechanic](learnings/offline-sim-makes-delegation-a-core-mechanic.md) — With deterministic offline settlement, delegation is not optional flavor — the business must be configurable enough (stock, staff, pricing) … (2026-12-01)
-- [Experience must be published before Open Cloud restriction lists it](learnings/experience-publish-before-open-cloud-limit.md) — When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish… (2026-12-01)
-- [Roblox API key gotchas: name field and unused-key expiry](learnings/roblox-api-key-gotchas.md) — On the Roblox API key form: the *Name* field is required (empty causes 'A unique name is required' on save), and even a 'No Expiration' key … (2026-12-01)
-- [Roblox Open Cloud scope dropdown names vs scope strings](learnings/open-cloud-scope-dropdown-names.md) — In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable b… (2026-12-01)
-- [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-01)
-- [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market +… (2026-12-01)
-- [Deep Red post-mortem lessons](learnings/deep-red-post-mortem-lessons.md) — From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the dev… (2026-12-01)
-- [Monopoly Tycoon core mechanics worth borrowing](learnings/monopoly-tycoon-core-mechanics-worth-borrowing.md) — Key mechanics extracted from the manual: 5 citizen types × 3 salary bands choose stores by price-vs-income, distance, block prestige match, … (2026-12-01)
+- [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
+- [Studio QA surfaces: setTimeOffset and Play-mode camera limits](learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md) — The game exposes a QA interface \`setTimeOffset {value: seconds}\` that shifts the real clock; day phase is 09–17h. Useful for forcing dayligh… (2026-12-02)
+- [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. R… (2026-12-02)
+- [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](learnings/delegate-fan-out-failure-modes-429-stream-caps.md) — Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery: (2026-12-02)
+- [Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas](learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md) — Studio MCP facts for E:\\\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops: (2026-12-02)
+- [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-02)
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` — fillers, block outlines and the V2 streetscape (lane paint, c… (2026-12-02)
+- [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-02)
+- [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADR… (2026-12-02)
+- [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with b… (2026-12-01)
+- [MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon](learnings/mt-visual-fidelity-refs-live-in-docs.md) — Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources i… (2026-12-01)
+- [QA remotes take table args and return {ok, result}](learnings/qa-remotes-take-table-args-and-return-ok-result.md) — The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the n… (2026-12-01)
+- [Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua](learnings/rojo-studio-sync-pitfalls-case.md) — Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — … (2026-12-01)
+- [Studio screenshot black-viewport gotcha](learnings/studio-screenshot-black-viewport-gotcha.md) — Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D… (2026-12-01)
+- [ProfileStore yields forever in Studio without API access](learnings/profilestore-yields-forever-in-studio.md) — When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCa… (2026-12-01)
+- [Rojo plugin needs one manual connect click per Studio session](learnings/rojo-plugin-needs-one-manual-connect.md) — On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port… (2026-12-01)
+- [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom (2026-12-01)
+- [wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install](learnings/wally-ignores-server-and-dev-sections.md) — Symptom (2026-12-01)
+- [Studio MCP pipeline verified end-to-end on LeonTycoon](learnings/studio-mcp-pipeline-verified-end-to-end.md) — The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matc… (2026-12-01)
+- [Roblox Open Cloud upload workflow: Saved vs published versions](learnings/roblox-open-cloud-upload-workflow-saved.md) — Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new ve… (2026-12-01)
 
 ## Architecture
 
-- [File tree](architecture/file-tree.md) — Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail. (2026-12-01)
+- [File tree](architecture/file-tree.md) — Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail. (2026-12-02)
 
 ## Global Patterns
 
@@ -1188,19 +1725,21 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-01T20
 type: System Overview
 title: Overview
 description: What this project contains and its structure.
-timestamp: "2026-12-01T18:58:34.234Z"
+timestamp: "2026-12-01T22:29:42.552Z"
 ---
 
 # Overview
 
-**roblox.game** is a multi-game Roblox monorepo managed by [moon](https://moonrepo.dev) (moon 2.6.8). It currently holds two games — \`games/starter\` and \`games/example-arena\` — sharing one strict-Luau library (\`lib/shared/\`), one pinned toolchain (\`rokit.toml\`: rojo, selene, stylua, luau-lsp, lune, wally), and one per-game quality gate (\`tools/check.cmd <game>\` / \`moon run <game>:check\`). Code lives on disk and syncs into Roblox Studio via Rojo. The current design effort is a **Monopoly-Tycoon-style persistent shared-city tycoon**, with the design interview (\`CONTEXT.md\`) and its locked decisions in \`docs/adr/0001–0012\`.
+**roblox.game** is a multi-game Roblox monorepo managed by [moon](https://moonrepo.dev) (moon 2.6.8). It currently holds three games — \`games/starter\`, \`games/example-arena\`, and \`games/leon-tycoon\` — sharing one strict-Luau library (\`lib/shared/\`), one pinned toolchain (\`rokit.toml\`: rojo, selene, stylua, luau-lsp, lune, wally), and one per-game quality gate (\`tools/check.cmd <game>\` / \`moon run <game>:check\`). Code lives on disk and syncs into Roblox Studio via Rojo.
+
+The current build effort is **LeonTycoon** (\`games/leon-tycoon\`), a Monopoly-Tycoon-style persistent shared-city tycoon: 16 locked decisions in \`docs/adr/0001–0016\` (grill-docs interview in \`CONTEXT.md\`), ground-truth research in \`docs/research/\`, visual fidelity refs in \`docs/reference/visual-refs/monopoly-tycoon/\`. Its M1 core loop (place → staff → settle → ledger) is playable and playtest-verified, with a city life layer (LTY-24: sidewalks, 120 NPC citizens, cars, buses), day/night lighting (LTY-25), V2 streetscape worldgen (LTY-26: lane paint, crosswalks, park trees, street names, docks) and the plots-first world + round-03 aerial pass (plots-first composition per DECISIONS revision 2026-12-01b, per-slab roof dressing, landmark skyline, horizon ring) landed on top; build state is tracked in \`games/leon-tycoon/design/PROGRESS.md\` and \`features.json\` (49 features, 14 done), with visual-fidelity rounds and evidence bundles under \`design/rounds/\`.
 
 Layout:
 
 - \`games/<name>/\` — one game each: \`default.project.json\` (Rojo), \`moon.yml\` (tasks), \`game.json\` (universe/place ids for the one-account Open Cloud setup), \`src/\` (client/server Luau), \`tests/\` (Lune specs), \`design/\`, \`art/refs/\`, \`wally.toml\`.
 - \`lib/shared/\` — Luau modules shared by every game, mounted as ReplicatedStorage.Shared via Rojo \`$path\`.
 - \`tools/\` — the gate and cloud tooling: \`check.cmd\`, \`build.cmd\`, \`cloud.ps1\`, \`new-game.ps1\`, \`test.luau\`, \`rbx_check.py\` / \`rbx_cloud.py\`, vendored \`kit-scripts/\`, luau-lsp \`defs/\`.
-- \`docs/adr/\` — the locked ADR-001…012 set for the city-tycoon design; \`docs/research/\` holds the Monopoly-Tycoon ground-truth research and the agent-stack report; \`CONTEXT.md\` is the grill-docs interview (glossary + open questions).
+- \`docs/adr/\` — the locked ADR-001…016 set for the city-tycoon design; \`docs/research/\` holds the Monopoly-Tycoon ground-truth research and the agent-stack report; \`docs/reference/visual-refs/\` holds the Monopoly Tycoon fidelity screenshot set; \`CONTEXT.md\` is the grill-docs interview (glossary + open questions).
 - \`docs/wiki/\` — this OKF knowledge bundle, the authoritative map of the codebase.
 
 Agent working state lives in \`.pi/todos/\` (ephemeral). \`.env\` holds API keys (never committed or wiki-tracked; excluded via \`.wiki_ignore\`). The wiki is updated on every sync: when structure changes, \`overview.md\` and the \`architecture/file-tree\` concept are regenerated; design decisions land as ADR decision concepts with \`resource:\` links into \`docs/adr/\`.
@@ -1239,7 +1778,39 @@ _Documents, diagrams, and deliverables will be listed here._
 - [docs/roblox-dev/ best-practices doc set](./docs-roblox-dev-best-practices-doc-set.md) - Six-file doc set (~880 lines) in \`E:\\roblox.game\\docs\\roblox-dev\\\` extracting professional Roblox practices with per-practice source citations: README (index +
 - [Monopoly Tycoon city-tycoon research doc](./monopoly-tycoon-city-tycoon-research-doc.md) - \`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex r
 - [Second leaderboard: business count per player](./second-leaderboard-business-count-per-player.md) - Alongside the profit-per-business leaderboard, a second leaderboard ranks players by number of businesses owned (descending). The profit metric itself is still
-- [CONTEXT.md + ADR 0001–0016 design record](./context-md-adr-0001-0016-design-record.md) - The city-tycoon design interview produced a frozen record: \`CONTEXT.md\` (glossary + decision index), \`docs/adr/0001–0016\`, and a research doc. All 16 decisions 
+- [CONTEXT.md + ADR 0001–0016 design record](./context-md-adr-0001-0016-design-record.md) - The city-tycoon design interview produced a frozen record: \`CONTEXT.md\` (glossary + decision index), \`docs/adr/0001–0016\`, and a research doc. All 16 decisions
+- [LeonTycoon game (universe/place wiring)](./leontycoon-game-universe-place-wiring.md) - Live Roblox experience: placeId 130801253090344. Studio session mirrors the repo build: ReplicatedStorage → Shared (lib) + Game (Catalog, ClockLogic, CityLogic,
+- [Monopoly Tycoon visual reference set](./monopoly-tycoon-visual-reference-set.md) - 14 reference screenshots downloaded into \`docs/reference/visual-refs/monopoly-tycoon/\` (naming scheme \`mt_NN_source_description.ext\`, e.g. \`mt_01_myabandonware_
+- [Live LeonTycoon progress page](./live-leontycoon-progress-page.md) - A live progress page tracking the 9/10-per-requirement campaign (features.json scoring, round status, fidelity vs mt_01..mt_14 refs) is served to the user's bro
+`,
+  "pages/artifacts/leontycoon-game-universe-place-wiring.md": `---
+type: Artifact
+title: LeonTycoon game (universe/place wiring)
+description: "Live Roblox experience: placeId 130801253090344. Studio session mirrors the repo build (ReplicatedStorage → Shared + Game systems + Packages + Client); M1 core loop playtest-verified in-engine."
+tags: [leon-tycoon]
+timestamp: "2026-12-01T22:29:42.552Z"
+resource: games/leon-tycoon/game.json
+---
+
+# LeonTycoon game (universe/place wiring)
+
+Live Roblox experience: placeId 130801253090344 (universe/place ids in \`games/leon-tycoon/game.json\`). The Studio session mirrors the repo build via Rojo: ReplicatedStorage → Shared (lib) + Game (Catalog, ClockLogic, CityLogic, MarketLogic, BusinessLogic, SettlementLogic, CitySystem, BuildingsSystem, CityLife, …) + Packages (wally) + Client.
+
+Status (2026-12-01, evening): server spine (7 systems in boot order), runtime world generation (2,373 parts — 48 blocks / 2,352 slabs / roads / canal / bridges / plaza), v1 UI (HUD + My Business panel) and the M1 core loop **verified in a live Studio playtest** (settlement streak 7,800 → 7,900 → 8,000, spec fixture bit-exact); an independent vision judge accepted the city blockout 6/6. 119 headless specs green.
+
+Pending: cloud publish of the running build (blocked by the Studio edit lock), "Studio Access to API Services" for real DataStore sessions (in-memory fallback active), M2 progression, M3 content/FTUE.
+`,
+  "pages/artifacts/live-leontycoon-progress-page.md": `---
+type: Artifact
+title: Live LeonTycoon progress page
+description: A live progress page tracking the 9/10-per-requirement campaign (features.json scoring, round status, fidelity vs mt_01..mt_14 refs) is served to the user's bro
+tags: [leon-tycoon, progress]
+timestamp: "2026-12-02T05:30:53.898Z"
+---
+
+# Live LeonTycoon progress page
+
+A live progress page tracking the 9/10-per-requirement campaign (features.json scoring, round status, fidelity vs mt_01..mt_14 refs) is served to the user's browser and updated as work evolves. Wave V = 7 parallel builders with disjoint file ownership over scaffolded stubs.
 `,
   "pages/artifacts/monopoly-tycoon-city-tycoon-research-doc.md": `---
 type: Artifact
@@ -1253,6 +1824,19 @@ timestamp: "2026-12-01T17:53:45.495Z"
 # Monopoly Tycoon city-tycoon research doc
 
 \`docs/research/monopoly-tycoon-city-tycoon-research.md\` compiles ground-truth Monopoly Tycoon (2001) mechanics from the manual/GameFAQs guides, IGN/GameVortex reviews, the RPS 'Making of' post-mortem, and a requirement→mechanic mapping from the LeonTycoon docs. Serves as the reference for the city-tycoon design work; the grill-docs interview (\`CONTEXT.md\`) has since locked 12 ADRs against it (real-time clock, deterministic offline settlement, shared city, hybrid slab acquisition, net-profit gate, permit chain, streak/decline/insolvency, NPC-only demand, pooled demand + cosmetic citizens, operational levers, focused catalog, starting conditions) — see the ADR-001…012 decision concepts.
+`,
+  "pages/artifacts/monopoly-tycoon-visual-reference-set.md": `---
+type: Artifact
+title: Monopoly Tycoon visual reference set
+description: 14 reference screenshots downloaded into \`docs/reference/visual-refs/monopoly-tycoon/\` (naming scheme \`mt_NN_source_description.ext\`, e.g. \`mt_01_myabandonware_
+tags: [visual-refs, docs, monopoly-tycoon]
+resource: docs/reference/visual-refs/monopoly-tycoon/README.md
+timestamp: "2026-12-01T22:29:42.552Z"
+---
+
+# Monopoly Tycoon visual reference set
+
+14 reference screenshots downloaded into \`docs/reference/visual-refs/monopoly-tycoon/\` (naming scheme \`mt_NN_source_description.ext\`, e.g. \`mt_01_myabandonware_5.webp\`). These are the canonical visual bar for city block, street-life, zoomed-out, and 2D-minimap fidelity.
 `,
   "pages/artifacts/roblox-agent-stack-research-report.md": `---
 type: Artifact
@@ -1382,14 +1966,17 @@ _Concrete named things will be listed here._
   "pages/entities/leontycoon-spec-revision-1.md": `---
 type: Entity
 title: LeonTycoon spec revision 1
-description: "Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4, v"
+description: "Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4), DECISIONS.md (ADR→spec mapping + overrides). Build under way: M1 core loop playable and playtest-verified."
 tags: [leon-tycoon, spec]
-timestamp: "2026-12-01T19:15:27.720Z"
+timestamp: "2026-12-01T22:29:42.552Z"
+resource: games/leon-tycoon/design/features.json
 ---
 
 # LeonTycoon spec revision 1
 
-Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4, validated 0 warnings), DECISIONS.md (ADR→spec mapping + overrides). Awaiting user sign-off on three questions: economy defaults, 7 cosmetic products (79–299 R$), and launch (49) vs MVP (34) scope.
+Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4, validated 0 warnings), DECISIONS.md (ADR→spec mapping + overrides).
+
+Build status (2026-12-02): the M1 core loop (place → staff → settle → ledger) is **playable and verified in a live Studio playtest** — 14 of 49 features done in features.json, a build log in \`games/leon-tycoon/design/PROGRESS.md\`, and DECISIONS.md carries its first revision (2026-12-01b: plots-first world with ~10% NPC ambience buildings — see \`decisions/leontycoon-plots-first-npc-buildings\`). Landed on top of M1: city life layer (sidewalks, NPC citizens, cars, buses — LTY-24), day/night lighting (LTY-25) and the V2 streetscape worldgen (LTY-26). Next milestones: M2 progression (permits UI, auctions, campaigns, leaderboards), M3 content/juice/FTUE, M4 monetization and launch readiness.
 `,
   "pages/index.md": `# Pages
 
@@ -1408,6 +1995,9 @@ Knowledge graph: concepts, entities, and artifacts that make up this project.
 - [ADR-013: Cosmetics-only monetization](./entities/adr-013-cosmetics-only-monetization.md) — Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitl
 - [CONTEXT.md + ADR 0001–0016 design record](./artifacts/context-md-adr-0001-0016-design-record.md) — The city-tycoon design interview produced a frozen record: \`CONTEXT.md\` (glossary + decision index), \`docs/adr/0001–0016\`, and a research doc. All 16 decisions
 - [LeonTycoon spec revision 1](./entities/leontycoon-spec-revision-1.md) — Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4, v
+- [LeonTycoon game (universe/place wiring)](./artifacts/leontycoon-game-universe-place-wiring.md) — Live Roblox experience: placeId 130801253090344. Studio session mirrors the repo build: ReplicatedStorage → Shared (lib) + Game (Catalog, ClockLogic, CityLogic,
+- [Monopoly Tycoon visual reference set](./artifacts/monopoly-tycoon-visual-reference-set.md) — 14 reference screenshots downloaded into \`docs/reference/visual-refs/monopoly-tycoon/\` (naming scheme \`mt_NN_source_description.ext\`, e.g. \`mt_01_myabandonware_
+- [Live LeonTycoon progress page](./artifacts/live-leontycoon-progress-page.md) — A live progress page tracking the 9/10-per-requirement campaign (features.json scoring, round status, fidelity vs mt_01..mt_14 refs) is served to the user's bro
 `,
   "pages/TEMPLATES.md": `---
 type: Concept
@@ -1496,6 +2086,43 @@ Recommendation is option B: ~10-14 archetypes covering day/night + commodity div
   "preferences/index.md": `# Preferences
 
 - [~10-14 archetypes for v1 (focused scope over faithful)](./archetypes-v1-focused-scope.md) - Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark
+- [Judge screenshots with native vision — no external vision delegation](./judge-screenshots-with-native-vision-no-external-vision-dele.md) - PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context
+`,
+  "preferences/judge-screenshots-with-native-vision.md": `---
+type: Preference
+title: Judge screenshots with native vision — no external vision delegation
+description: "PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context"
+tags: [vision, playtest, workflow]
+timestamp: "2026-12-01T21:31:26.009Z"
+---
+
+# Judge screenshots with native vision — no external vision delegation
+
+PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context. Judge game screenshots, playtest captures, and visual QA with your own eyes — do NOT delegate visual judgment to external vision tools (zai analyze_image, vision-agent re-dispatch) unless the image truly failed to arrive. The "fresh eyes" evidence rule is still satisfied when the judge is a separate subagent building a DIFFERENT feature, or when the user asks for extra rigor — but the default is: look yourself, state what you see, verdict inline.
+`,
+  "rules/agent-must-drive-a-real-playtest-before.md": `---
+type: Rule
+title: Agent must drive a real playtest before claiming done
+description: For game build turns, a first version is not "done" until the agent has personally started a playtest (Studio MCP \`start_play\`), verified boot logs, walked gene
+tags: [testing, workflow, acceptance-criteria]
+timestamp: "2026-12-01T21:13:35.016Z"
+---
+
+# Agent must drive a real playtest before claiming done
+
+For game build turns, a first version is not "done" until the agent has personally started a playtest (Studio MCP \`start_play\`), verified boot logs, walked generated content, and checked acceptance criteria. User explicitly requires this gate — never report completion from tests alone.
+`,
+  "rules/delegate-pure-logic-modules-to-parallel.md": `---
+type: Rule
+title: Delegate pure-logic modules to parallel workers, write economy-critical failures inline
+description: Parallel workers landed BusinessLogic (24 tests) and SettlementLogic (20 tests) green, but the MarketLogic worker died silently mid-run (files never materialize
+tags: [workflow, parallel-workers]
+timestamp: "2026-12-01T20:03:22.645Z"
+---
+
+# Delegate pure-logic modules to parallel workers, write economy-critical failures inline
+
+Parallel workers landed BusinessLogic (24 tests) and SettlementLogic (20 tests) green, but the MarketLogic worker died silently mid-run (files never materialized). For the highest-stakes module, the assistant rewrote it inline rather than re-rolling — do not retry flaky worker runs for core logic; verify worker output actually materialized and write critical modules by hand.
 `,
   "rules/gates-must-fail-loudly-on-zero-tests.md": `---
 type: Rule
@@ -1514,8 +2141,25 @@ A silent 0-tests-passed gate run is worse than a red gate — it proves nothing.
 - [Gates must fail loudly on zero tests](./gates-must-fail-loudly-on-zero-tests.md) - A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the \`l
 - [Separate API keys for test vs publish](./separate-api-keys-for-test-vs-publish.md) - When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-pl
 - [Repo game-build workflow: scaffold → game-spec → build-game](./repo-game-build-workflow-scaffold-game-spec-build-game.md) - When starting a new game in this repo: scaffold via \`tools/new-game.ps1 <name>\`, then run the \`game-spec\` skill to convert CONTEXT.md + ADRs into \`design/GAME_S
+- [Delegate pure-logic modules to parallel workers, write economy-critical failures inline](./delegate-pure-logic-modules-to-parallel-workers-write-econom.md) - Parallel workers landed BusinessLogic (24 tests) and SettlementLogic (20 tests) green, but the MarketLogic worker died silently mid-run (files never materialize
+- [Agent must drive a real playtest before claiming done](./agent-must-drive-a-real-playtest-before-claiming-done.md) - For game build turns, a first version is not "done" until the agent has personally started a playtest (Studio MCP \`start_play\`), verified boot logs, walked gene
+- [Use native vision directly for visual QA](./use-native-vision-directly-for-visual-qa.md) - Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (one refused the atta
+- [Visual fidelity gates must compare against stored refs](./visual-fidelity-gates-must-compare-against.md) - When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in \`docs/reference/vis
+- [Per-round evidence bundles in design/rounds/](./per-round-evidence-bundles-in-design-rounds.md) - Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + Studio console) into
 `,
-  "rules/repo-game-build-workflow-scaffold-game-spec-build-game.md": `---
+  "rules/per-round-evidence-bundles-in-design-rounds.md": `---
+type: Rule
+title: Per-round evidence bundles in design/rounds/
+description: Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + Studio console) into
+tags: [process, evidence, leon-tycoon]
+timestamp: "2026-12-02T05:30:53.889Z"
+---
+
+# Per-round evidence bundles in design/rounds/
+
+Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + Studio console) into \`games/leon-tycoon/design/rounds/round-NN/\`, linked from the live progress page. User requested this explicitly for visual/data/log traceability across rounds.
+`,
+  "rules/repo-game-build-workflow-scaffold-game-spec.md": `---
 type: Rule
 title: "Repo game-build workflow: scaffold → game-spec → build-game"
 description: "When starting a new game in this repo: scaffold via \`tools/new-game.ps1 <name>\`, then run the \`game-spec\` skill to convert CONTEXT.md + ADRs into \`design/GAME_S"
@@ -1541,6 +2185,30 @@ timestamp: "2026-12-01T17:59:17.868Z"
 
 When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-places:write\`) for live shipping. Never reuse the CI/test key for production publishes.
 `,
+  "rules/use-native-vision-directly-for-visual-qa.md": `---
+type: Rule
+title: Use native vision directly for visual QA
+description: Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (one refused the atta
+tags: [preference, visual-qa]
+timestamp: "2026-12-01T21:47:28.953Z"
+---
+
+# Use native vision directly for visual QA
+
+Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (one refused the attachment entirely). User stated this explicitly after the external judging detour.
+`,
+  "rules/visual-fidelity-gates-must-compare-against.md": `---
+type: Rule
+title: Visual fidelity gates must compare against stored refs
+description: When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in \`docs/reference/vis
+tags: [testing, visual, e2e]
+timestamp: "2026-12-01T22:29:42.562Z"
+---
+
+# Visual fidelity gates must compare against stored refs
+
+When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in \`docs/reference/visual-refs/\` rather than against descriptions. Evidence: user explicitly required high-fidelity testing against the Monopoly Tycoon reference set and added zoomed-out/2D refs mid-turn.
+`,
 };
 var WIKI_PAGES = [
     { path: "index.md", label: "Project Knowledge Wiki", group: "" },
@@ -1559,6 +2227,7 @@ var WIKI_PAGES = [
     { path: "decisions/adr-011-focused-v1-archetype-catalog-config-driven.md", label: "ADR-011: focused v1 archetype catalog, config-driven", group: "Decisions" },
     { path: "decisions/adr-012-onboarding-starter-economics.md", label: "ADR-012: Onboarding starter economics", group: "Decisions" },
     { path: "decisions/index.md", label: "Decisions", group: "Decisions" },
+    { path: "decisions/leontycoon-plots-first-npc-buildings.md", label: "LeonTycoon: plots-first world, ~10% permanent NPC buildings", group: "Decisions" },
     { path: "decisions/monetization-direction-for-v1-cosmetics-only.md", label: "Monetization direction for v1: cosmetics-only", group: "Decisions" },
     { path: "decisions/multi-game-monorepo-managed-by-moonrepo-moon.md", label: "Multi-game monorepo managed by moonrepo (moon)", group: "Decisions" },
     { path: "decisions/per-player-persistent-city-for-v1-pending-lock.md", label: "Per-player persistent city for v1 (pending lock)", group: "Decisions" },
@@ -1566,44 +2235,70 @@ var WIKI_PAGES = [
     { path: "decisions/roblox-agent-stack-chosen-agent-kit-windows.md", label: "Roblox agent stack chosen around roblox-agent-kit on Windows", group: "Decisions" },
     { path: "learnings/adr-005-net-profit-gate-at-6am-settlement.md", label: "ADR-005: net profit gate at 6am settlement", group: "Learnings" },
     { path: "learnings/adr-010-operational-middle-delegation-scope-locked.md", label: "ADR-010: operational middle delegation scope locked", group: "Learnings" },
+    { path: "learnings/building-placement-registers-state-before-visuals.md", label: "Building placement registers state before visuals", group: "Learnings" },
     { path: "learnings/day-night-cycle-rules-out-lighting-bakes.md", label: "Day/night cycle is a gameplay signal, ruling out static lighting bakes", group: "Learnings" },
     { path: "learnings/deep-red-post-mortem-lessons.md", label: "Deep Red post-mortem lessons", group: "Learnings" },
+    { path: "learnings/delegate-fan-out-failure-modes-429-stream-caps.md", label: "Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports", group: "Learnings" },
     { path: "learnings/delegation-worse-than-active-play.md", label: "Delegation must stay strictly worse than active play", group: "Learnings" },
+    { path: "learnings/distance-decay-must-attenuate-reachable.md", label: "Distance decay must attenuate reachable demand, not just relative capture weights", group: "Learnings" },
     { path: "learnings/experience-publish-before-open-cloud-limit.md", label: "Experience must be published before Open Cloud restriction lists it", group: "Learnings" },
+    { path: "learnings/fillers-and-block-outlines-worldgenplan.md", label: "Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase", group: "Learnings" },
     { path: "learnings/glm-5-3-flash-agent-profile-roblox-tooling.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
     { path: "learnings/internal-acceleratable-clock-for-testing.md", label: "Internal acceleratable clock for testing", group: "Learnings" },
     { path: "learnings/index.md", label: "Learnings", group: "Learnings" },
     { path: "learnings/leontycoon-architecture-transfers-to-luau-lune.md", label: "LeonTycoon architecture transfers to Luau/Lune", group: "Learnings" },
-    { path: "learnings/leontycoon-scaffold-maps-to-tycoon-recipe-with-heavy-adr-ove.md", label: "LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides", group: "Learnings" },
+    { path: "learnings/leontycoon-campaign-baseline.md", label: "LeonTycoon campaign baseline", group: "Learnings" },
+    { path: "learnings/leontycoon-scaffold-maps-to-tycoon.md", label: "LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides", group: "Learnings" },
+    { path: "learnings/luau-lsp-joins-rojo-sourcemap-paths.md", label: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute", group: "Learnings" },
     { path: "learnings/lune-require-luau-load-gotchas.md", label: "Lune require + luau.load gotchas", group: "Learnings" },
-    { path: "learnings/market-capture-needs-reach-normalized-demand-open-cloud-uplo.md", label: "Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio", group: "Learnings" },
-    { path: "learnings/min-2-business-floor-for-profit-average-leaderboard.md", label: "Min-2-business floor for profit-average leaderboard", group: "Learnings" },
+    { path: "learnings/market-capture-needs-reach-normalized.md", label: "Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio", group: "Learnings" },
+    { path: "learnings/min-2-business-floor-for-profit-average.md", label: "Min-2-business floor for profit-average leaderboard", group: "Learnings" },
     { path: "learnings/studio-ships-studiomcp-exe-not-mcp-bat.md", label: "Modern Roblox Studio ships StudioMCP.exe, not mcp.bat", group: "Learnings" },
     { path: "learnings/monopoly-tycoon-core-mechanics-worth-borrowing.md", label: "Monopoly Tycoon core mechanics worth borrowing", group: "Learnings" },
     { path: "learnings/monorepo-wiring-gotchas-lune-rokit.md", label: "Monorepo wiring gotchas: Lune require, moon v2 schema, Rokit walk-up, Rojo parent paths", group: "Learnings" },
     { path: "learnings/moon-v2-schema-changes-from-v1.md", label: "moon v2 schema changes from v1", group: "Learnings" },
     { path: "learnings/mt-citizen-model-npc-demand.md", label: "MT citizen model provides half-specified NPC demand", group: "Learnings" },
+    { path: "learnings/mt-visual-fidelity-refs-live-in-docs.md", label: "MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon", group: "Learnings" },
     { path: "learnings/marketing-cost-optimization-levers.md", label: "New requirements: marketing and cost-optimization features", group: "Learnings" },
     { path: "learnings/offline-sim-makes-delegation-a-core-mechanic.md", label: "Offline sim makes delegation a core mechanic", group: "Learnings" },
-    { path: "learnings/ordereddatastore-supports-negative-leaderboard-values.md", label: "OrderedDataStore supports negative leaderboard values", group: "Learnings" },
+    { path: "learnings/ordereddatastore-supports-negative.md", label: "OrderedDataStore supports negative leaderboard values", group: "Learnings" },
+    { path: "learnings/profilestore-yields-forever-in-studio.md", label: "ProfileStore yields forever in Studio without API access", group: "Learnings" },
+    { path: "learnings/qa-remotes-take-table-args-and-return-ok-result.md", label: "QA remotes take table args and return {ok, result}", group: "Learnings" },
     { path: "learnings/repos-md-is-a-url-index-not-a-practices-doc.md", label: "repos.md is a URL index, not a practices doc", group: "Learnings" },
     { path: "learnings/roblox-api-key-gotchas.md", label: "Roblox API key gotchas: name field and unused-key expiry", group: "Learnings" },
     { path: "learnings/open-cloud-restrict-by-experience-gone.md", label: "Roblox Open Cloud restrict-by-experience replaced by API Extensions", group: "Learnings" },
     { path: "learnings/open-cloud-scope-dropdown-names.md", label: "Roblox Open Cloud scope dropdown names vs scope strings", group: "Learnings" },
+    { path: "learnings/roblox-open-cloud-upload-workflow-saved.md", label: "Roblox Open Cloud upload workflow: Saved vs published versions", group: "Learnings" },
     { path: "learnings/rojo-7-7-1-doesn-t-support-optional.md", label: "Rojo 7.7.1 doesn't support $optional", group: "Learnings" },
+    { path: "learnings/rojo-mapping-must-include-src-shared.md", label: "Rojo mapping must include src/shared; worker modules need it mounted", group: "Learnings" },
     { path: "learnings/rojo-plugin-install-fails-before-studio-first-run.md", label: "Rojo plugin install fails before Studio first run", group: "Learnings" },
+    { path: "learnings/rojo-plugin-needs-one-manual-connect.md", label: "Rojo plugin needs one manual connect click per Studio session", group: "Learnings" },
+    { path: "learnings/rojo-studio-sync-pitfalls-case.md", label: "Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua", group: "Learnings" },
     { path: "learnings/rokit-add-has-no-non-interactive-trust-prompt.md", label: "rokit add has no non-interactive trust prompt", group: "Learnings" },
     { path: "learnings/rokit-trust-prompts-cannot-be-automated.md", label: "Rokit trust prompts cannot be automated", group: "Learnings" },
     { path: "learnings/selene-exclusion-unreliable-for-defs.md", label: "selene exclusion machinery is unreliable for defs files", group: "Learnings" },
     { path: "learnings/slime-tycoon-forge-malware-bait.md", label: "slime-tycoon-forge repo is malware bait, not a Roblox engine", group: "Learnings" },
-    { path: "learnings/spec-artifact-doesn-t-exist-yet-adrs-context-md-are-source-o.md", label: "Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth", group: "Learnings" },
+    { path: "learnings/spec-artifact-doesn-t-exist-yet-adrs.md", label: "Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth", group: "Learnings" },
+    { path: "learnings/specs-are-linted-not-type-checked.md", label: "Specs are linted not type-checked; selene fails on module-name type annotations", group: "Learnings" },
+    { path: "learnings/studio-black-screenshots-minimized-occluded-window.md", label: "Studio black screenshots = minimized/occluded window", group: "Learnings" },
+    { path: "learnings/studio-edit-lock-blocks-place-uploads.md", label: "Studio edit lock blocks place uploads with 'Server is busy'", group: "Learnings" },
+    { path: "learnings/studio-mcp-pipeline-verified-end-to-end.md", label: "Studio MCP pipeline verified end-to-end on LeonTycoon", group: "Learnings" },
+    { path: "learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md", label: "Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas", group: "Learnings" },
+    { path: "learnings/studio-open-session-blocks-saved-place.md", label: "Studio open session blocks Saved-place uploads via Open Cloud", group: "Learnings" },
+    { path: "learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md", label: "Studio QA surfaces: setTimeOffset and Play-mode camera limits", group: "Learnings" },
+    { path: "learnings/studio-screenshot-black-viewport-gotcha.md", label: "Studio screenshot black-viewport gotcha", group: "Learnings" },
     { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
+    { path: "learnings/wally-ignores-server-and-dev-sections.md", label: "wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install", group: "Learnings" },
+    { path: "learnings/zoomed-out-view-target-locked-by-mt-01.md", label: "Zoomed-out view target locked by mt_01", group: "Learnings" },
     { path: "pages/TEMPLATES.md", label: "Page Templates", group: "Pages" },
     { path: "pages/index.md", label: "Pages", group: "Pages" },
     { path: "pages/artifacts/index.md", label: "Artifacts", group: "Pages / Artifacts" },
     { path: "pages/artifacts/context-md-adr-0001-0016-design-record.md", label: "CONTEXT.md + ADR 0001–0016 design record", group: "Pages / Artifacts" },
     { path: "pages/artifacts/docs-roblox-dev-best-practices-doc-set.md", label: "docs/roblox-dev/ best-practices doc set", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/leontycoon-game-universe-place-wiring.md", label: "LeonTycoon game (universe/place wiring)", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/live-leontycoon-progress-page.md", label: "Live LeonTycoon progress page", group: "Pages / Artifacts" },
     { path: "pages/artifacts/monopoly-tycoon-city-tycoon-research-doc.md", label: "Monopoly Tycoon city-tycoon research doc", group: "Pages / Artifacts" },
+    { path: "pages/artifacts/monopoly-tycoon-visual-reference-set.md", label: "Monopoly Tycoon visual reference set", group: "Pages / Artifacts" },
     { path: "pages/artifacts/roblox-agent-stack-research-report.md", label: "Roblox Agent Stack Research Report", group: "Pages / Artifacts" },
     { path: "pages/artifacts/roblox-dev-best-practices-doc-set.md", label: "Roblox Dev Best-Practices Doc Set", group: "Pages / Artifacts" },
     { path: "pages/artifacts/second-leaderboard-business-count-per-player.md", label: "Second leaderboard: business count per player", group: "Pages / Artifacts" },
@@ -1614,11 +2309,17 @@ var WIKI_PAGES = [
     { path: "pages/entities/index.md", label: "Entities", group: "Pages / Entities" },
     { path: "pages/entities/leontycoon-spec-revision-1.md", label: "LeonTycoon spec revision 1", group: "Pages / Entities" },
     { path: "preferences/archetypes-v1-focused-scope.md", label: "~10-14 archetypes for v1 (focused scope over faithful)", group: "Preferences" },
+    { path: "preferences/judge-screenshots-with-native-vision.md", label: "Judge screenshots with native vision — no external vision delegation", group: "Preferences" },
     { path: "preferences/index.md", label: "Preferences", group: "Preferences" },
+    { path: "rules/agent-must-drive-a-real-playtest-before.md", label: "Agent must drive a real playtest before claiming done", group: "Rules" },
+    { path: "rules/delegate-pure-logic-modules-to-parallel.md", label: "Delegate pure-logic modules to parallel workers, write economy-critical failures inline", group: "Rules" },
     { path: "rules/gates-must-fail-loudly-on-zero-tests.md", label: "Gates must fail loudly on zero tests", group: "Rules" },
-    { path: "rules/repo-game-build-workflow-scaffold-game-spec-build-game.md", label: "Repo game-build workflow: scaffold → game-spec → build-game", group: "Rules" },
+    { path: "rules/per-round-evidence-bundles-in-design-rounds.md", label: "Per-round evidence bundles in design/rounds/", group: "Rules" },
+    { path: "rules/repo-game-build-workflow-scaffold-game-spec.md", label: "Repo game-build workflow: scaffold → game-spec → build-game", group: "Rules" },
     { path: "rules/index.md", label: "Rules", group: "Rules" },
-    { path: "rules/separate-api-keys-for-test-vs-publish.md", label: "Separate API keys for test vs publish", group: "Rules" }
+    { path: "rules/separate-api-keys-for-test-vs-publish.md", label: "Separate API keys for test vs publish", group: "Rules" },
+    { path: "rules/use-native-vision-directly-for-visual-qa.md", label: "Use native vision directly for visual QA", group: "Rules" },
+    { path: "rules/visual-fidelity-gates-must-compare-against.md", label: "Visual fidelity gates must compare against stored refs", group: "Rules" }
 ];
 (function(){
 var a=document.getElementById("hljs-light"),d=document.getElementById("hljs-dark"),t=document.getElementById("themeToggle"),i=document.getElementById("themeIcon");

@@ -36,7 +36,7 @@
 <div class="sub">Goal: every <code>design/features.json</code> requirement ≥ 9/10 · street-level &amp; zoomed-out screenshots beat Monopoly&nbsp;Tycoon refs (<code>mt_01..mt_14</code>) at ≥ 90% fidelity · builder/critic loop with blind A/B</div>
 
 <div class="grid">
-  <div class="card"><div class="k">Requirements done</div><div class="v">11 <small>/ 49</small></div><div class="bar"><i style="width:22%"></i></div></div>
+  <div class="card"><div class="k">Requirements done</div><div class="v">11 <small>/ 49 + 7 rebuilt vs round-01 rejects</small></div><div class="bar"><i style="width:30%"></i></div></div>
   <div class="card"><div class="k">Requirements ≥ 9/10 (critic-scored)</div><div class="v">— <small>scoring starts round 01</small></div></div>
   <div class="card"><div class="k">Visual fidelity (critic, blind)</div><div class="v class=fidelity>~18%</div><div class="note">round-00 baseline estimate — formal blind A/B starts round 01</div></div>
   <div class="card"><div class="k">Gate</div><div class="v" style="color:var(--green)">GREEN</div><div class="note">145 specs · 0 failed</div></div>
@@ -46,8 +46,10 @@
 <table>
   <tr><th>Wave</th><th>Scope</th><th>Status</th></tr>
   <tr><td><b>Round 00</b></td><td>Baseline evidence: shots + state + logs before any change</td><td><span class="chip done">DONE</span></td></tr>
-  <tr><td><b>Wave V</b></td><td>Visual fidelity core — 7 parallel builders: V1 building kit (LTY-23), V2 streetscape+park+filler variety, V3 city life ≤400 people/≤120 cars (LTY-24/ADR-009), V4 lighting+day/night (CORE-07/LTY-25), V5 districts+ownership outlines (LTY-26), V6 plaza dressing (LTY-20 world), V7 QA/analytics/audio (CORE-05/10/11)</td><td><span class="chip run">BUILDING</span></td></tr>
-  <tr><td>Critic R1</td><td>Studio playtest · street+zoom shots · blind A/B vs refs · scores V1..V7 + fidelity %</td><td><span class="chip todo">QUEUED</span></td></tr>
+  <tr><td><b>Wave V</b></td><td>Visual fidelity core — 7 builders landed, 145→200 specs</td><td><span class="chip done">DONE R1</span></td></tr>
+  <tr><td>Critic R1</td><td>Blind A/B verdict: <b>0/7 accept</b> — street 26%, aerial 55%. Lighting rig crash, plaza stub never built, blank-wall facades, invisible crowds, checkerboard aerial, park-placement bug found</td><td><span class="chip fail">0/7 · REJECTED</span></td></tr>
+  <tr><td><b>Wave V round 2</b></td><td>7 fix builders: lighting rig + live QA-offset sun, plaza 151 props, plots-first world (~90% plots / ~10% ambience shops w/ named fascias, 5 landmark towers), MT road ownership carpets, street-facing facades + blade signs, avenue traffic ≥60% + offset-aware crowds, park-placement guard. 200→223 specs, committed <code>round-02</code></td><td><span class="chip done">DONE R2</span></td></tr>
+  <tr><td>Critic R2</td><td>Re-judging all 7 + blind A/B + fidelity %</td><td><span class="chip run">RUNNING NOW</span></td></tr>
   <tr><td><b>Wave UI</b></td><td>CORE-08 shell, LTY-10 HUD, LTY-09 manage panel, City Map, Auction board, CORE-09 input</td><td><span class="chip todo">QUEUED</span></td></tr>
   <tr><td><b>Wave M2</b></td><td>LTY-11..22 progression: permits, decay, insolvency, rent, auctions, offline, campaigns, upgrades, leaderboards, advisor, hardening</td><td><span class="chip todo">QUEUED</span></td></tr>
   <tr><td><b>Wave M3</b></td><td>LTY-27..30: FTUE, juice, cosmetics, mobile/perf</td><td><span class="chip todo">QUEUED</span></td></tr>
@@ -56,6 +58,25 @@
 </table>
 
 <h2>Round log</h2>
+
+<div class="round">
+  <h3>Round 01 — first critic verdict <span class="when">2026-12-02 04:20</span></h3>
+  <ul>
+    <li><b>0/7 ACCEPT · street fidelity ≈26% · aerial ≈55%</b> — all 5 blind A/B pairs lost to the Monopoly Tycoon refs</li>
+    <li>Critical findings: LightingSystem crashed at boot reading a security-gated property (no lighting existed in-engine at all); PlazaSystem was still the placeholder stub (builder run had silently no-op'd); shopfronts faced away from streets; crowds invisible (best frame: 3 peds, 0 moving cars); aerial read as a two-tone checkerboard (blind judge: "90% monotony")</li>
+    <li><b>Integrity bug found &amp; fixed:</b> businesses could be placed inside the protected park — now refused at validatePlace + Slab.grant</li>
+    <li>Evidence: <code>design/rounds/round-01/</code> (13 shots, 5 blind pairs + key, console logs, scores)</li>
+  </ul>
+</div>
+
+<div class="round">
+  <h3>Round 02 — fix wave <span class="when">2026-12-02 05:30</span></h3>
+  <ul>
+    <li>All 7 pieces rebuilt: lighting rig (sun follows Clock.set in ≤4s), plaza (151 props), plots-first worldgen + MT road carpets + landmark towers, street-facing facades w/ readable signs, avenue traffic loops, park guard, QA evidence commands</li>
+    <li>Provider rate-limits killed 6 of 7 parallel fix builders mid-flight — recovered: 2 finished from partial state, 5 re-run sequentially, 2 finished inline by the orchestrator (label pass-through, city-life avenue/offset work)</li>
+    <li>Gate: GREEN, 223 specs (was 145 at baseline). Committed.</li>
+  </ul>
+</div>
 
 <div class="round">
   <h3>Round 00 — baseline captured <span class="when">2026-12-01 22:50</span></h3>

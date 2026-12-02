@@ -867,20 +867,32 @@ local function supervise(): ()
 	local demand = demandSnapshot()
 	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase)
 	local cars = LifePlan.carPool(LifePlan.PEAK_CARS_DAY, demand.phase)
-	local stable = demand.phase == phase
+	local phaseChanged = demand.phase ~= phase
+	local stable = not phaseChanged
 		and demand.shops == lastShops
 		and math.abs(people - pedCount) < POOL_HYSTERESIS
 		and math.abs(cars - carCount) < POOL_HYSTERESIS
 	if stable then
 		return
 	end
-	if os.clock() - lastRebuildAt < REBUILD_MIN_SECONDS then
+	-- A real phase change (QA Clock.set flipping day/night) restages IMMEDIATELY — the round-02
+	-- critic watched 22:00 keep a full daytime crowd because this rate limit starved the rebuild.
+	if not phaseChanged and os.clock() - lastRebuildAt < REBUILD_MIN_SECONDS then
 		return
 	end
 
+	local prevPhase = phase
+	local prevPeople = pedCount
+	local prevCars = carCount
 	rebuildPool(demand)
 	lastRebuildAt = os.clock()
 	sendRoster(nil)
+	if phaseChanged then
+		print(
+			`[CityLife] phase {prevPhase}->{demand.phase}: people {prevPeople}->{pedCount}, `
+				.. `cars {prevCars}->{carCount}`
+		)
+	end
 end
 
 --- Workspace.City when WorldGen has run, otherwise Workspace itself (a life layer without a
