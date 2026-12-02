@@ -1,102 +1,194 @@
 --!strict
 -- src/server/systems/CityLife.luau
--- Engine half of the living-city layer: builds the sidewalk ledges, the walking citizens and the
--- traffic, then drives all of them from ONE 10 Hz task.spawn loop.
+-- Engine half of the living-city layer: builds the sidewalk ledges, the walking citizens, the
+-- traffic and the buses, then drives all of them from ONE 10 Hz task.spawn loop.
 --
--- Split of work: LifePlan (shared, pure) decides WHAT exists, WHERE it walks and how fast; this
--- module only creates Instances and moves them. Nothing here is random or player-driven, so
--- every server shows the same city and a re-init is a no-op.
+-- Split of work: LifePlan (shared, pure) decides WHAT exists, WHERE it walks, HOW MANY actors a
+-- phase/demand combination gets, and how a batch of transforms is encoded. This module only
+-- creates Instances, advances the simulation and publishes it. Nothing here is random or
+-- player-driven, so every server shows the same city and a re-init is a no-op.
 --
 -- What it builds, under Workspace.City.Life (or Workspace.Life when WorldGen has not run):
---   Sidewalks/  32 anchored ledges, tagged "Sidewalk" (CollectionService)
---   Citizens/   120 Models, each Body + Head (2 parts), tagged "Citizen"
---   Vehicles/    24 cars (body + cabin + 4 wheels = 6 parts) and 4 buses (body + cabin +
---                6 wheels + roof sign = 9 parts), tagged "Vehicle"
+--   Sidewalks/  32 anchored ledges, tagged "Sidewalk"
+--   Citizens/   <= 400 Models of 5 parts (torso, head, hair, two legs), tagged "Citizen"
+--   Cars/       <= 120 Models of 6 parts (body, cabin, 4 wheel stubs), tagged "Vehicle"
+--   Buses/        <= 6 Models of 9 parts (long body, cabin, 6 wheels, roof sign), tagged "Vehicle"
 --
--- Cost: 420 moving anchored parts updated at 10 Hz (~4.2k CFrame writes/sec), one Model:PivotTo
--- per actor — a whole humanoid-free crowd for the price of a handful of humanoids. No Humanoids,
--- no PathfindingService: citizens are cosmetic anchored parts, so physics stays asleep.
--- Parts are CanCollide/CanTouch/CanQuery false so the life layer cannot block player movement,
--- plot raycasts or door prompts.
+-- Street life follows the Monopoly-Tycoon reference DNA (design/GAME_SPEC.md §7):
+--   * citizens walk the curb ring around every block — 48 rings, 216 studs each — half of them
+--     backwards, so both directions populate every sidewalk, at 1.6-2.2 studs/s with a gentle
+--     bob (2 cm of sine on the pivot height; no humanoid, no animation asset, no physics).
+--   * cars drive the same block ring on the road centreline in the +3 right-hand lane, four
+--     turns per lap, with cosmetic 1-2 s pauses every 25-70 s.
+--   * buses run three long, fixed concentric loops (2016 / 1440 / 864 studs).
+--   * density is demand-shaped: the pool escalates with open businesses and the plaza blocks get
+--     a weight boost (LifePlan.routeWeights + LifePlan.allocate), and the phase cuts the crowd to
+--     ~30% at night (ADR-009).
 --
--- Idempotence: `inited` is the guard. A Life folder found before this system ever ran is a
--- leftover from an older or partial build, so it is destroyed and rebuilt from the plan (the
--- plan is authoritative) — the same self-healing rule WorldGen uses for Workspace.City.
+-- NETWORK CONTRACT (why there is a remote here at all)
+-- 500 moving parts can never be a per-part CFrame replication stream, so every actor is published
+-- as ONE packed tick through ONE RemoteEvent, ReplicatedStorage.Remotes.CityLife, at 10 Hz:
 --
--- QA hooks: CityLife.stats() reports what was actually built (used by e2e/QACommands), and
--- every model carries a "kind" attribute next to its tag for anything that needs to scan.
+--   server -> client  ("Roster", { phase: string, serverVisuals: boolean,
+--                                 entries: { { id: number, kind: "ped"|"car"|"bus",
+--                                              variant: number }, ... } })
+--        sent on join and whenever the pool changes. `variant` is a 1-based LifePlan.PALETTE
+--        index; the client builds one model per row and keeps it keyed by `id`.
+--
+--   server -> client  ("Batch", <string>)
+--        one LifePlan.packBatch payload per tick: 8-byte header (magic, version, count, phase,
+--        reserved, tick) + 7 bytes per actor (id+kind u16, x u16, z u16 in 0.1 studs after a
+--        +32 stud bias, 16-way facing u8). Decode with LifePlan.unpackBatch; ~3.7 KB/tick at the
+--        ADR-009 caps (400 people + 120 cars + 6 buses = 526 actors).
+--
+-- Two ways to render it, both supported:
+--   a) interim (today): the server moves the models it created (streaming keeps the replication
+--      fan-out to what each client actually has in view), and a client can match models by their
+--      "lifeId" attribute and interpolate using the batch. This is the default because no client
+--      renderer exists yet.
+--   b) takeover (Wave UI): call CityLife.setServerVisuals(false) once and let the client own the
+--      models built from ("Roster") + ("Batch"). The server then only simulates and broadcasts,
+--      which is the zero-replication path the budget wants.
+-- The server never trusts anything from the client: this remote is server -> client only.
+--
+-- Cost: one task.spawn loop at 10 Hz, one PivotTo per visible actor, no Humanoids, no
+-- PathfindingService, no physics. Parts are CanCollide/CanTouch/CanQuery false, so the life layer
+-- can never block player movement, plot raycasts or door prompts. When nobody is in the server
+-- (headless QA, cloud tests) the simulation still advances but the pivot/broadcast work is
+-- skipped entirely.
+--
+-- Idempotence + self-healing: `inited` guards a double init, and the loop watches its own folder:
+-- if another system tears Workspace.City down, the layer rebuilds from the LifePlan plan.
+--
+-- QA hooks: CityLife.stats() reports what is actually live (counts, phase, batch bytes),
+-- CityLife.folder() returns the layer, and every model carries "lifeId" / "kind" / "route"
+-- attributes next to its tag.
 
 local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Game = ReplicatedStorage:WaitForChild("Game")
 local LifePlan = require(Game:WaitForChild("LifePlan"))
+local ClockLogic = require(Game:WaitForChild("ClockLogic"))
+
+--- The QA clock offset, read FRESH on every call (round-01 critic gap: the value used to be
+--- cached, so Clock.set staged nothing). The MODULE may be cached; the value never is.
+local qaModule: any = nil
+local qaModuleLoaded = false
+local function qaClockOffset(): number
+	if not qaModuleLoaded then
+		qaModuleLoaded = true
+		pcall(function()
+			local mod = script.Parent:FindFirstChild("QACommands")
+			if mod ~= nil then
+				qaModule = require(mod)
+			end
+		end)
+	end
+	if type(qaModule) ~= "table" or type(qaModule.state) ~= "table" then
+		return 0
+	end
+	local value = (qaModule.state :: { [string]: unknown }).timeOffset
+	if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+		return 0
+	end
+	return value
+end
+
+--- The city clock: real time plus the QA offset, so Clock.set stages day/night crowds too.
+local function cityNow(): number
+	return os.time() + qaClockOffset()
+end
+local CityLogic = require(Game:WaitForChild("CityLogic"))
+local Net = require(Game:WaitForChild("Net"))
 
 local CITY_FOLDER_NAME = "City"
 local LIFE_FOLDER_NAME = "Life"
 local SIDEWALK_FOLDER_NAME = "Sidewalks"
 local CITIZEN_FOLDER_NAME = "Citizens"
-local VEHICLE_FOLDER_NAME = "Vehicles"
+local CAR_FOLDER_NAME = "Cars"
+local BUS_FOLDER_NAME = "Buses"
 
 local CITIZEN_TAG = "Citizen"
 local VEHICLE_TAG = "Vehicle"
 
--- One tick per 100 ms: a walking citizen moves 0.25-0.4 studs per tick, a car 1.4, so the
+local REMOTE_NAME = "CityLife"
+local MODE_ROSTER = "Roster"
+local MODE_BATCH = "Batch"
+
+-- One tick per 100 ms: a walking citizen moves 0.16-0.22 studs per tick, a car 1.3, so the
 -- motion reads as continuous at Monopoly-Tycoon camera height without touching Heartbeat.
 local TICK_HZ = 10
 local TICK_SECONDS = 1 / TICK_HZ
 -- A hitch (server save, GC pause) must not teleport the traffic: cap the step at 250 ms.
 local MAX_DELTA = 0.25
+-- How often demand is re-read (phase, open businesses) and the pool re-sized if it drifted.
+local SUPERVISE_SECONDS = 10
+-- Rebuilding the pool costs one destroy + recreate of every model, so never more often than this.
+local REBUILD_MIN_SECONDS = 20
+-- Rebuild only when the target crowd/traffic moved at least this far: hysteresis, no churn.
+local POOL_HYSTERESIS = 16
 
--- Citizen body: a 1x2x1 trunk on the curb with a 0.8 head above it.
-local PED_BODY_HEIGHT = 2
-local PED_BODY_SIZE = Vector3.new(1, PED_BODY_HEIGHT, 1)
-local PED_HEAD_SIZE = Vector3.new(0.8, 0.8, 0.8)
-local PED_BODY_Y = LifePlan.GEOMETRY.sidewalkTopY + PED_BODY_HEIGHT / 2
-local PED_HEAD_Y = LifePlan.GEOMETRY.sidewalkTopY + PED_BODY_HEIGHT + PED_HEAD_SIZE.Y / 2
+-- Demand shaping (dimensionless weights, see LifePlan.routeWeights).
+local PLAZA_BOOST = 2.5
+local SHOP_BOOST = 1.4
+local PEOPLE_PER_SHOP = 5
 
--- Cars are 4.5 long on Z (Roblox forward is -Z, which is what CFrame.lookAt aims), 2.2 wide,
--- 1.2 tall on the body, with a glass cabin and four 0.9 wheel blocks.
-local CAR_LENGTH = 4.5
+-- Walk cycle: 0.09 studs of vertical bob, at ~1.9 bobs per stride (radians per stud walked).
+local BOB_HEIGHT = 0.09
+local BOB_RATE = 6
+local ROLL_RADIANS = 0.05
+
+-- Citizen: two legs, a torso, a head and a hair cap (5 parts, ~2.4 studs tall).
+local LEG_HEIGHT = 0.85
+local LEG_SIZE = Vector3.new(0.36, LEG_HEIGHT, 0.38)
+local LEG_X = 0.21
+local LEG_Y = LEG_HEIGHT / 2
+local TORSO_SIZE = Vector3.new(0.9, 0.95, 0.5)
+local TORSO_Y = LEG_HEIGHT + TORSO_SIZE.Y / 2
+local HEAD_SIZE = Vector3.new(0.52, 0.52, 0.52)
+local HEAD_Y = LEG_HEIGHT + TORSO_SIZE.Y + HEAD_SIZE.Y / 2
+local HAIR_SIZE = Vector3.new(0.56, 0.15, 0.56)
+local HAIR_Y = LEG_HEIGHT + TORSO_SIZE.Y + HEAD_SIZE.Y - 0.075
+
+-- Cars are 4.4 long on Z (Roblox forward is -Z, which is what CFrame.lookAt aims), 2.2 wide, with
+-- a glass cabin and four 0.68 wheel stubs sitting on the asphalt.
 local CAR_WIDTH = 2.2
-local CAR_BODY_HEIGHT = 1.2
-local CAR_BODY_Y = 1.9
-local CAR_CABIN_SIZE = Vector3.new(1.8, 0.9, 2.5)
-local CAR_CABIN_Y = 0.85
-local CAR_CABIN_Z = 0.2
-local CAR_WHEEL_SIZE = Vector3.new(0.9, 0.9, 0.9)
+local CAR_BODY_SIZE = Vector3.new(CAR_WIDTH, 0.7, 4.4)
+local CAR_BODY_Y = 0.72
+local CAR_CABIN_SIZE = Vector3.new(1.7, 0.6, 1.9)
+local CAR_CABIN_Y = 1.32
+local CAR_CABIN_Z = -0.15
+local CAR_WHEEL_SIZE = Vector3.new(0.68, 0.68, 0.68)
 local CAR_WHEEL_X = 1
-local CAR_WHEEL_Y = -0.7
-local CAR_WHEEL_Z = 1.5
+local CAR_WHEEL_Y = 0.34
+local CAR_WHEEL_Z = 1.45
 
--- Buses are canal teal, 9 long, 2.4 wide, and carry a roof sign so they read as buses.
-local BUS_LENGTH = 9
+-- Buses are 8.6 long, 2.4 wide, canal teal, and carry a roof sign so they read as buses at zoom.
 local BUS_WIDTH = 2.4
-local BUS_BODY_HEIGHT = 2.2
-local BUS_BODY_Y = 2.15
-local BUS_CABIN_SIZE = Vector3.new(2.2, 1, 1.6)
-local BUS_CABIN_Y = 0.45
+local BUS_BODY_SIZE = Vector3.new(BUS_WIDTH, 1.5, 8.6)
+local BUS_BODY_Y = 1.25
+local BUS_CABIN_SIZE = Vector3.new(2.1, 0.7, 1.6)
+local BUS_CABIN_Y = 1.85
 local BUS_CABIN_Z = -3.4
-local BUS_WHEEL_X = 1
-local BUS_WHEEL_Y = -0.95
-local BUS_WHEEL_Z: { number } = { -3.2, 0, 3.2 }
-local BUS_SIGN_SIZE = Vector3.new(2.5, 0.3, 2)
+local BUS_WHEEL_SIZE = Vector3.new(0.72, 0.72, 0.72)
+local BUS_WHEEL_X = 1.05
+local BUS_WHEEL_Y = 0.36
+local BUS_WHEEL_Z: { number } = { -3, 0, 3 }
+local BUS_SIGN_SIZE = Vector3.new(2.5, 0.28, 1.9)
+local BUS_SIGN_Y = 2.14
 
--- GAME_SPEC §7 / ADR-014 palette: 8 city colours, cycled by citizen tintSeed and car index.
-local CITY_PALETTE: { Color3 } = {
-	Color3.fromRGB(181, 72, 47), -- brick #B5482F
-	Color3.fromRGB(46, 139, 139), -- canal teal #2E8B8B
-	Color3.fromRGB(217, 164, 65), -- brass #D9A441
-	Color3.fromRGB(74, 85, 104), -- slate #4A5568
-	Color3.fromRGB(90, 143, 76), -- park green #5A8F4C
-	Color3.fromRGB(242, 232, 213), -- cream #F2E8D5
-	Color3.fromRGB(139, 75, 139), -- plum #8B4B8B
-	Color3.fromRGB(196, 106, 47), -- rust #C46A2F
-}
+-- Model:PivotTo aims the PrimaryPart (the torso / the vehicle body), so the pivot height is the
+-- surface the feet or wheels rest on PLUS that part's centre offset. Feet land on the curb top,
+-- wheels on the asphalt: get one of these wrong and the whole crowd sinks into the ground.
+local PED_PIVOT_Y = LifePlan.GEOMETRY.sidewalkTopY + TORSO_Y
+local CAR_PIVOT_Y = LifePlan.GEOMETRY.roadTopY + CAR_BODY_Y
+local BUS_PIVOT_Y = LifePlan.GEOMETRY.roadTopY + BUS_BODY_Y
 
-local SKIN_COLOR = Color3.fromRGB(224, 176, 141) -- #E0B08D
-local CAR_WINDOW_COLOR = Color3.fromRGB(38, 46, 56)
+local GLASS_COLOR = Color3.fromRGB(38, 46, 56)
 local WHEEL_COLOR = Color3.fromRGB(32, 34, 38)
+local TROUSER_COLOR = Color3.fromRGB(58, 63, 70) -- asphalt #3A3F46
 local BUS_BODY_COLOR = Color3.fromRGB(46, 139, 139) -- canal teal #2E8B8B
 
 -- Plan material names (strings — the plan stays engine-free) mapped to real materials. An
@@ -111,52 +203,109 @@ local MATERIALS: { [string]: Enum.Material } = {
 	Metal = Enum.Material.Metal,
 }
 
+---- types ----
+
 export type LifeStats = {
 	npcs: number,
 	cars: number,
 	buses: number,
+	-- Current trading phase and the pool sizes it produced ("day" / "night" / "closed").
+	phase: string,
+	-- Bytes in one packed tick at the current pool size.
+	batchBytes: number,
+	serverVisuals: boolean,
 }
 
 export type CityLifeModule = {
 	init: () -> (),
-	-- What was actually built: 120 citizens, 24 cars, 4 buses once init() has run.
 	stats: () -> LifeStats,
-	-- The folder the layer lives in (nil before init()).
 	folder: () -> Folder?,
+	-- Flip the interim server-side renderer off once a client renderer owns the actors.
+	setServerVisuals: (enabled: boolean) -> (),
+	-- Tear the layer down (QA / re-init): the loop heals it on the next tick if init was called.
+	stop: () -> (),
+	REMOTE_NAME: string,
+	MODES: { roster: string, batch: string },
 }
 
-type PedActor = {
-	model: Model,
+--- One moving actor. Pedestrians use dir/walked (walk bob + sway), vehicles use pauses/dwell.
+type Actor = {
+	id: number,
+	kind: string,
 	route: LifePlan.Route,
 	length: number,
 	speed: number,
+	-- +1 forward along the route, -1 backwards (pedestrians walking the other way round a ring).
+	dir: number,
+	-- Fraction of the loop (0..1).
 	t: number,
-	lastX: number,
-	lastZ: number,
-}
-
-type VehicleActor = {
-	model: Model,
-	route: LifePlan.Route,
-	length: number,
-	speed: number,
+	-- The plan's lane inset in studs (vehicles only; already baked into `route`, kept for QA).
 	laneOffset: number,
-	pivotY: number,
-	t: number,
+	-- Height the model pivot rides at: curb top + torso offset for people, asphalt + body offset
+	-- for vehicles (see PED_PIVOT_Y / CAR_PIVOT_Y / BUS_PIVOT_Y).
+	baseY: number,
+	-- 1-based LifePlan.PALETTE index.
+	variant: number,
+	-- Studs walked (pedestrians) — drives the bob without accumulating float error in t.
+	walked: number,
+	-- Cosmetic stop state (vehicles).
+	pauses: { { after: number, duration: number } },
+	pauseIndex: number,
+	sinceStop: number,
+	dwell: number,
+	-- Last transform, reused by the batch payload (no per-tick garbage).
+	x: number,
+	z: number,
+	y: number,
+	facing: number,
+	state: LifePlan.ActorState,
+	model: Model?,
 }
+
+--- The slice of CityStore this module reads. Cast at the require site (never trusted at boot):
+--- a missing or reshaped CityStore just means "no shops, no extra demand".
+type BusinessRecord = { slabId: string }
+type BusinessSource = { allBusinesses: () -> { BusinessRecord } }
+
+type Demand = {
+	phase: string,
+	peakPeople: number,
+	shops: number,
+	-- One weight per block ring / block circuit (both are 48 long and share indexing).
+	weights: { number },
+}
+
+---- module state ----
 
 local CityLife = {} :: CityLifeModule
 
 local inited = false
-local lifeFolder: Folder? = nil
-local loopThread: thread? = nil
+local stopped = false
+local serverVisuals = true
 
-local pedActors: { PedActor } = {}
-local carActors: { VehicleActor } = {}
-local busActors: { VehicleActor } = {}
+local lifeFolder: Folder? = nil
+local citizenFolder: Folder? = nil
+local carFolder: Folder? = nil
+local busFolder: Folder? = nil
+
+local loopThread: thread? = nil
+local remote: RemoteEvent? = nil
+
+local actors: { Actor } = {}
+-- The same ActorState tables in id order, handed to LifePlan.packBatch every tick.
+local roster: { LifePlan.ActorState } = {}
+local phase = "day"
+local batchTick = 0
+local lastRebuildAt = 0
+
+---- instance helpers ----
 
 local function materialFor(name: string): Enum.Material
 	return MATERIALS[name] or Enum.Material.Plastic
+end
+
+local function colorOf(rgb: LifePlan.Rgb): Color3
+	return Color3.fromRGB(rgb.r, rgb.g, rgb.b)
 end
 
 --- A cosmetic, physics-free part: anchored, no collision/touch/query, smooth faces.
@@ -176,6 +325,12 @@ local function newPart(name: string, size: Vector3, color: Color3, material: Enu
 	return part
 end
 
+--- Attach a part at an offset from its model's pivot, so every Actor costs one PivotTo.
+local function place(model: Model, part: BasePart, pivot: CFrame, offset: Vector3): ()
+	part.CFrame = pivot * CFrame.new(offset)
+	part.Parent = model
+end
+
 --- Sidewalks: one anchored ledge per plan spec, tagged for later lookups.
 local function buildSidewalks(life: Folder): number
 	local folder = Instance.new("Folder")
@@ -186,7 +341,7 @@ local function buildSidewalks(life: Folder): number
 		local part = newPart(
 			spec.name,
 			Vector3.new(spec.sx, spec.sy, spec.sz),
-			Color3.fromRGB(spec.color.r, spec.color.g, spec.color.b),
+			colorOf(spec.color),
 			materialFor(spec.material)
 		)
 		part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z))
@@ -201,254 +356,531 @@ local function buildSidewalks(life: Folder): number
 	return count
 end
 
---- One citizen: a shirt-coloured trunk with a head, pivoted on the trunk so the engine can move
---- the pair with a single Model:PivotTo.
-local function buildPed(spot: LifePlan.NpcSpot, route: LifePlan.Route): PedActor
+--- One citizen: legs, torso, head, hair — pivoted on a zero-size-free torso so the whole rig
+--- follows a single Model:PivotTo. Torso carries the shirt colour, hair the hair colour.
+local function buildPedModel(actor: Actor): Model
+	local palette = LifePlan.variantColor(actor.variant)
+	local skin = LifePlan.SKIN_TONES[(actor.id - 1) % #LifePlan.SKIN_TONES + 1]
+	local hair = LifePlan.HAIR_COLORS[(actor.id - 1) % #LifePlan.HAIR_COLORS + 1]
+
 	local model = Instance.new("Model")
-	model.Name = `Ped_{spot.tintSeed}`
+	model.Name = `Ped_{actor.id}`
 
-	local body = newPart(
-		"Body",
-		PED_BODY_SIZE,
-		CITY_PALETTE[spot.tintSeed % #CITY_PALETTE + 1],
-		Enum.Material.SmoothPlastic
+	local torso = newPart("Torso", TORSO_SIZE, colorOf(palette), Enum.Material.SmoothPlastic)
+	local pivot = CFrame.new(Vector3.new(0, TORSO_Y, 0))
+	torso.CFrame = pivot
+	torso.Parent = model
+	model.PrimaryPart = torso
+
+	place(
+		model,
+		newPart("Head", HEAD_SIZE, colorOf(skin), Enum.Material.SmoothPlastic),
+		pivot,
+		Vector3.new(0, HEAD_Y - TORSO_Y, 0)
 	)
-	body.CFrame = CFrame.new(Vector3.new(0, PED_BODY_Y, 0))
-	body.Parent = model
+	place(
+		model,
+		newPart("Hair", HAIR_SIZE, colorOf(hair), Enum.Material.SmoothPlastic),
+		pivot,
+		Vector3.new(0, HAIR_Y - TORSO_Y, 0)
+	)
+	for _, sign in { -1, 1 } do
+		place(
+			model,
+			newPart("Leg", LEG_SIZE, TROUSER_COLOR, Enum.Material.SmoothPlastic),
+			pivot,
+			Vector3.new(sign * LEG_X, LEG_Y - TORSO_Y, 0)
+		)
+	end
 
-	local head = newPart("Head", PED_HEAD_SIZE, SKIN_COLOR, Enum.Material.SmoothPlastic)
-	head.CFrame = CFrame.new(Vector3.new(0, PED_HEAD_Y, 0))
-	head.Parent = model
-
-	model.PrimaryPart = body
-	model:SetAttribute("kind", "pedestrian")
-	model:SetAttribute("route", route.name)
-	CollectionService:AddTag(model, CITIZEN_TAG)
-
-	return {
-		model = model,
-		route = route,
-		length = route.length,
-		speed = spot.speedStudsPerSec,
-		t = spot.startT,
-		lastX = 0,
-		lastZ = 0,
-	}
+	return model
 end
 
---- A car body with a glass cabin and four wheels, pivoted on the body.
-local function buildCar(name: string, color: Color3): (Model, number)
+--- A car: painted body, dark cabin and four wheel stubs (6 parts).
+local function buildCarModel(actor: Actor): Model
 	local model = Instance.new("Model")
-	model.Name = name
+	model.Name = `Car_{actor.id}`
 
 	local body = newPart(
 		"Body",
-		Vector3.new(CAR_WIDTH, CAR_BODY_HEIGHT, CAR_LENGTH),
-		color,
+		CAR_BODY_SIZE,
+		colorOf(LifePlan.variantColor(actor.variant)),
 		Enum.Material.SmoothPlastic
 	)
-	body.CFrame = CFrame.new(Vector3.new(0, CAR_BODY_Y, 0))
+	local pivot = CFrame.new(Vector3.new(0, CAR_BODY_Y, 0))
+	body.CFrame = pivot
 	body.Parent = model
+	model.PrimaryPart = body
 
-	local cabin = newPart("Cabin", CAR_CABIN_SIZE, CAR_WINDOW_COLOR, Enum.Material.Glass)
-	cabin.CFrame = CFrame.new(Vector3.new(0, CAR_BODY_Y + CAR_CABIN_Y, CAR_CABIN_Z))
-	cabin.Parent = model
-
+	place(
+		model,
+		newPart("Cabin", CAR_CABIN_SIZE, GLASS_COLOR, Enum.Material.Glass),
+		pivot,
+		Vector3.new(0, CAR_CABIN_Y - CAR_BODY_Y, CAR_CABIN_Z)
+	)
 	for _, xSign in { -1, 1 } do
 		for _, zSign in { -1, 1 } do
-			local wheel = newPart("Wheel", CAR_WHEEL_SIZE, WHEEL_COLOR, Enum.Material.Plastic)
-			wheel.CFrame = CFrame.new(
-				Vector3.new(xSign * CAR_WHEEL_X, CAR_BODY_Y + CAR_WHEEL_Y, zSign * CAR_WHEEL_Z)
+			place(
+				model,
+				newPart("Wheel", CAR_WHEEL_SIZE, WHEEL_COLOR, Enum.Material.Plastic),
+				pivot,
+				Vector3.new(xSign * CAR_WHEEL_X, CAR_WHEEL_Y - CAR_BODY_Y, zSign * CAR_WHEEL_Z)
 			)
-			wheel.Parent = model
 		end
 	end
 
-	model.PrimaryPart = body
-	return model, CAR_BODY_Y
+	return model
 end
 
 --- A teal bus: long body, front glass, six wheels and a roof sign (9 parts).
-local function buildBus(name: string): (Model, number)
+local function buildBusModel(actor: Actor): Model
 	local model = Instance.new("Model")
-	model.Name = name
+	model.Name = `Bus_{actor.id}`
 
-	local body = newPart(
-		"Body",
-		Vector3.new(BUS_WIDTH, BUS_BODY_HEIGHT, BUS_LENGTH),
-		BUS_BODY_COLOR,
-		Enum.Material.SmoothPlastic
-	)
-	body.CFrame = CFrame.new(Vector3.new(0, BUS_BODY_Y, 0))
+	local body = newPart("Body", BUS_BODY_SIZE, BUS_BODY_COLOR, Enum.Material.SmoothPlastic)
+	local pivot = CFrame.new(Vector3.new(0, BUS_BODY_Y, 0))
+	body.CFrame = pivot
 	body.Parent = model
+	model.PrimaryPart = body
 
-	local cabin = newPart("Cabin", BUS_CABIN_SIZE, CAR_WINDOW_COLOR, Enum.Material.Glass)
-	cabin.CFrame = CFrame.new(Vector3.new(0, BUS_BODY_Y + BUS_CABIN_Y, BUS_CABIN_Z))
-	cabin.Parent = model
-
+	place(
+		model,
+		newPart("Cabin", BUS_CABIN_SIZE, GLASS_COLOR, Enum.Material.Glass),
+		pivot,
+		Vector3.new(0, BUS_CABIN_Y - BUS_BODY_Y, BUS_CABIN_Z)
+	)
 	for _, xSign in { -1, 1 } do
 		for _, z in BUS_WHEEL_Z do
-			local wheel = newPart("Wheel", CAR_WHEEL_SIZE, WHEEL_COLOR, Enum.Material.Plastic)
-			wheel.CFrame = CFrame.new(Vector3.new(xSign * BUS_WHEEL_X, BUS_BODY_Y + BUS_WHEEL_Y, z))
-			wheel.Parent = model
+			place(
+				model,
+				newPart("Wheel", BUS_WHEEL_SIZE, WHEEL_COLOR, Enum.Material.Plastic),
+				pivot,
+				Vector3.new(xSign * BUS_WHEEL_X, BUS_WHEEL_Y - BUS_BODY_Y, z)
+			)
 		end
 	end
+	place(
+		model,
+		newPart(
+			"Sign",
+			BUS_SIGN_SIZE,
+			colorOf(LifePlan.variantColor(6)),
+			Enum.Material.SmoothPlastic
+		),
+		pivot,
+		Vector3.new(0, BUS_SIGN_Y - BUS_BODY_Y, 0)
+	)
 
-	local sign = newPart("Sign", BUS_SIGN_SIZE, CITY_PALETTE[6], Enum.Material.SmoothPlastic)
-	sign.CFrame = CFrame.new(Vector3.new(0, BUS_BODY_Y + BUS_BODY_HEIGHT / 2 + 0.15, 0))
-	sign.Parent = model
-
-	model.PrimaryPart = body
-	return model, BUS_BODY_Y
+	return model
 end
 
---- Where a vehicle sits right now: the route point pushed `laneOffset` studs to the right of the
---- direction of travel (right-hand traffic, +3 = right lane), aimed down the road.
-local function vehicleCFrame(actor: VehicleActor): CFrame
-	local x, z = LifePlan.pointAt(actor.route, actor.t)
-	local dx, dz = LifePlan.headingAt(actor.route, actor.t)
-	-- right = forward x up, i.e. (-dz, 0, dx) for a flat forward (dx, 0, dz).
-	local position = Vector3.new(x - dz * actor.laneOffset, actor.pivotY, z + dx * actor.laneOffset)
-	return CFrame.lookAt(position, position + Vector3.new(dx, 0, dz))
+--- Build the model for one actor and hang it under the right folder.
+local function attachModel(actor: Actor, parent: Folder): Model
+	local model: Model
+	if actor.kind == "bus" then
+		model = buildBusModel(actor)
+	elseif actor.kind == "car" then
+		model = buildCarModel(actor)
+	else
+		model = buildPedModel(actor)
+	end
+
+	local tag = if actor.kind == "ped" then CITIZEN_TAG else VEHICLE_TAG
+	model:SetAttribute("kind", actor.kind)
+	model:SetAttribute("lifeId", actor.id)
+	model:SetAttribute("route", actor.route.name)
+	CollectionService:AddTag(model, tag)
+	model.Parent = parent
+	actor.model = model
+	return model
 end
 
-local function buildCitizens(life: Folder): number
-	local folder = Instance.new("Folder")
-	folder.Name = CITIZEN_FOLDER_NAME
+---- demand ----
 
-	local routes = LifePlan.pedRoutes()
-	local count = 0
-	for _, spot in LifePlan.npcSpawns(routes, LifePlan.SEED) do
-		local route = routes[spot.routeIndex]
-		if route == nil then
-			continue
-		end
-		local actor = buildPed(spot, route)
-		local x, z = LifePlan.pointAt(route, actor.t)
-		actor.lastX = x
-		actor.lastZ = z
-		actor.model.Parent = folder
-		actor.model:PivotTo(CFrame.new(Vector3.new(x, PED_BODY_Y, z)))
-		table.insert(pedActors, actor)
-		count += 1
+--- Route index of a block in the plan's row-major ring order (Ped_r_c / Car_r_c).
+local function ringIndex(row: number, col: number): number?
+	if row < 1 or row > LifePlan.GEOMETRY.blocksH then
+		return nil
 	end
-
-	folder.Parent = life
-	return count
+	if col < 1 or col > LifePlan.GEOMETRY.blocksW then
+		return nil
+	end
+	return (row - 1) * LifePlan.GEOMETRY.blocksW + col
 end
 
-local function buildVehicles(life: Folder): (number, number)
-	local folder = Instance.new("Folder")
-	folder.Name = VEHICLE_FOLDER_NAME
-
-	local routes = LifePlan.carRoutes()
-	local carCount = 0
-	local busCount = 0
-
-	for _, spot in LifePlan.vehicleSpawns(LifePlan.SEED) do
-		local route = routes[spot.routeIndex]
-		if route == nil then
-			continue
-		end
-
-		local actor: VehicleActor
-		if spot.kind == "bus" then
-			local name = `Bus_{spot.routeIndex}`
-			local model, pivotY = buildBus(name)
-			model:SetAttribute("kind", "bus")
-			actor = {
-				model = model,
-				route = route,
-				length = route.length,
-				speed = spot.speedStudsPerSec,
-				laneOffset = spot.laneOffset,
-				pivotY = pivotY,
-				t = spot.startT,
-			}
-			table.insert(busActors, actor)
-			busCount += 1
-		else
-			local name = `Car_{spot.routeIndex}_{carCount + 1}`
-			local colorIndex = carCount % #CITY_PALETTE + 1
-			local model, pivotY = buildCar(name, CITY_PALETTE[colorIndex])
-			model:SetAttribute("kind", "car")
-			actor = {
-				model = model,
-				route = route,
-				length = route.length,
-				speed = spot.speedStudsPerSec,
-				laneOffset = spot.laneOffset,
-				pivotY = pivotY,
-				t = spot.startT,
-			}
-			table.insert(carActors, actor)
-			carCount += 1
-		end
-
-		actor.model:SetAttribute("route", route.name)
-		CollectionService:AddTag(actor.model, VEHICLE_TAG)
-		actor.model.Parent = folder
-		actor.model:PivotTo(vehicleCFrame(actor))
+--- CityStore, or nil when that system is not loaded (the city still gets its default crowd).
+local function businessSource(): BusinessSource?
+	local systems = script.Parent
+	if systems == nil then
+		return nil
 	end
-
-	folder.Parent = life
-	return carCount, busCount
+	local module = systems:FindFirstChild("CityStore")
+	if module == nil or not module:IsA("ModuleScript") then
+		return nil
+	end
+	local ok, loaded = pcall(require, module)
+	if not ok or type(loaded) ~= "table" then
+		return nil
+	end
+	local source = loaded :: BusinessSource
+	if type(source.allBusinesses) ~= "function" then
+		return nil
+	end
+	return source
 end
 
---- One 10 Hz tick for every actor. Citizens face the direction they just moved (derived from the
---- position delta, so no extra route sampling); vehicles aim down their lane.
-local function step(delta: number): ()
-	for _, actor in pedActors do
-		actor.t = (actor.t + actor.speed * delta / actor.length) % 1
-		local x, z = LifePlan.pointAt(actor.route, actor.t)
-		local dx = x - actor.lastX
-		local dz = z - actor.lastZ
-		actor.lastX = x
-		actor.lastZ = z
-		local position = Vector3.new(x, PED_BODY_Y, z)
-		if dx * dx + dz * dz > 1e-6 then
-			actor.model:PivotTo(CFrame.lookAt(position, position + Vector3.new(dx, 0, dz)))
-		else
-			actor.model:PivotTo(CFrame.new(position))
-		end
-	end
+--- Open businesses as a count plus one weight boost per block ring (plaza blocks first).
+local function demandSnapshot(): Demand
+	local currentPhase = ClockLogic.phaseAt(cityNow())
+	local routeCount = LifePlan.COUNTS.pedRoutes
+	local boosts: { number } = table.create(routeCount, 0)
 
-	for _, actor in carActors do
-		actor.t = (actor.t + actor.speed * delta / actor.length) % 1
-		actor.model:PivotTo(vehicleCFrame(actor))
-	end
-
-	for _, actor in busActors do
-		actor.t = (actor.t + actor.speed * delta / actor.length) % 1
-		actor.model:PivotTo(vehicleCFrame(actor))
-	end
-end
-
---- The traffic clock. Runs until init() is retried from scratch (folder destroyed) and never
---- throws: one bad actor must not stop the city moving.
-local function startLoop(life: Folder): ()
-	if loopThread ~= nil then
-		return
-	end
-	loopThread = task.spawn(function(): ()
-		local last = os.clock()
-		while inited and life.Parent ~= nil do
-			task.wait(TICK_SECONDS)
-			local now = os.clock()
-			local delta = math.min(now - last, MAX_DELTA)
-			last = now
-			-- pcall(step, ...) narrows to (boolean) because step returns no values; the wrapper
-			-- returns nil so the error message stays part of the typed result.
-			local ok, err = pcall(function(): string?
-				step(delta)
-				return nil
-			end)
-			if not ok then
-				warn(`[CityLife] step failed: {err}`)
+	-- The plaza sits on the central 2x2 park blocks: always the busiest corners in the city.
+	for row = 1, LifePlan.GEOMETRY.blocksH do
+		for col = 1, LifePlan.GEOMETRY.blocksW do
+			if CityLogic.isParkCenter(row, col) then
+				local index = ringIndex(row, col)
+				if index ~= nil then
+					boosts[index] = PLAZA_BOOST
+				end
 			end
 		end
-		loopThread = nil
+	end
+
+	-- Every placed business drags foot traffic and cars onto the ring that fronts its block.
+	local shops = 0
+	local source = businessSource()
+	if source ~= nil then
+		local ok, list = pcall(source.allBusinesses)
+		if ok and type(list) == "table" then
+			for _, entry in list :: { BusinessRecord } do
+				if type(entry) == "table" and type(entry.slabId) == "string" then
+					local row, col = CityLogic.parseSlabId(entry.slabId)
+					if row ~= nil and col ~= nil then
+						local index = ringIndex(row, col)
+						if index ~= nil then
+							boosts[index] += SHOP_BOOST
+							shops += 1
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return {
+		phase = currentPhase,
+		peakPeople = LifePlan.PEAK_PEOPLE_DAY + shops * PEOPLE_PER_SHOP,
+		shops = shops,
+		weights = LifePlan.routeWeights(routeCount, boosts),
+	}
+end
+
+---- network ----
+
+type RosterPayload = { phase: string, serverVisuals: boolean, entries: { LifePlan.RosterEntry } }
+
+local rosterEntries: { LifePlan.RosterEntry } = {}
+local lastShops = -1
+local pedCount = 0
+local carCount = 0
+local busCount = 0
+
+--- The one RemoteEvent, created lazily: a remote failure must never stop the city moving.
+local function ensureRemote(): RemoteEvent?
+	if remote ~= nil then
+		return remote
+	end
+	local ok, created = pcall(function(): RemoteEvent
+		return Net.remote(REMOTE_NAME)
 	end)
+	if not ok then
+		warn(`[CityLife] could not create remote {REMOTE_NAME}: {created}`)
+		return nil
+	end
+	remote = created
+	return created
+end
+
+--- One packed tick for every actor. This is the ONLY life traffic on the wire.
+local function publish(): ()
+	local target = ensureRemote()
+	if target == nil or #roster == 0 then
+		return
+	end
+	batchTick = (batchTick + 1) % 65536
+	local ok, payload = pcall(LifePlan.packBatch, roster, phase, batchTick)
+	if not ok then
+		warn(`[CityLife] packBatch failed: {payload}`)
+		return
+	end
+	target:FireAllClients(MODE_BATCH, payload)
+end
+
+--- The model factory rows: id -> kind -> palette variant. Sent on join and after a pool change.
+local function sendRoster(player: Player?): ()
+	local target = ensureRemote()
+	if target == nil then
+		return
+	end
+	local payload: RosterPayload = {
+		phase = phase,
+		serverVisuals = serverVisuals,
+		entries = rosterEntries,
+	}
+	if player ~= nil then
+		target:FireClient(player, MODE_ROSTER, payload)
+	else
+		target:FireAllClients(MODE_ROSTER, payload)
+	end
+end
+
+---- simulation ----
+
+--- Where the actor is right now: (x, z, pivotY, dx, dz). Pedestrians add their walk bob here;
+--- vehicles already ride their lane ring (LifePlan.insetRing), so they need no lateral math.
+local function resolveTransform(actor: Actor): (number, number, number, number, number)
+	local x, z = LifePlan.pointAt(actor.route, actor.t)
+	local dx, dz = LifePlan.headingAt(actor.route, actor.t)
+	if actor.kind == "ped" then
+		local bob = math.sin(actor.walked * BOB_RATE) * BOB_HEIGHT
+		return x, z, actor.baseY + bob, dx * actor.dir, dz * actor.dir
+	end
+	return x, z, actor.baseY, dx, dz
+end
+
+--- Remember the transform in the batch state (the same table the remote encodes).
+local function remember(actor: Actor, x: number, z: number, y: number, dx: number, dz: number): ()
+	actor.x = x
+	actor.z = z
+	actor.y = y
+	actor.facing = LifePlan.facingIndex(dx, dz)
+	actor.state.x = x
+	actor.state.z = z
+	actor.state.facing = actor.facing
+end
+
+--- One PivotTo per visible actor. Pedestrians get a walk sway on top of the suit orientation.
+local function pivotActor(actor: Actor, x: number, z: number, y: number, dx: number, dz: number): ()
+	local model = actor.model
+	if model == nil then
+		return
+	end
+	local position = Vector3.new(x, y, z)
+	local look = CFrame.lookAt(position, position + Vector3.new(dx, 0, dz))
+	if actor.kind == "ped" then
+		local roll = math.sin(actor.walked * BOB_RATE) * ROLL_RADIANS
+		model:PivotTo(look * CFrame.Angles(0, 0, roll))
+	else
+		model:PivotTo(look)
+	end
+end
+
+--- Refresh one actor's transform (and its model, when the server is the renderer).
+local function apply(actor: Actor, delta: number, viewers: boolean): ()
+	if actor.kind == "ped" then
+		local distance = actor.speed * delta
+		actor.walked += distance
+		actor.t = (actor.t + actor.dir * distance / actor.length) % 1
+	else
+		if actor.dwell > 0 then
+			actor.dwell -= delta
+		else
+			actor.t = (actor.t + actor.speed * delta / actor.length) % 1
+			actor.sinceStop += delta
+			local pause = actor.pauses[actor.pauseIndex]
+			if pause ~= nil and actor.sinceStop >= pause.after then
+				-- Cosmetic stop at whatever corner it happens to be on (1-2 s).
+				actor.dwell = pause.duration
+				actor.sinceStop = 0
+				actor.pauseIndex = actor.pauseIndex % #actor.pauses + 1
+			end
+		end
+	end
+
+	local x, z, y, dx, dz = resolveTransform(actor)
+	remember(actor, x, z, y, dx, dz)
+	if viewers and serverVisuals then
+		pivotActor(actor, x, z, y, dx, dz)
+	end
+end
+
+--- One 10 Hz city tick. With no players in the server nothing is pivoted or sent: headless
+--- servers (and cloud tests) pay only the arithmetic.
+local function tick(delta: number): ()
+	local viewers = #Players:GetPlayers() > 0
+	for _, actor in actors do
+		apply(actor, delta, viewers)
+	end
+	if viewers then
+		publish()
+	end
+end
+
+local function newFolder(name: string, parent: Instance): Folder
+	local folder = Instance.new("Folder")
+	folder.Name = name
+	folder.Parent = parent
+	return folder
+end
+
+local function folderFor(kind: string): Folder?
+	if kind == "ped" then
+		return citizenFolder
+	elseif kind == "car" then
+		return carFolder
+	end
+	return busFolder
+end
+
+--- A blank actor, with its batch state table allocated once and then mutated forever.
+local function newActor(id: number, kind: string, route: LifePlan.Route): Actor
+	local state: LifePlan.ActorState = { id = id, kind = kind, x = 0, z = 0, facing = 0 }
+	return {
+		id = id,
+		kind = kind,
+		route = route,
+		length = route.length,
+		speed = 0,
+		dir = 1,
+		t = 0,
+		laneOffset = 0,
+		baseY = 0,
+		variant = 1,
+		walked = 0,
+		pauses = {},
+		pauseIndex = 1,
+		sinceStop = 0,
+		dwell = 0,
+		x = 0,
+		z = 0,
+		y = 0,
+		facing = 0,
+		state = state,
+		model = nil,
+	}
+end
+
+--- Register a finished actor: lists, roster, model, first transform.
+local function addActor(actor: Actor): ()
+	local x, z, y, dx, dz = resolveTransform(actor)
+	remember(actor, x, z, y, dx, dz)
+	table.insert(actors, actor)
+	table.insert(roster, actor.state)
+	table.insert(rosterEntries, { id = actor.id, kind = actor.kind, variant = actor.variant })
+	if serverVisuals then
+		local folder = folderFor(actor.kind)
+		if folder ~= nil then
+			attachModel(actor, folder)
+			pivotActor(actor, x, z, y, dx, dz)
+		end
+	end
+end
+
+--- Build the whole pool from one demand snapshot. Ids are assigned in creation order, so the
+--- roster and the batch payload agree without a lookup table on the client.
+local function rebuildPool(demand: Demand): ()
+	phase = demand.phase
+	lastShops = demand.shops
+
+	for _, actor in actors do
+		local model = actor.model
+		if model ~= nil then
+			model:Destroy()
+		end
+	end
+	actors = {}
+	roster = {}
+	rosterEntries = {}
+	pedCount = 0
+	carCount = 0
+	busCount = 0
+
+	local nextId = 1
+
+	local pedRoutes = LifePlan.pedRoutes()
+	local pedSpots = LifePlan.npcSpawns(pedRoutes, LifePlan.SEED, {
+		people = demand.peakPeople,
+		phase = demand.phase,
+		weights = demand.weights,
+	})
+	for _, spot in pedSpots do
+		local route = pedRoutes[spot.routeIndex]
+		if route ~= nil then
+			local actor = newActor(nextId, "ped", route)
+			nextId += 1
+			actor.speed = spot.speedStudsPerSec
+			actor.dir = if spot.reverse then -1 else 1
+			actor.t = spot.startT
+			actor.baseY = PED_PIVOT_Y
+			actor.variant = LifePlan.variantOf(spot.tintSeed)
+			-- Desync the walk cycle so a row of citizens never bobs in lockstep.
+			actor.walked = spot.startT * 23
+			addActor(actor)
+			pedCount += 1
+		end
+	end
+
+	local carRoutes = LifePlan.carRoutes()
+	local avenueRoutes = LifePlan.avenueCarRoutes()
+	local busRoutes = LifePlan.busRoutes()
+	local vehicleSpots = LifePlan.vehicleSpawns(LifePlan.SEED, {
+		phase = demand.phase,
+		weights = demand.weights,
+	})
+	for _, spot in vehicleSpots do
+		local ring = if spot.routeSet == "bus"
+			then busRoutes[spot.routeIndex]
+			elseif spot.routeSet == "avenue" then avenueRoutes[spot.routeIndex]
+			else carRoutes[spot.routeIndex]
+		if ring ~= nil then
+			-- Right-hand lane: the ring inset by the plan's lane offset, own length included.
+			local route = LifePlan.insetRing(ring, spot.laneOffset)
+			local actor = newActor(nextId, spot.kind, route)
+			nextId += 1
+			actor.speed = spot.speedStudsPerSec
+			actor.t = spot.startT
+			actor.laneOffset = spot.laneOffset
+			actor.baseY = if spot.kind == "bus" then BUS_PIVOT_Y else CAR_PIVOT_Y
+			actor.variant = if spot.kind == "bus" then 1 else LifePlan.variantOf(actor.id)
+			actor.pauses = LifePlan.vehiclePauses(LifePlan.SEED + actor.id * 131, 4)
+			-- Start the stop clock partway through its gap so traffic never stops in unison.
+			actor.sinceStop = spot.startT * 25
+			addActor(actor)
+			if spot.kind == "bus" then
+				busCount += 1
+			else
+				carCount += 1
+			end
+		end
+	end
+end
+
+---- supervision ----
+
+--- Re-read demand and re-size the pool when it drifted far enough. Called every 10 s from the
+--- loop; a rebuild is rate-limited so a busy player building shops cannot thrash the city.
+local function supervise(): ()
+	if lifeFolder == nil or lifeFolder.Parent == nil then
+		return
+	end
+	local demand = demandSnapshot()
+	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase)
+	local cars = LifePlan.carPool(LifePlan.PEAK_CARS_DAY, demand.phase)
+	local stable = demand.phase == phase
+		and demand.shops == lastShops
+		and math.abs(people - pedCount) < POOL_HYSTERESIS
+		and math.abs(cars - carCount) < POOL_HYSTERESIS
+	if stable then
+		return
+	end
+	if os.clock() - lastRebuildAt < REBUILD_MIN_SECONDS then
+		return
+	end
+
+	rebuildPool(demand)
+	lastRebuildAt = os.clock()
+	sendRoster(nil)
 end
 
 --- Workspace.City when WorldGen has run, otherwise Workspace itself (a life layer without a
@@ -461,12 +893,19 @@ local function lifeParent(): Instance
 	return workspace
 end
 
+---- boot ----
+
+-- Forward declarations: init() wires the clock, the clock re-runs init() to self-heal.
+local startLoop: () -> ()
+local playerHooked = false
+
 --- Build and animate the living city (idempotent). Safe to call from init.server.luau at boot
---- and again from a command/debug path: the second call returns immediately.
+--- and again from a command/debug path, or from the loop's own self-heal.
 function CityLife.init(): ()
-	if inited then
+	if inited and lifeFolder ~= nil and lifeFolder.Parent ~= nil then
 		return
 	end
+	stopped = false
 
 	local parent = lifeParent()
 	local stale = parent:FindFirstChild(LIFE_FOLDER_NAME)
@@ -475,32 +914,155 @@ function CityLife.init(): ()
 		stale:Destroy()
 	end
 
-	pedActors = {}
-	carActors = {}
-	busActors = {}
-
 	local life = Instance.new("Folder")
 	life.Name = LIFE_FOLDER_NAME
 	buildSidewalks(life)
-	buildCitizens(life)
-	buildVehicles(life)
-	life.Parent = parent
+	citizenFolder = newFolder(CITIZEN_FOLDER_NAME, life)
+	carFolder = newFolder(CAR_FOLDER_NAME, life)
+	busFolder = newFolder(BUS_FOLDER_NAME, life)
 
-	lifeFolder = life
+	actors = {}
+	roster = {}
+	rosterEntries = {}
 	inited = true
-	startLoop(life)
+	rebuildPool(demandSnapshot())
+	lastRebuildAt = os.clock()
+
+	-- Parented last so clients never stream in a half-built life layer.
+	life.Parent = parent
+	lifeFolder = life
+
+	if not playerHooked then
+		playerHooked = true
+		Players.PlayerAdded:Connect(function(player: Player): ()
+			sendRoster(player)
+		end)
+	end
+
+	print(
+		`[CityLife] {pedCount} citizens, {carCount} cars, {busCount} buses (phase {phase}, `
+			.. `{LifePlan.BATCH.headerBytes + #actors * LifePlan.BATCH.entryBytes} B/tick)`
+	)
+
+	sendRoster(nil)
+	startLoop()
 end
 
 function CityLife.stats(): LifeStats
 	return {
-		npcs = #pedActors,
-		cars = #carActors,
-		buses = #busActors,
+		npcs = pedCount,
+		cars = carCount,
+		buses = busCount,
+		phase = phase,
+		batchBytes = LifePlan.BATCH.headerBytes + #actors * LifePlan.BATCH.entryBytes,
+		serverVisuals = serverVisuals,
 	}
 end
 
 function CityLife.folder(): Folder?
 	return lifeFolder
 end
+
+--- Flip the interim server renderer off so a client (Roster + Batch) can own the actors. Turning
+--- server visuals back on rebuilds the models in place from the live transforms.
+function CityLife.setServerVisuals(enabled: boolean): ()
+	if serverVisuals == enabled then
+		return
+	end
+	serverVisuals = enabled
+	for _, actor in actors do
+		local model = actor.model
+		if enabled then
+			local folder = folderFor(actor.kind)
+			if model == nil and folder ~= nil then
+				attachModel(actor, folder)
+				local x, z, y, dx, dz = resolveTransform(actor)
+				pivotActor(actor, x, z, y, dx, dz)
+			end
+		elseif model ~= nil then
+			model:Destroy()
+			actor.model = nil
+		end
+	end
+	sendRoster(nil)
+end
+
+--- Tear the layer down (QA): the loop keeps running and rebuilds it on the next tick.
+function CityLife.stop(): ()
+	stopped = true
+	for _, actor in actors do
+		local model = actor.model
+		if model ~= nil then
+			model:Destroy()
+		end
+	end
+	actors = {}
+	roster = {}
+	rosterEntries = {}
+	pedCount = 0
+	carCount = 0
+	busCount = 0
+	inited = false
+	if lifeFolder ~= nil then
+		if lifeFolder.Parent ~= nil then
+			lifeFolder:Destroy()
+		end
+		lifeFolder = nil
+	end
+end
+
+--- The traffic clock. Never throws (one bad actor must not stop the city), and self-heals: if
+--- another system tears Workspace.City down the layer is rebuilt from the plan.
+startLoop = function(): ()
+	if loopThread ~= nil then
+		return
+	end
+	loopThread = task.spawn(function(): ()
+		local last = os.clock()
+		local sinceSupervise = 0
+		while not stopped do
+			task.wait(TICK_SECONDS)
+			local now = os.clock()
+			local delta = math.min(now - last, MAX_DELTA)
+			last = now
+
+			if lifeFolder == nil or lifeFolder.Parent == nil then
+				inited = false
+				local ok, err = pcall(function(): string?
+					CityLife.init()
+					return nil
+				end)
+				if not ok then
+					warn(`[CityLife] rebuild failed: {err}`)
+				end
+				last = os.clock()
+				continue
+			end
+
+			local ok, err = pcall(function(): string?
+				tick(delta)
+				return nil
+			end)
+			if not ok then
+				warn(`[CityLife] tick failed: {err}`)
+			end
+
+			sinceSupervise += delta
+			if sinceSupervise >= SUPERVISE_SECONDS then
+				sinceSupervise = 0
+				local supervised, supervisionError = pcall(function(): string?
+					supervise()
+					return nil
+				end)
+				if not supervised then
+					warn(`[CityLife] supervise failed: {supervisionError}`)
+				end
+			end
+		end
+		loopThread = nil
+	end)
+end
+CityLife.REMOTE_NAME = REMOTE_NAME
+CityLife.MODES = { roster = MODE_ROSTER, batch = MODE_BATCH }
 
 return CityLife

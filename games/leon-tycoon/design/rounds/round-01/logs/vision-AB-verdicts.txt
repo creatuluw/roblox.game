@@ -1,0 +1,39 @@
+BLIND A/B VERDICTS (vision via zai MCP analyze_image; identical neutral prompts for X and Y; key in ab/KEY_after_judging.txt)
+
+=== P1: ours after-street-intersection-1 (X) vs ref mt_09 (Y) — X=ours Y=ref ===
+WINNER: Y (ref). MARGIN: dominant. Ours fidelity ~20%.
+Ours (X): "isn't a street scene... camera aimed at a blank concrete wall. ~85% featureless gray wall. Facade variety: none. Shopfronts: none. Pedestrians: 0. Vehicles: 0. Road furniture: effectively zero... Cold, flat, sterile lighting... the game's interface has more visual personality than its 3D environment."
+Ref (Y): SimCity-4-style intersection, brick+white-trim facades, ~a dozen moving vehicles, street-name banners, trees rows, hero corner building; flat light but dense readable detail.
+Judge note: our pose aimed at (148,9,148) shows a blank filler wall — our building facades DO NOT PRESENT shopfronts to the street corner; nothing in the frame identifies a shop.
+
+=== P2: ours after-street-business-row (X) vs ref mt_10 MARVIN GARDENS (Y) — X=ours Y=ref ===
+WINNER: Y (ref). MARGIN: clear. Ours fidelity ~35%.
+Ours (X): "Four materials on repeat: flat gray concrete, navy, red brick, tan. No shopfronts, no doors, no windows, no awnings, no signs... Every roof a flat slab with same maroon parapet. Pedestrians: 0. Vehicles: one tiny teal far away... pink glowing line tracing the left curb — an obvious game boundary marker... 'functional game corridor, not an authored environment'."
+Ref (Y): brick row, one striped awning, yellow MARVIN GARDENS road carpet painted twice, dome civic landmark, billboards; also mostly empty of life.
+Judge note: ours has crosswalks + lane dashes + one tree — the base furniture exists — but zero retail identity and zero life. The ref's one big idea (ownership color AS the road carpet with the street name printed in it) is entirely absent in ours.
+
+=== P3: ref mt_11 (X) vs ours after-street-bakery-corner (Y) — X=ref Y=ours ===
+WINNER: X (ref). MARGIN: clear-dominant. Ours fidelity ~35%.
+Ref (X): City Life shot — book store fascia band + red awning, taxi queue, 2-3 peds, ONE WAY paint, legible retail.
+Ours (Y): "no shopfronts. Not one door, no display window. No awnings, no signs. Zero signage anywhere... Pedestrians: 0. Vehicles: three tiny toy cars... The hot-pink glowing outline tracing the entire block is the biggest artificiality giveaway... extruded rectangles... placeholder geometry."
+Judge note: the Bakery model HAS door/shoppane/awning parts (instance-verified) — but the sampled corner view shows its BACK or a featureless flank. Shopfront orientation is wrong (faces into the block or fixed world-axis, not the street).
+
+=== P4: ref mt_08 (X) vs ours after-life-closeup (Y) — X=ref Y=ours ===
+WINNER: X (ref). MARGIN: dominant. Ours fidelity ~15%.
+Ref (X): ~7 vehicles incl. yellow taxi, 2-3 peds, painted street names (VENTNOR AVENUE / MARVIN GARDENS / POLICE), crosswalks, block-info UI; lifeless but populated.
+Ours (Y): "Pedestrians: exactly 0. Vehicles: exactly 0... two near-identical navy slabs sharing one white band... massive reddish-brown speckled wall with no features... three white crosswalk stripes... green glowing stripe along building bases — obviously a gameplay boundary marker... pale blue slab above the brown wall appears to hover with no visible support."
+Judge note: life shot re-taken 3x with better poses; best result anywhere = 3 peds + 3 PARKED cars, 0 moving vehicles. 54 cars + 102 peds exist city-wide but no street camera ever sees moving traffic.
+
+=== P5: ref mt_12 (X) vs ours after-aerial-city-45deg (Y) — X=ref Y=ours ===
+WINNER: X (ref). MARGIN: clear. Ours fidelity ~55%.
+Ref (X): 25-30 blocks readable, harbor+canal+5-6 piers = best element, park + rotunda, colored ownership frames around blocks, monotone beige/grey fabric (its own worst flaw), dome landmark.
+Ours (Y): "grid is the strongest element — 8x6 (~45-48 blocks) clearly readable with yellow dashes + crosswalks... repetitive two-tone pattern, not genuine variety: terracotta red-orange and slate blue-gray alternating block-by-block like a checkerboard... roof variety and height variance minimal to nonexistent... flat medium lawn green park (one cell overwritten by the pink player-owned highlight)... water: flat teal strip + 2-3 piers, city reads as floating in the sky... almost none [ownership signal] visible at this zoom except the magenta plot... '90% monotony, 10% variety'."
+Judge note: the user's monotone verdict is CONFIRMED by a blind judge who had never seen the user's complaint.
+
+=== EXTRA LIFE READS (targeted re-shots) ===
+life2: 0 peds, 0 vehicles, camera facing a wall (pose fault), notes the CLOSED settlement state.
+life3: 0 peds, 0 vehicles; "ghost town"; magenta boundary line; one glowing white window panel on a navy building.
+life4 (best): 3 peds on sidewalk in single file, 3 PARKED cars, 0 moving traffic on the main road; "dead. empty benches, empty park... neon pink lighting doing the work that actual activity should be doing"; business sign poles readable ("...INOX" = CINEMA).
+
+=== FIRST-ATTEMPT NOTE ===
+The first capture pass (shots/invalid-default-camera-attempt/, ab/invalid-first-attempt/) used the wrong camera method (execute_luau Client camera set is overridden by the player camera controller in Play). Those images show the default player camera and were discarded; the blind A/B above uses screen_capture's own camera_position/look_at_position params, which DO apply in Play mode.

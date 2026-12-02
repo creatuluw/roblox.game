@@ -18,6 +18,8 @@ return function(t, m)
 			archetypeUnlocked = true,
 			buildCost = 500,
 			businessesCount = 1,
+			-- The caller's CityLogic.isParkCenter answer for the slab's block; false = buildable land.
+			parkBlock = false,
 		}
 		if overrides then
 			for key, value in overrides do
@@ -98,12 +100,88 @@ return function(t, m)
 		-- everything is broken: the cap is reported, because it is checked first.
 		local ok, reason = BusinessLogic.validatePlace(placeParams({
 			businessesCount = 10,
+			parkBlock = true,
 			slabOwned = false,
 			slabEmpty = false,
 			archetypeUnlocked = false,
 			cash = 0,
 		}))
 		assert(ok == false and reason == "cap", `expected "cap" first, got {tostring(reason)}`)
+
+		-- with a slot free, the protected park outranks every ownership problem: a QA run that
+		-- "fixes" a "not-owned" refusal by granting the slab must not end up building in the park.
+		local parkOk, parkReason = BusinessLogic.validatePlace(placeParams({
+			parkBlock = true,
+			slabOwned = false,
+			slabEmpty = false,
+			archetypeUnlocked = false,
+			cash = 0,
+		}))
+		assert(
+			parkOk == false and parkReason == BusinessLogic.PARK_PROTECTED_MESSAGE,
+			`expected the park guard second, got {tostring(parkReason)}`
+		)
+	end)
+
+	t:test("validatePlace refuses park blocks with the shared protection message", function()
+		-- Round-01 critic: a Café stood inside the protected 2x2 park. `parkBlock` is the caller's
+		-- CityLogic.isParkCenter(row, col) of the target slab's block.
+		local ok, reason = BusinessLogic.validatePlace(placeParams({ parkBlock = true }))
+		assert(ok == false, "a park block was accepted")
+		assert(
+			reason == "park blocks are protected",
+			`park refusal is "{tostring(reason)}", expected "park blocks are protected"`
+		)
+		assert(
+			BusinessLogic.PARK_PROTECTED_MESSAGE == reason,
+			"the exported message and the returned reason disagree"
+		)
+
+		-- The layout owns the wording; the two modules must never drift apart, because the same
+		-- sentence is shown for a refused purchase (CitySystem) and a refused placement (here).
+		local CityLogic = m["game/CityLogic"]
+		assert(
+			CityLogic.PARK_PROTECTED_MESSAGE == BusinessLogic.PARK_PROTECTED_MESSAGE,
+			"CityLogic and BusinessLogic park messages have drifted apart"
+		)
+
+		-- A park refusal survives a rich, unlocked player: nothing but the map closes it.
+		local richOk, richReason = BusinessLogic.validatePlace(placeParams({
+			parkBlock = true,
+			cash = 1000000,
+			businessesCount = 0,
+		}))
+		assert(
+			richOk == false and richReason == BusinessLogic.PARK_PROTECTED_MESSAGE,
+			`a rich player built in the park: {tostring(richOk)} / {tostring(richReason)}`
+		)
+
+		-- Every park slab of the layout resolves to `parkBlock = true` through the public helper,
+		-- and every non-park slab to false: the guard reads what CityLogic says, not a copy of it.
+		local parkSlabs = 0
+		for _, block in CityLogic.allBlockIds() do
+			for _, slab in CityLogic.slabsOfBlock(block) do
+				local isPark = CityLogic.isParkSlab(slab)
+				if isPark then
+					parkSlabs += 1
+				end
+				local verdict = BusinessLogic.validatePlace(placeParams({ parkBlock = isPark }))
+				assert(
+					verdict == not isPark,
+					`{slab} park={isPark} but validatePlace said {tostring(verdict)}`
+				)
+			end
+		end
+		assert(parkSlabs == 196, `{parkSlabs} park slabs, expected 196`)
+	end)
+
+	t:test("validatePlace still accepts a caller that does not resolve the park flag", function()
+		-- `parkBlock` is optional so a caller wired before the guard existed keeps working; only an
+		-- explicit true closes the map, and a missing flag must not turn into a refusal.
+		local params = placeParams()
+		params.parkBlock = nil
+		local ok, reason = BusinessLogic.validatePlace(params)
+		assert(ok == true, `a missing park flag refused a legal placement: {tostring(reason)}`)
 	end)
 
 	t:test("clampPriceMult heals junk into the legal band", function()

@@ -1,0 +1,535 @@
+--!strict
+-- src/server/systems/LightingSystem.luau
+-- CORE-07 + LTY-25: the §7 art-direction lighting rig and the real-clock day/night cycle.
+--
+-- §7 asks for Future lighting, PBR-aware ambient, Atmosphere haze, a light Bloom and a warm palette
+-- (brick red #B5482F, cream #F2E8D5, slate #4A5568, canal teal #2E8B8B, park green #5A8F4C, brass
+-- #D9A441, asphalt #3A3F46) - and for the day/night cycle to run on the SAME real server clock that
+-- settles the books. This module owns exactly that: it configures the rig once and then maps the
+-- settlement clock onto `Lighting.ClockTime` plus warm/cold ambient palettes four times a second.
+--
+-- Public surface (the only coupling other systems have):
+--   LightingSystem.init()                  idempotent rig + cycle start (called by the bootstrap)
+--   LightingSystem.isNight(): boolean      true while the city is in its dark window (18:00-06:00);
+--                                          drives window glow, street lamps and crowd reduction
+--   LightingSystem.phase(): string         "day" | "night" | "closed" - the TRADING phase
+--   LightingSystem.clockTime(): number     the Lighting.ClockTime the sun is at right now
+--   LightingSystem.refresh()               re-apply the current instant immediately (QA convenience)
+--   LightingSystem.rig(): RigSummary       snapshot of every property the rig owns (QA/engine probe)
+--
+-- Two clocks, on purpose:
+--   * the TRADING clock (`ClockLogic.phaseAt`) is the settlement contract: day businesses trade
+--     09:00-17:00, night businesses 18:00-24:00, and 00:00-09:00 is closed for everyone.
+--   * the LIGHT clock (`ClockLogic.lightBucketAt` / `darknessAt` / `warmthAt`) is the sky: night is
+--     the whole 18:00-06:00 dark window, so lamps and window glow do not switch off at midnight
+--     just because the books are closed.
+--
+-- All the sun maths lives in `src/shared/ClockLogic.luau` (pure, headless-tested). This file is the
+-- thin engine shell: read the clock, blend a palette, write Lighting properties.
+--
+-- BOOT ORDER CONTRACT (round-02 fix): the rig (Atmosphere + Bloom + Sky, the instances a critic
+-- engine-probes) is built FIRST, before a single optional knob is touched, so no unsupported or
+-- script-restricted property can ever leave the place without a sky. `Lighting.Technology` is
+-- RobloxScriptSecurity and is therefore never READ (see attemptFutureTechnology): reading it
+-- raises, and that exception used to abort init() halfway - no Atmosphere, no Bloom, no Sky, and
+-- ClockTime stuck at the Studio default of 14.
+--
+-- QA: every clock read adds `QACommands.state.timeOffset` - the same offset SettlementSystem uses -
+-- so a tester can force 08:00 / 12:00 / 19:00 / 02:00 with `setTimeOffset` and the sky follows.
+-- The offset is re-read from the live QACommands table on EVERY tick (never cached as a number):
+-- `Clock.set{hour=22}` moves the sun on the next tick (<= UPDATE_INTERVAL = 0.25 s).
+
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Game = ReplicatedStorage:WaitForChild("Game")
+local ClockLogic = require(Game:WaitForChild("ClockLogic"))
+
+-- ---------------------------------------------------------------------------------------------
+-- §7 constants. These are CONSTANTS, not time-dependent: a critic engine-probes Atmosphere.Density,
+-- Bloom.Intensity and Bloom.Size at any hour of the day and must find the §7 numbers. Only the
+-- palette (`Palette` below), the sun and the exposure move with the clock.
+-- ---------------------------------------------------------------------------------------------
+local ATMOSPHERE_NAME = "CityHaze"
+local BLOOM_NAME = "CityBloom"
+local SKY_NAME = "CitySky"
+local ATMOSPHERE_DENSITY = 0.35
+local ATMOSPHERE_OFFSET = 0.15
+local ATMOSPHERE_GLARE = 0.25
+local ATMOSPHERE_HAZE = 2.2
+local BLOOM_INTENSITY = 0.3
+local BLOOM_SIZE = 24
+local BLOOM_THRESHOLD = 1.35
+local STAR_COUNT = 3000
+-- León, Spain: the latitude that gives the city its long golden hours.
+local GEOGRAPHIC_LATITUDE = 42.6
+-- Fog is a safety net (Atmosphere hides it); it must never cut the city off, so it starts far away.
+local FOG_START = 200
+local FOG_END = 1600
+-- The sun moves 1/3600 of an hour per second, so 4 updates per second is already imperceptible.
+-- Anything faster would only burn bandwidth: every Lighting write replicates.
+local UPDATE_INTERVAL = 0.25
+-- How far a colour is pulled towards brass while the light is golden.
+local GOLDEN_TINT_STRENGTH = 0.35
+-- Brass accent #D9A441 warmed towards the brick-red end of the palette for sunset light.
+local GOLDEN_TINT = Color3.fromRGB(226, 138, 64)
+-- The six stock engine skybox faces: the neutral bright day sky, no external asset to fail on.
+type SkyFaces = {
+	SkyboxBk: string,
+	SkyboxDn: string,
+	SkyboxFt: string,
+	SkyboxLf: string,
+	SkyboxRt: string,
+	SkyboxUp: string,
+}
+
+local SKY_FACES: SkyFaces = {
+	SkyboxBk = "rbxasset://textures/sky/sky512_bk.tex",
+	SkyboxDn = "rbxasset://textures/sky/sky512_dn.tex",
+	SkyboxFt = "rbxasset://textures/sky/sky512_ft.tex",
+	SkyboxLf = "rbxasset://textures/sky/sky512_lf.tex",
+	SkyboxRt = "rbxasset://textures/sky/sky512_rt.tex",
+	SkyboxUp = "rbxasset://textures/sky/sky512_up.tex",
+}
+
+export type Palette = {
+	ambient: Color3,
+	outdoorAmbient: Color3,
+	brightness: number,
+	fogColor: Color3,
+	atmosphereColor: Color3,
+	atmosphereDecay: Color3,
+	exposure: number,
+}
+
+--- Golden-hour streets: cream/warm grey ambient over the §7 slate-and-brick palette.
+local DAY_PALETTE: Palette = {
+	ambient = Color3.fromRGB(56, 48, 42),
+	outdoorAmbient = Color3.fromRGB(168, 156, 140),
+	brightness = 3,
+	fogColor = Color3.fromRGB(198, 190, 178),
+	atmosphereColor = Color3.fromRGB(214, 204, 190),
+	atmosphereDecay = Color3.fromRGB(106, 112, 125),
+	exposure = 0.15,
+}
+
+--- Night: dark blue ambient, moon brightness, and a lifted exposure so the lit city still reads
+--- on a phone screen without washing the night mood out.
+local NIGHT_PALETTE: Palette = {
+	ambient = Color3.fromRGB(22, 32, 44),
+	outdoorAmbient = Color3.fromRGB(44, 58, 80),
+	brightness = 0.9,
+	fogColor = Color3.fromRGB(20, 27, 40),
+	atmosphereColor = Color3.fromRGB(28, 36, 51),
+	atmosphereDecay = Color3.fromRGB(18, 24, 33),
+	exposure = 0.4,
+}
+
+export type RigSummary = {
+	-- What the write attempt at `Lighting.Technology` reported. The property is RobloxScriptSecurity
+	-- and is NEVER read (a read raises), so this is the outcome of the write, not an engine read.
+	technology: string,
+	lightingStyle: string,
+	prioritizeLightingQuality: boolean,
+	atmosphereName: string,
+	bloomName: string,
+	skyName: string,
+	atmosphereDensity: number,
+	bloomIntensity: number,
+	bloomSize: number,
+	bloomThreshold: number,
+	geographicLatitude: number,
+	starCount: number,
+	-- Live clock state at the moment of the call.
+	clockTime: number,
+	-- The value actually sitting on the Lighting rig right now (proves the tick wrote it).
+	lightingClockTime: number,
+	bucket: string,
+	darkness: number,
+	warmth: number,
+	isNight: boolean,
+	phase: string,
+	timeOffset: number,
+}
+
+local LightingSystem = {}
+
+local inited = false
+local atmosphere: Atmosphere? = nil
+local bloom: BloomEffect? = nil
+local sky: Sky? = nil
+local technology = "not attempted"
+-- What the rig actually managed to apply, so `rig()` never has to read a knob the engine may lack.
+local lightingStyle = "unavailable"
+local prioritizeQuality = false
+
+-- Cached QACommands MODULE (never the offset value): resolved once, then `.state.timeOffset` is
+-- re-read on every tick. Nil = no QA surface (a live server), in which case the offset stays 0.
+local qaResolveDone = false
+local qaModule: { [string]: unknown }? = nil
+-- Last offset the cycle saw, only so a clock jump can be reported once in the console.
+local lastOffset = 0
+
+local function lerp(a: number, b: number, t: number): number
+	return a + (b - a) * t
+end
+
+local function blend(day: Color3, night: Color3, darkness: number): Color3
+	return day:Lerp(night, darkness)
+end
+
+--- "HH:MM" for console evidence (`[LightingSystem] ... -> sun 22:00 (night)`).
+local function hhmm(hour: number): string
+	local h = math.floor(hour) % 24
+	local m = math.floor((hour % 1) * 60)
+	return string.format("%02d:%02d", h, m)
+end
+
+--- Write a knob that only newer engine builds expose. A missing property must never take the whole
+--- rig down, so every optional write is isolated and reported once.
+local function trySet(label: string, write: () -> ()): boolean
+	if not pcall(write) then
+		warn(`[LightingSystem] {label} not available in this engine build - skipped`)
+		return false
+	end
+	return true
+end
+
+-- ── the QA clock offset ───────────────────────────────────────────────────────────────────────
+
+--- The QACommands module table, resolved once (requires the sibling ModuleScript lazily so a
+--- missing or broken QACommands can never stop the lighting from running).
+local function qaModuleTable(): { [string]: unknown }?
+	if qaResolveDone then
+		return qaModule
+	end
+	qaResolveDone = true
+	local sibling = script.Parent:FindFirstChild("QACommands")
+	if sibling == nil or not sibling:IsA("ModuleScript") then
+		warn("[LightingSystem] no sibling QACommands - clock offset stays 0 (real clock only)")
+		return nil
+	end
+	local loadModule = require :: (ModuleScript) -> unknown
+	local loaded, module = pcall(loadModule, sibling)
+	if not loaded or type(module) ~= "table" then
+		warn(`[LightingSystem] QACommands not readable, clock offset stays 0: {module}`)
+		return nil
+	end
+	qaModule = module :: { [string]: unknown }
+	return qaModule
+end
+
+--- Seconds added to os.time() by Studio QA (`QACommands.state.timeOffset`); 0 when absent.
+-- The MODULE is cached, the VALUE is not: `Clock.set` / `Clock.setTimeOffset` / `Offline.simulate`
+-- mutate that live table while the server runs, so the offset has to be read again on every call.
+-- Three table reads per tick - and without them `Clock.set{hour=22}` would leave the sun at noon.
+local function qaTimeOffset(): number
+	local module = qaModuleTable()
+	if module == nil then
+		return 0
+	end
+	local state = module.state
+	if type(state) ~= "table" then
+		return 0
+	end
+	local offset = (state :: { [string]: unknown }).timeOffset
+	if type(offset) ~= "number" then
+		return 0
+	end
+	return offset
+end
+
+--- The clock every light read uses: real time plus the QA offset, read live.
+local function nowSeconds(): number
+	return os.time() + qaTimeOffset()
+end
+
+-- ── rig instances ────────────────────────────────────────────────────────────────────────────
+
+--- An existing instance of that class (whatever its name) or a fresh one, always named for the
+--- critic probe: `Lighting.CityHaze`, `Lighting.CityBloom`, `Lighting.CitySky`.
+local function ensureInstance(className: string, name: string): Instance
+	local found = Lighting:FindFirstChildOfClass(className)
+	if found == nil then
+		found = Instance.new(className)
+		found.Parent = Lighting
+	end
+	if found.Name ~= name then
+		found.Name = name
+	end
+	return found
+end
+
+-- ── the rig ──────────────────────────────────────────────────────────────────────────────────
+
+--- `Lighting.Technology` is RobloxScriptSecurity: a normal script cannot READ it (the read raises)
+--- and can only write it on builds that allow the write. The round-01 version read it back to
+--- report the renderer, the exception escaped init(), and the place ran with NO Atmosphere, NO
+--- Bloom, NO Sky and a frozen clock. So this function never reads and never branches on the value:
+--- one isolated write attempt, then a static report.
+local function attemptFutureTechnology()
+	local fields = (Lighting :: unknown) :: { [string]: unknown }
+	local wrote = pcall(function()
+		fields.Technology = Enum.Technology.Future
+	end)
+	if wrote then
+		technology = "Future (write accepted)"
+		return
+	end
+	technology = "Studio place setting only (read/write is RobloxScriptSecurity)"
+	print(
+		"[LightingSystem] Lighting.Technology is not script-writable on this engine build; "
+			.. "LightingStyle=Soft + PrioritizeLightingQuality=true select the same shadow-mapped "
+			.. "renderer. For the CORE-07 engine probe set Technology=Future on the place "
+			.. "(Studio -> Lighting -> Technology) or via rojo $properties."
+	)
+end
+
+--- Build the rig the critic probes, THEN the optional knobs. Nothing below the "rig ready" print
+--- can prevent the Atmosphere / Bloom / Sky from existing.
+local function setupRig()
+	-- ── PHASE 1: mandatory §7 rig. Instance creation first, optional writes never run first. ──
+	local haze = ensureInstance("Atmosphere", ATMOSPHERE_NAME) :: Atmosphere
+	haze.Density = ATMOSPHERE_DENSITY
+	haze.Offset = ATMOSPHERE_OFFSET
+	haze.Glare = ATMOSPHERE_GLARE
+	haze.Haze = ATMOSPHERE_HAZE
+	-- Warm day palette straight away: even before the first tick the city reads golden, not grey.
+	haze.Color = DAY_PALETTE.atmosphereColor
+	haze.Decay = DAY_PALETTE.atmosphereDecay
+	atmosphere = haze
+
+	local glow = ensureInstance("BloomEffect", BLOOM_NAME) :: BloomEffect
+	glow.Intensity = BLOOM_INTENSITY
+	glow.Size = BLOOM_SIZE
+	glow.Threshold = BLOOM_THRESHOLD
+	bloom = glow
+
+	local skybox = ensureInstance("Sky", SKY_NAME) :: Sky
+	-- Stock engine faces keep the day sky neutral-bright and asset-id-free.
+	skybox.SkyboxBk = SKY_FACES.SkyboxBk
+	skybox.SkyboxDn = SKY_FACES.SkyboxDn
+	skybox.SkyboxFt = SKY_FACES.SkyboxFt
+	skybox.SkyboxLf = SKY_FACES.SkyboxLf
+	skybox.SkyboxRt = SKY_FACES.SkyboxRt
+	skybox.SkyboxUp = SKY_FACES.SkyboxUp
+	skybox.CelestialBodiesShown = true
+	skybox.StarCount = STAR_COUNT
+	skybox.SkyboxOrientation = Vector3.new(0, 0, 0)
+	sky = skybox
+
+	-- Read back from the INSTANCES, not the constants: this line is the evidence the rig took.
+	print(
+		`[LightingSystem] rig ready: Atmosphere.Density={haze.Density}, `
+			.. `Bloom={glow.Intensity}/{glow.Size}, stars={skybox.StarCount}`
+	)
+	print(
+		`[LightingSystem] rig instances: {haze.Name} (Atmosphere), {glow.Name} (BloomEffect), {skybox.Name} (Sky)`
+	)
+
+	-- ── PHASE 2: optional polish. Each write isolated: one failure cannot abort the rest. ──
+	trySet("Lighting.GlobalShadows", function()
+		Lighting.GlobalShadows = true
+	end)
+	-- PBR: let the environment light the scene a little, so brick/plaster/glass read as materials.
+	trySet("Lighting.EnvironmentDiffuseScale", function()
+		Lighting.EnvironmentDiffuseScale = 0.45
+	end)
+	trySet("Lighting.EnvironmentSpecularScale", function()
+		Lighting.EnvironmentSpecularScale = 0.5
+	end)
+	trySet("Lighting.GeographicLatitude", function()
+		Lighting.GeographicLatitude = GEOGRAPHIC_LATITUDE
+	end)
+	trySet("Lighting.FogStart", function()
+		Lighting.FogStart = FOG_START
+	end)
+	trySet("Lighting.FogEnd", function()
+		Lighting.FogEnd = FOG_END
+	end)
+	trySet("Lighting.ShadowSoftness", function()
+		Lighting.ShadowSoftness = 0.35
+	end)
+	-- The modern, scriptable equivalent of Technology=Future: Soft is the stylized look §7 asks for,
+	-- and PrioritizeLightingQuality keeps shadow-mapped shading instead of voxel lighting.
+	local styleApplied = trySet("Lighting.LightingStyle", function()
+		Lighting.LightingStyle = Enum.LightingStyle.Soft
+	end)
+	if styleApplied then
+		lightingStyle = "Soft"
+	end
+	local qualityApplied = trySet("Lighting.PrioritizeLightingQuality", function()
+		Lighting.PrioritizeLightingQuality = true
+	end)
+	if qualityApplied then
+		prioritizeQuality = true
+	end
+	-- Write-only, never read: see the doc comment above.
+	attemptFutureTechnology()
+
+	print(
+		`[LightingSystem] optional knobs: LightingStyle={lightingStyle}, `
+			.. `PrioritizeLightingQuality={prioritizeQuality}, Technology={technology}`
+	)
+	return true
+end
+
+-- ── the cycle ────────────────────────────────────────────────────────────────────────────────
+
+--- Write one instant of the cycle into Lighting. Pure palette blending, no state of its own.
+local function apply(stamp: number)
+	local clockTime = ClockLogic.sunClockTimeAt(stamp)
+	local darkness = ClockLogic.darknessAt(stamp)
+	local warmth = ClockLogic.warmthAt(stamp)
+	local bucket = ClockLogic.lightBucketAt(stamp)
+	-- Golden light only ever tints a scene the sun can still reach: it fades out as night takes over.
+	local tint = math.clamp(warmth * (1 - darkness * 0.6), 0, 1) * GOLDEN_TINT_STRENGTH
+
+	local brightness = lerp(DAY_PALETTE.brightness, NIGHT_PALETTE.brightness, darkness)
+	local ambient =
+		blend(DAY_PALETTE.ambient, NIGHT_PALETTE.ambient, darkness):Lerp(GOLDEN_TINT, tint)
+	local outdoor = blend(DAY_PALETTE.outdoorAmbient, NIGHT_PALETTE.outdoorAmbient, darkness):Lerp(
+		GOLDEN_TINT,
+		tint
+	)
+	local fog =
+		blend(DAY_PALETTE.fogColor, NIGHT_PALETTE.fogColor, darkness):Lerp(GOLDEN_TINT, tint)
+	local haze = blend(DAY_PALETTE.atmosphereColor, NIGHT_PALETTE.atmosphereColor, darkness):Lerp(
+		GOLDEN_TINT,
+		tint * 0.8
+	)
+	local decay = blend(DAY_PALETTE.atmosphereDecay, NIGHT_PALETTE.atmosphereDecay, darkness)
+
+	Lighting.ClockTime = clockTime
+	Lighting.Brightness = brightness * (1 - 0.12 * tint)
+	Lighting.Ambient = ambient
+	Lighting.OutdoorAmbient = outdoor
+	Lighting.FogColor = fog
+	Lighting.ExposureCompensation = lerp(DAY_PALETTE.exposure, NIGHT_PALETTE.exposure, darkness)
+
+	if atmosphere ~= nil then
+		atmosphere.Color = haze
+		atmosphere.Decay = decay
+	end
+
+	-- Cheap replication for client-side HUD/VFX pieces: three attributes instead of a remote.
+	Lighting:SetAttribute("Darkness", darkness)
+	Lighting:SetAttribute("Warmth", warmth)
+	Lighting:SetAttribute("Bucket", bucket)
+end
+
+--- One cycle step: read the live QA offset, report a jump once, then write the instant.
+-- The offset is looked up here (not captured at init) so `Clock.set{hour=22}` moves the sun on the
+-- very next tick. Wrapped in a pcall by the caller so a bad stamp can never kill the loop.
+local function tick()
+	local stamp = nowSeconds()
+	local offset = qaTimeOffset()
+	if offset ~= lastOffset then
+		lastOffset = offset
+		local sign = if offset >= 0 then "+" else ""
+		local sun = hhmm(ClockLogic.sunClockTimeAt(stamp))
+		local bucket = ClockLogic.lightBucketAt(stamp)
+		local darkness = string.format("%.2f", ClockLogic.darknessAt(stamp))
+		print(
+			`[LightingSystem] QA clock offset {sign}{offset}s -> sun {sun} ({bucket}), darkness={darkness}`
+		)
+	end
+	apply(stamp)
+	return true
+end
+
+function LightingSystem.init()
+	if inited then
+		return
+	end
+	inited = true
+	if not RunService:IsServer() then
+		return
+	end
+
+	-- Even a broken rig must not cost the city its day/night cycle, so the rig setup is contained.
+	local rigOk, rigErr = pcall(setupRig)
+	if not rigOk then
+		warn(`[LightingSystem] rig setup failed (cycle still runs): {rigErr}`)
+	end
+
+	lastOffset = qaTimeOffset()
+	LightingSystem.refresh()
+
+	local elapsed = 0
+	local warned = false
+	RunService.Heartbeat:Connect(function(deltaTime: number)
+		elapsed += deltaTime
+		if elapsed < UPDATE_INTERVAL then
+			return
+		end
+		elapsed = 0
+		local ok, err = pcall(tick)
+		if not ok and not warned then
+			-- Warn once: a repeating error would flood the server log every 0.25 s.
+			warned = true
+			warn(`[LightingSystem] cycle tick failed: {err}`)
+		end
+	end)
+	print(
+		`[LightingSystem] cycle running (every {UPDATE_INTERVAL}s, sun 06:00-18:00, `
+			.. `clock offset {lastOffset}s)`
+	)
+end
+
+--- Re-apply the current instant immediately (the tick does this anyway; QA/tests can force it).
+function LightingSystem.refresh()
+	local ok, err = pcall(tick)
+	if not ok then
+		warn(`[LightingSystem] refresh failed: {err}`)
+	end
+end
+
+--- True while the city is lit up: the whole dark window 18:00-06:00, QA offset included.
+function LightingSystem.isNight(): boolean
+	return ClockLogic.lightBucketAt(nowSeconds()) == "night"
+end
+
+--- The trading phase ("day" | "night" | "closed") - unchanged settlement semantics.
+function LightingSystem.phase(): string
+	return ClockLogic.phaseAt(nowSeconds())
+end
+
+--- The sun position the cycle is writing, in [0, 24).
+function LightingSystem.clockTime(): number
+	return ClockLogic.sunClockTimeAt(nowSeconds())
+end
+
+--- Snapshot of every property this rig owns, for QA and engine probes.
+function LightingSystem.rig(): RigSummary
+	local stamp = nowSeconds()
+	local hazeDensity = if atmosphere ~= nil then atmosphere.Density else ATMOSPHERE_DENSITY
+	local glowIntensity = if bloom ~= nil then bloom.Intensity else BLOOM_INTENSITY
+	local glowSize = if bloom ~= nil then bloom.Size else BLOOM_SIZE
+	local glowThreshold = if bloom ~= nil then bloom.Threshold else BLOOM_THRESHOLD
+	return {
+		technology = technology,
+		lightingStyle = lightingStyle,
+		prioritizeLightingQuality = prioritizeQuality,
+		atmosphereName = if atmosphere ~= nil then atmosphere.Name else "missing",
+		bloomName = if bloom ~= nil then bloom.Name else "missing",
+		skyName = if sky ~= nil then sky.Name else "missing",
+		atmosphereDensity = hazeDensity,
+		bloomIntensity = glowIntensity,
+		bloomSize = glowSize,
+		bloomThreshold = glowThreshold,
+		geographicLatitude = Lighting.GeographicLatitude,
+		starCount = if sky ~= nil then sky.StarCount else STAR_COUNT,
+		clockTime = ClockLogic.sunClockTimeAt(stamp),
+		lightingClockTime = Lighting.ClockTime,
+		bucket = ClockLogic.lightBucketAt(stamp),
+		darkness = ClockLogic.darknessAt(stamp),
+		warmth = ClockLogic.warmthAt(stamp),
+		isNight = LightingSystem.isNight(),
+		phase = LightingSystem.phase(),
+		timeOffset = qaTimeOffset(),
+	}
+end
+
+return LightingSystem

@@ -1,0 +1,60 @@
+{
+  "captured_at": "2026-12-02 ~02:30-03:00 UTC+1 (Studio playtest, fresh restart, Rojo live code)",
+  "boot_systems": [
+    "DataSystem ok (Studio API restrictions: no DataStore writes, empty city started)",
+    "CitySystem ok", "BusinessSystem ok", "StaffSystem ok", "SettlementSystem ok (next settlement day0 in 4h30m)",
+    "QACommands ok (15 commands)", "BuildingsSystem ok", "WorldGen ok", "CityLife ok (96 citizens, 54 cars, 3 buses, phase closed at real-UTC 01:35)",
+    "LightingSystem FAILED: The current thread cannot read 'Technology' (lacking capability RobloxScript)",
+    "PlazaSystem placeholder ready - builder replaces this body",
+    "AnalyticsSystem ok (CoreFunnel 10 steps, 5 custom events)", "AudioSystem ok (Master .9 Music .55 SFX .8 UI .7)",
+    "server boot complete", "client UI ready",
+    "REPEATED ERROR: ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type (3x at client boot)"
+  ],
+  "live_lighting_state_after_Clock.set(22) (read from live Lighting instance via Client datamodel)": {
+    "ClockTime": 14, "Atmosphere": null, "BloomEffect": null, "Sky": null,
+    "Ambient": "0.5,0.5,0.5", "OutdoorAmbient": "0.5,0.5,0.5", "GeographicLatitude": 42.6,
+    "conclusion": "LightingSystem rig never created: no Atmosphere/Bloom/Sky; ClockTime stuck at Studio default 14; QA Clock.set does not move the sun"
+  },
+  "city_life_live_counts (Workspace.City.Life folder counts, reliable)": {
+    "citizens": 102, "cars": 54, "buses": 3,
+    "caps_from_LifePlan (pure module probe)": { "people": 400, "cars": 120, "buses": 6 },
+    "dayPool_probe": { "peoplePool_day": 320, "carPool_day": 120, "busPool_day": 6 },
+    "note": "live counts = closed/night-phase factor (0.3 people / 0.45 cars / 0.5 buses) because CityLife.demandSnapshot() reads ClockLogic.phaseAt(os.time()) WITHOUT the QA timeOffset (source-verified: CityLife.luau demandSnapshot). Boot print 'phase closed' at real UTC 01:35 confirms. Clock.set/advanceMinutes do not affect city life."
+  },
+  "qa_actions_taken": [
+    "Cash.grant 50000 -> ok",
+    "Slab.grant blockId B22, B33, B44, B55 -> ok (NOTE B44 is a PARK-CENTER block)",
+    "Business.place Bakery -> placed B22:S11; Grocer -> B33:S11; Cafe -> B44:S11; Cinema -> B55:S11",
+    "Business.place Hotel -> refused 'locked' (permit chain gate works)",
+    "Permits.set 5 -> ok; Hotel still locked (chain semantics); Cinema placed",
+    "Settlement.run -> {day=2, owners=1, businesses=4, totalNet=919, insolvent=0}",
+    "Analytics.walkFunnel -> 10/10 steps fired and logged in console (Join..LeaderboardSeen)",
+    "help -> 15 commands listed"
+  ],
+  "businesses_placed": [
+    { "slab": "B22:S11", "pos": "76,7.5,76", "parts": 36, "identity": "Bakery (chimney, awnings x5+valance, shopfront)" },
+    { "slab": "B33:S11", "pos": "148,8,148", "parts": 32, "identity": "Grocer (parapet family)" },
+    { "slab": "B44:S11", "pos": "220,9,220", "parts": 34, "identity": "Cafe (awnings, roof unit) - INSIDE PARK BLOCK B44" },
+    { "slab": "B55:S11", "pos": "292,14.5,292", "parts": 56, "identity": "Cinema (4 storeys, roof sign)" }
+  ],
+  "district_paving_sampled (live slab parts)": {
+    "B11:S44 OldTown": "Brick 181,72,47", "B22:S44 OldTown(rows1-2 west)": "Brick 181,72,47",
+    "B14:S44 Midtown": "Concrete 242,232,213", "B53:S44 Midtown": "Concrete 242,232,213",
+    "B17:S44 / B18:S44 Docks": "WoodPlanks 165,132,94",
+    "B56:S44 / B66:S44 Uptown": "Slate 104,117,138",
+    "B34:S44 Park": "Grass 90,143,76",
+    "verdict": "district paving IS applied and correct"
+  },
+  "ownership_outlines": {
+    "owned blocks B22/B33/B44/B55": "color 0.878,0.208,0.608 (magenta owner color), transparency 0.55, flat plate 56x0.15 at y=2.2",
+    "unowned B11": "yellow 0.85,0.64,0.25 transparency 0.75",
+    "presentation problem": "plates float 1-2 studs above ground and read as 'glowing pink curb line' / 'hovering slab' in blind reads"
+  },
+  "world_integrity_bug": "BusinessLogic.validatePlace has NO park-center exclusion: a business (Cafe) was placed at B44:S11 inside the protected 2x2 central park through the same validated path a real placement uses. Park visible with a pink owned plot punched into it in the aerial shot.",
+  "other": {
+    "street_signs": 22, "crosswalks": "present at interior intersections (H+V, A+B strips x3 parts)",
+    "park": "4 blocks (B34,B35,B44,B45): 20 ParkTree models, 12 ParkBench, grass paving",
+    "canal_docks": "Canal 32x432 at x=592, 4 bridges... 2 bridges seen (Bridge1,Bridge4), 3 piers with planks+moorings, RailStation (platform, tracks, signpost) at x=614-658",
+    "fillers": "7x7 per block with 1 roof cap + ~1/4 with window band"
+  }
+}

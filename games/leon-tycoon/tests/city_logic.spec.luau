@@ -24,6 +24,25 @@ return function(t, m)
 		return total
 	end
 
+	local function checkRgb(rgb: { r: number, g: number, b: number }, label: string): ()
+		local values = { rgb.r, rgb.g, rgb.b }
+		local names = { "r", "g", "b" }
+		for index = 1, 3 do
+			local value = values[index]
+			local channel = names[index]
+			assert(type(value) == "number", `{label} {channel} is {type(value)}, expected a number`)
+			assert(value >= 0 and value <= 255, `{label} {channel} is {value}, outside 0..255`)
+			assert(value == math.floor(value), `{label} {channel} is {value}, expected an integer`)
+		end
+	end
+
+	local function sameRgb(
+		a: { r: number, g: number, b: number },
+		b: { r: number, g: number, b: number }
+	): boolean
+		return a.r == b.r and a.g == b.g and a.b == b.b
+	end
+
 	t:test("grid constants match the design spec", function()
 		assert(CityLogic.BLOCKS_W == 8, `BLOCKS_W is {CityLogic.BLOCKS_W}, expected 8`)
 		assert(CityLogic.BLOCKS_H == 6, `BLOCKS_H is {CityLogic.BLOCKS_H}, expected 6`)
@@ -217,5 +236,319 @@ return function(t, m)
 
 		local x5, z5 = CityLogic.slabCenterWorld("B21:S11")
 		assert(x5 == 4 and z5 == 76, `B21:S11 centre is ({x5}, {z5}), expected (4, 76)`)
+	end)
+
+	-- LTY-26: district theming (GAME_SPEC §7 art direction).
+
+	t:test("every district has a paving theme with palette-legal colours", function()
+		local order = CityLogic.districtOrder()
+		assert(#order == 5, `expected 5 districts, got {#order}`)
+		for _, id in order do
+			local theme = CityLogic.districtTheme(id)
+			assert(theme ~= nil, `district "{id}" has no theme`)
+			assert(theme.id == id, `theme id is {theme.id}, expected {id}`)
+			assert(#theme.slabMaterial > 0, `{id} has no slab material`)
+			assert(#theme.edgeMaterial > 0, `{id} has no edge material`)
+			checkRgb(theme.slabColor, `{id}.slabColor`)
+			checkRgb(theme.edgeColor, `{id}.edgeColor`)
+			checkRgb(theme.outlineColor, `{id}.outlineColor`)
+			checkRgb(CityLogic.districtKerbColor(id), `{id} kerb colour`)
+			assert(#CityLogic.districtKerbMaterial(id) > 0, `{id} has no kerb material`)
+			assert(theme.slabColor ~= theme.edgeColor, `{id} body and kerb are the same colour`)
+			assert(
+				CityLogic.districtMaterial(id) == theme.slabMaterial,
+				`districtMaterial({id}) disagrees with the theme`
+			)
+		end
+		assert(CityLogic.districtTheme("Atlantis") == nil, "unknown district returned a theme")
+	end)
+
+	t:test("district themes read as their §7 material characters", function()
+		local brick = CityLogic.PALETTE.brick
+		local cream = CityLogic.PALETTE.cream
+		local slate = CityLogic.PALETTE.slate
+		local teal = CityLogic.PALETTE.canalTeal
+		local green = CityLogic.PALETTE.parkGreen
+
+		local oldTown = CityLogic.districtTheme("OldTown")
+		assert(oldTown ~= nil, "OldTown has no theme")
+		assert(oldTown.slabMaterial == "Brick", `OldTown paving is {oldTown.slabMaterial}`)
+		assert(sameRgb(oldTown.slabColor, brick), "OldTown is not brick red")
+		assert(oldTown.edgeMaterial == "Slate", `OldTown kerb is {oldTown.edgeMaterial}`)
+		assert(sameRgb(oldTown.edgeColor, slate), "OldTown kerb is not slate")
+
+		local midtown = CityLogic.districtTheme("Midtown")
+		assert(midtown ~= nil, "Midtown has no theme")
+		assert(midtown.slabMaterial == "Concrete", `Midtown paving is {midtown.slabMaterial}`)
+		assert(sameRgb(midtown.slabColor, cream), "Midtown is not cream plaster")
+		assert(
+			midtown.edgeMaterial == "Glass",
+			`Midtown kerb is {midtown.edgeMaterial}, expected glass`
+		)
+
+		local uptown = CityLogic.districtTheme("Uptown")
+		assert(uptown ~= nil, "Uptown has no theme")
+		assert(uptown.slabMaterial == "Slate", `Uptown paving is {uptown.slabMaterial}`)
+		assert(
+			uptown.edgeMaterial == "Glass",
+			`Uptown kerb is {uptown.edgeMaterial}, expected glass`
+		)
+		assert(
+			uptown.slabColor.b > uptown.slabColor.r,
+			"Uptown paving is not cooler than it is warm"
+		)
+
+		local docks = CityLogic.districtTheme("Docks")
+		assert(docks ~= nil, "Docks has no theme")
+		assert(docks.slabMaterial == "WoodPlanks", `Docks paving is {docks.slabMaterial}`)
+		assert(sameRgb(docks.edgeColor, teal), "Docks kerb is not canal teal")
+
+		local parkside = CityLogic.districtTheme("Parkside")
+		assert(parkside ~= nil, "Parkside has no theme")
+		assert(parkside.edgeMaterial == "Grass", `Parkside kerb is {parkside.edgeMaterial}`)
+		assert(sameRgb(parkside.edgeColor, green), "Parkside kerb is not park green")
+	end)
+
+	t:test("block outline tints mirror the star rating, park blocks stay green", function()
+		local expected: { [string]: { r: number, g: number, b: number } } = {
+			Docks = { r = 46, g = 139, b = 139 },
+			OldTown = { r = 217, g = 164, b = 65 },
+			Midtown = { r = 90, g = 143, b = 76 },
+			Uptown = { r = 139, g = 75, b = 139 },
+			Parkside = { r = 181, g = 72, b = 47 },
+		}
+		for _, id in CityLogic.districtOrder() do
+			assert(
+				sameRgb(CityLogic.districtOutlineColor(id), expected[id]),
+				`{id} outline tint does not match its star colour`
+			)
+		end
+
+		local parkGreen = CityLogic.PALETTE.parkGreen
+		for row = 1, CityLogic.BLOCKS_H do
+			for col = 1, CityLogic.BLOCKS_W do
+				local got = CityLogic.blockOutlineColor(row, col)
+				if CityLogic.isParkCenter(row, col) then
+					assert(sameRgb(got, parkGreen), `park block ({row}, {col}) is not park green`)
+				else
+					local want = expected[CityLogic.districtForBlock(row, col)]
+					assert(
+						sameRgb(got, want),
+						`block ({row}, {col}) outline tint does not match its district`
+					)
+				end
+			end
+		end
+	end)
+
+	t:test("block stars are readable per block id for the map screen", function()
+		local cases = {
+			{ block = "B18", stars = 1 },
+			{ block = "B11", stars = 2 },
+			{ block = "B14", stars = 3 },
+			{ block = "B36", stars = 4 },
+			{ block = "B34", stars = 5 },
+		}
+		for _, case in cases do
+			assert(
+				CityLogic.blockStars(case.block) == case.stars,
+				`{case.block} reports {CityLogic.blockStars(case.block)} stars, expected {case.stars}`
+			)
+		end
+		assert(CityLogic.districtStars("Parkside") == 5, "Parkside is not 5 stars")
+		local okBlock = pcall(CityLogic.blockStars, "garbage")
+		assert(okBlock == false, "blockStars accepted a malformed block id")
+		local okDistrict = pcall(CityLogic.districtMaterial, "Atlantis")
+		assert(okDistrict == false, "districtMaterial accepted an unknown district")
+	end)
+
+	t:test("the block edge ring is the 24 perimeter slabs of each 7x7 block", function()
+		local edges = 0
+		for _, block in CityLogic.allBlockIds() do
+			for _, slab in CityLogic.slabsOfBlock(block) do
+				local _, _, x, y = CityLogic.parseSlabId(slab)
+				assert(x ~= nil and y ~= nil, `{slab} is not a valid slab id`)
+				if CityLogic.isBlockEdgeSlab(x, y) then
+					edges += 1
+				end
+			end
+		end
+		assert(edges == 48 * 24, `edge ring has {edges} slabs, expected {48 * 24}`)
+		assert(CityLogic.isBlockEdgeSlab(1, 1) == true, "corner slab is not edge")
+		assert(CityLogic.isBlockEdgeSlab(7, 4) == true, "east rim slab is not edge")
+		assert(CityLogic.isBlockEdgeSlab(4, 7) == true, "south rim slab is not edge")
+		assert(CityLogic.isBlockEdgeSlab(4, 4) == false, "centre slab is edge")
+		assert(CityLogic.isBlockEdgeSlab(0, 1) == false, "out-of-range slab is edge")
+	end)
+
+	t:test("each district wears its §7 identity colour as the street-level kerb band", function()
+		-- Round-01 critic: street level had no district read. The kerb band is the block's perimeter
+		-- slab ring, i.e. the 8 studs of paving a player stands on at the road edge, so its colour
+		-- must be the district's identity colour and it must be distinguishable from that district's
+		-- own body paving (a band the same value as the paving behind it is not a kerb).
+		local identity = {
+			Docks = CityLogic.PALETTE.canalTeal,
+			OldTown = CityLogic.PALETTE.brick,
+			Midtown = CityLogic.PALETTE.cream,
+			Uptown = CityLogic.PALETTE.slate,
+			Parkside = CityLogic.PALETTE.parkGreen,
+		}
+		for _, id in CityLogic.districtOrder() do
+			local theme = CityLogic.districtTheme(id)
+			assert(theme ~= nil, `district "{id}" has no theme`)
+			local kerb = CityLogic.districtKerbColor(id)
+			checkRgb(kerb, `{id} kerb colour`)
+			assert(#CityLogic.districtKerbMaterial(id) > 0, `{id} has no kerb material`)
+
+			-- Same hue family: the kerb is the identity colour, never more than one shade (<=40 per
+			-- channel) away from it, and never LIGHTER than it (a lighter band reads as trim, not as
+			-- the district's own colour).
+			local want = identity[id]
+			for _, channel in { "r", "g", "b" } do
+				local wantValue = want[channel]
+				local kerbValue = kerb[channel]
+				assert(
+					kerbValue <= wantValue,
+					`{id} kerb {channel} {kerbValue} is lighter than the identity colour {wantValue}`
+				)
+				assert(
+					wantValue - kerbValue <= 40,
+					`{id} kerb {channel} {kerbValue} is a different colour from {wantValue}, not a shade`
+				)
+			end
+
+			-- Visibility rule: the band must differ from the body paving by >= 24 in L1, or a player
+			-- standing on it sees one flat field of colour instead of a kerb.
+			local body = theme.slabColor
+			local distance = math.abs(kerb.r - body.r)
+				+ math.abs(kerb.g - body.g)
+				+ math.abs(kerb.b - body.b)
+			assert(distance >= 24, `{id} kerb and body paving differ by only {distance} in L1`)
+		end
+
+		-- The two districts whose paving IS the identity colour wear a shade of it (documented in
+		-- CityLogic), the three whose paving is neutral wear the palette colour exactly.
+		local brickKerb = CityLogic.districtKerbColor("OldTown")
+		assert(
+			brickKerb.r > brickKerb.g and brickKerb.r > brickKerb.b,
+			"OldTown kerb is no longer brick red"
+		)
+		local creamKerb = CityLogic.districtKerbColor("Midtown")
+		assert(
+			creamKerb.r > creamKerb.b and creamKerb.g > creamKerb.b,
+			"Midtown kerb is no longer cream"
+		)
+		assert(CityLogic.districtKerbMaterial("Parkside") == "Grass", "Parkside kerb is not grass")
+		local okUnknown = pcall(CityLogic.districtKerbColor, "Atlantis")
+		assert(okUnknown == false, "districtKerbColor accepted an unknown district")
+		local okUnknownMaterial = pcall(CityLogic.districtKerbMaterial, "Atlantis")
+		assert(okUnknownMaterial == false, "districtKerbMaterial accepted an unknown district")
+	end)
+
+	t:test("park land is detectable at block and slab level, and says why it is closed", function()
+		-- The 2x2 park is the one part of the map nobody may build on (round-01 critic: a business
+		-- stood inside it). Both call sites need the answer at their own granularity.
+		for _, block in { "B34", "B35", "B44", "B45" } do
+			assert(CityLogic.isParkBlock(block) == true, `{block} is not detected as park`)
+		end
+		for _, block in { "B11", "B33", "B34x", "B36", "B54" } do
+			assert(CityLogic.isParkBlock(block) == false, `{block} is wrongly detected as park`)
+		end
+		assert(CityLogic.isParkSlab("B34:S11") == true, "B34:S11 is not detected as park")
+		assert(CityLogic.isParkSlab("B45:S77") == true, "B45:S77 is not detected as park")
+		assert(CityLogic.isParkSlab("B33:S11") == false, "B33:S11 (west park ring) is park")
+		assert(CityLogic.isParkSlab("B36:S11") == false, "B36:S11 (Uptown) is park")
+		assert(CityLogic.isParkSlab("nonsense") == false, "a malformed id was treated as park")
+
+		-- Slab-level and block-level answers agree with the layout for the whole city.
+		local parkSlabs = 0
+		for _, block in CityLogic.allBlockIds() do
+			for _, slab in CityLogic.slabsOfBlock(block) do
+				local row, col = CityLogic.parseBlockId(block)
+				assert(row ~= nil and col ~= nil, `{block} is not a valid block id`)
+				assert(
+					CityLogic.isParkSlab(slab) == CityLogic.isParkCenter(row, col),
+					`{slab} disagrees with isParkCenter`
+				)
+				if CityLogic.isParkSlab(slab) then
+					parkSlabs += 1
+				end
+			end
+		end
+		assert(parkSlabs == 4 * 49, `{parkSlabs} park slabs, expected 4 blocks x 49 = 196`)
+
+		assert(
+			CityLogic.PARK_PROTECTED_MESSAGE == "park blocks are protected",
+			`refusal message is "{CityLogic.PARK_PROTECTED_MESSAGE}"`
+		)
+	end)
+
+	t:test("owner colours are deterministic and stay inside the 8-colour palette", function()
+		assert(
+			CityLogic.ownerColorCount() == 8,
+			`palette has {CityLogic.ownerColorCount()} colours`
+		)
+
+		for _, id in { 0, 1, 42, 1234567, 987654321 } do
+			local first = CityLogic.ownerColor(id)
+			checkRgb(first, `ownerColor({id})`)
+			assert(
+				sameRgb(first, CityLogic.ownerColor(id)),
+				`ownerColor({id}) changed between calls`
+			)
+			local index = CityLogic.ownerColorIndex(id)
+			assert(index >= 1 and index <= 8, `ownerColorIndex({id}) is {index}, outside 1..8`)
+			local hex = CityLogic.ownerColorHex(id)
+			assert(#hex == 7, `ownerColorHex({id}) is {hex}, expected #RRGGBB`)
+			assert(string.match(hex, "^#%x%x%x%x%x%x$") ~= nil, `{hex} is not a hex colour`)
+		end
+
+		-- Eight consecutive userIds cover the whole palette (the palette must be usable by a
+		-- lobby of friends, not 8 shades of red).
+		local covered: { [string]: boolean } = {}
+		for id = 1000, 1000 + 7 do
+			covered[CityLogic.ownerColorHex(id)] = true
+		end
+		local distinct = 0
+		for _ in covered do
+			distinct += 1
+		end
+		assert(distinct == 8, `8 consecutive ids covered {distinct} colours, expected 8`)
+
+		-- Big and negative ids resolve too (no overflow, no error).
+		for _, id in { -7, 100000000000000 } do
+			local rgb = CityLogic.ownerColor(id)
+			checkRgb(rgb, `ownerColor({id})`)
+		end
+	end)
+
+	t:test("block owners tally the majority owner with a stable tie-break", function()
+		local owners: { [string]: number } = {
+			["B11:S11"] = 7,
+			["B11:S12"] = 7,
+			["B11:S13"] = 9,
+			["B12:S11"] = 4,
+			["B12:S12"] = 3,
+		}
+		local byBlock = CityLogic.blockOwners(owners)
+		assert(byBlock.B11 == 7, `B11 owner is {tostring(byBlock.B11)}, expected 7 (2 of 3 slabs)`)
+		-- A 1-1 tie goes to the lowest userId, so two players cannot make the tint flicker.
+		assert(byBlock.B12 == 3, `B12 tie went to {tostring(byBlock.B12)}, expected 3`)
+		assert(byBlock.B13 == nil, "a block with no owned slab reports an owner")
+		assert(CityLogic.blockOwner("B11", owners) == 7, "blockOwner disagrees with blockOwners")
+		assert(CityLogic.blockOwner("B68", owners) == nil, "free block reports an owner")
+
+		local junk: { [string]: number } = { garbage = 7, ["B99:S11"] = 7 }
+		local fromJunk = CityLogic.blockOwners(junk)
+		assert(next(fromJunk) == nil, "malformed slab ids produced a block owner")
+
+		-- Each block tallies only its OWN slabs.
+		local split: { [string]: number } = { ["B34:S11"] = 5, ["B35:S11"] = 6, ["B35:S12"] = 6 }
+		local splitMap = CityLogic.blockOwners(split)
+		assert(splitMap.B34 == 5, `B34 owner is {tostring(splitMap.B34)}, expected 5`)
+		assert(splitMap.B35 == 6, `B35 owner is {tostring(splitMap.B35)}, expected 6`)
+
+		assert(CityLogic.blockOfSlab("B34:S25") == "B34", "blockOfSlab did not return B34")
+		assert(CityLogic.blockOfSlab("nonsense") == nil, "blockOfSlab accepted garbage")
 	end)
 end

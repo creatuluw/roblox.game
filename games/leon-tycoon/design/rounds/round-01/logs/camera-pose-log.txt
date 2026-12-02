@@ -1,0 +1,20 @@
+Camera poses used for shots/ (screen_capture camera_position/look_at_position, Play mode; city actual bounds X 0..560(+canal to ~660), Z 0..416, center ~(280,208) — NOT centered at origin as the round brief claimed):
+
+after-aerial-city-45deg.jpg      pos (636,420,508) look (336,0,208)   [day, default 14:00 light — real UTC ~01:40, lighting rig dead so "day" is Studio default]
+after-street-intersection-1.jpg  pos (104,13,104)  look (148,9,148)   [Grocer corner at block B33]
+after-street-bakery-corner.jpg   pos (60,11,60)    look (76,9,76)     [Bakery corner at block B22]
+after-street-business-row.jpg    pos (66,11,130)   look (220,9,220)   [diagonal view toward Cinema/Cafe blocks]
+after-plaza-spawn.jpg            pos (280,10,240)  look (280,6,208)   [spawn pad]
+after-park-trees.jpg             pos (206,14,180)  look (240,7,200)   [park NW corner]
+after-docks-canal.jpg            pos (540,16,120)  look (600,4,130)   [canal + piers + RailStation]
+after-life-closeup.jpg           pos (216,8,140)   look (260,3,180)   [park east road; best of 4 life poses]
+after-golden-hour-17h-aerial.jpg pos (636,420,508) look (336,0,208)   [after Clock.set 17 — lighting UNCHANGED (rig dead)]
+after-golden-hour-17h-street.jpg pos (104,13,104)  look (148,9,148)   [after Clock.set 17 — lighting UNCHANGED]
+after-night-22h-aerial.jpg       pos (636,420,508) look (336,0,208)   [after Clock.set 22 — lighting UNCHANGED]
+after-night-22h-street.jpg       pos (104,13,104)  look (148,9,148)   [after Clock.set 22 — lighting UNCHANGED]
+after-night-22h-plaza.jpg        pos (280,10,240)  look (280,6,208)   [after Clock.set 22 — lighting UNCHANGED]
+
+Engine state proof (live Lighting instance read via Client datamodel right after Clock.set 22):
+ClockTime=14 (Studio default), Atmosphere=nil, BloomEffect=nil, Sky=nil, Ambient=0.5,0.5,0.5.
+
+QA actions before captures: Cash.grant 50000; Slab.grant B22/B33/B44/B55; Business.place Bakery, Grocer, Cafe, Cinema; Permits.set 5; Settlement.run; Analytics.walkFunnel.

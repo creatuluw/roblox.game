@@ -1,0 +1,6 @@
+Blind key round-1 (fresh random assignment; revealed AFTER judging):
+p1: X=ours(after-street-intersection-1) Y=ref(mt_09)
+p2: X=ours(after-street-business-row) Y=ref(mt_10)
+p3: X=ref(mt_11) Y=ours(after-street-bakery-corner)
+p4: X=ref(mt_08) Y=ours(after-life-closeup)
+p5: X=ref(mt_12) Y=ours(after-aerial-city-45deg)

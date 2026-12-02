@@ -1,30 +1,48 @@
 --!strict
 -- src/server/systems/BuildingsSystem.luau
--- Engine half of LTY-23 (GAME_SPEC §7): turns a placed business into a building you can walk up
--- to. BuildingKit (shared, pure) decides what a building looks like; this module only creates
--- Instances, parents them into Workspace.City.Businesses and puts a ProximityPrompt on the door.
+-- Engine half of LTY-23 (GAME_SPEC §7): turns a placed business into a multi-part archetype
+-- building you can walk up to. BuildingKit (shared, pure) decides what the building looks like;
+-- this module only creates Instances, parents them under Workspace.City.Businesses, hangs the
+-- ProximityPrompt on the door, paints the sign face and switches the windows to neon at night.
 --
--- Model contract (one Model per business, named "Biz_<slabId>"):
---   * name "Body"      the box BuildingKit sizes by archetype (the Model's PrimaryPart)
---   * name "Roof" / "Sign" / "Window1" / "Window2"   decorative parts
---   * name "Door"      carries the ProximityPrompt: ActionText "Manage <name>", ObjectText the
---                      slab id, HoldDuration 0, MaxActivationDistance 12
---   * every part is anchored, Smooth top/bottom, tagged "Building" (parts) — the Model is tagged
---     too, and carries attributes slabId / archetype, so any later system (night lighting,
---     auctions, stats) can find a building without parsing names.
+-- Model contract (one Model per business, named "Biz_<slabId>", tagged "BizModel" + "Building"):
+--   * "Body"                 the 7 x h x 7 mass BuildingKit sizes by archetype (PrimaryPart, the
+--                            only collidable part — every decoration is CanCollide=false so a
+--                            player never snags on a cornice, awning or sign)
+--   * "Door"                 carries the ProximityPrompt: ActionText "Manage <name>", ObjectText the
+--                            slab id, HoldDuration 0, MaxActivationDistance 12
+--   * "Sign" + "SignFrame"   Neon board on a mounted frame; the archetype name is painted onto the
+--                            board with a SurfaceGui (the shop reads as a bakery from the street)
+--   * "FasciaBoard" (+ rails) the NAME board above the shopfront: cream capitals on a brick/brass
+--                            board, >= 5.6 x 1.05 studs, readable from 15..25 studs down the street
+--   * "BladeSign" (+ frame)    the cross-street board a corner shop hangs on its side wall; both
+--                            faces carry the name. Only drawn on intersection-adjacent slabs
+--   * model attributes `yaw` / `bladeSign` / `doorOffset` mirror what the kit decided about the
+--                            street read, so QA and later systems never parse part names
+--   * oriented      the whole list is turned about the slab centre by the plan's facade yaw, so the
+--                            shopfront, awning, fascia and sign face the street the slab is on
+--   * tagged "Window"        shopfront panes, per-floor window rows, side windows, dormers, lobby
+--                            doors — these glow at night (see below)
+--   * tagged "Roof"/"Accent" the roof family parts and the brass trim
+--   * attributes             slabId / archetype / height / roofShape / windowPattern / floors, so a
+--                            later system (auctions, stats, cosmetics) never parses part names
 --
--- Prompt -> UI flow: prompt.Triggered fires ManageOpen (a RemoteEvent) to the player who
--- triggered it with (slabId, archetypeId). The client opens the Manage panel for that slab;
--- nothing is mutated here, so a forged slab id can only open a panel whose config requests the
--- server re-validates per owner (BusinessSystem / StaffSystem).
+-- NIGHT WINDOWS (LTY-23 + LTY-25): every glass part remembers its day colour/material and the
+-- warm lamp colour it should glow with (attributes dayColor / dayMaterial / nightColor). A 30 s
+-- watcher reads LightingSystem.isNight() and, only while it is night, switches those parts to
+-- Neon with the lamp colour; by day it restores exactly what the plan asked for. Night-trading
+-- venues glow brighter than day shops (a closed bakery stays dim but never black). The watcher is
+-- the only coupling to LightingSystem and it degrades to "always day" if that module is missing.
+--
+-- Prompt -> UI flow: prompt.Triggered fires ManageOpen (a RemoteEvent) to the player who triggered
+-- it with (slabId, archetypeId). The client opens the Manage panel for that slab; nothing is
+-- mutated here, so a forged slab id can only open a panel whose config requests the server
+-- re-validates per owner (BusinessSystem / StaffSystem).
 --
 -- Restore: init() rebuilds every model CityStore already indexes, so a server restart with
--- persistence on shows the city's buildings again. Placement (BusinessSystem) calls
--- placeBusiness directly, which is also why a missing boot-order entry is not fatal — only the
--- restore pass needs init().
---
--- Not wired here: init.server.luau's ORDER list is an integrator file; adding "BuildingsSystem"
--- to it makes the restore run at boot instead of on the first placement.
+-- persistence on shows the city's buildings again. Placement (BusinessSystem) calls placeBusiness
+-- directly, which is also why a missing boot-order entry is not fatal — only the restore pass
+-- needs init().
 
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -40,27 +58,55 @@ local CityStore = require(script.Parent.CityStore)
 
 type BusinessRecord = DataSystem.BusinessRecord
 
+--- The only slice of LightingSystem this module needs. Kept structural so a LightingSystem that is
+--- still a placeholder (or briefly broken while another piece lands) can never stop a placement.
+type LightingView = {
+	isNight: () -> boolean,
+}
+
 local MANAGED_REMOTE = "ManageOpen"
 local CITY_FOLDER_NAME = "City"
 local BUSINESSES_FOLDER_NAME = "Businesses"
 local MODEL_PREFIX = "Biz_"
 local BODY_PART_NAME = "Body"
 local DOOR_PART_NAME = "Door"
+local SIGN_PART_NAME = "Sign"
 local BUILDING_TAG = "Building"
+local BIZ_MODEL_TAG = "BizModel"
+local WINDOW_TAG = "Window"
 
 local PROMPT_ACTION_PREFIX = "Manage "
 local PROMPT_HOLD_SECONDS = 0
 local PROMPT_MAX_DISTANCE = 12
 
+-- Night window glow: how far each glass part is pulled toward the warm lamp colour.
+local LAMP_COLOR =
+	Color3.fromRGB(BuildingKit.LAMP_GLOW.r, BuildingKit.LAMP_GLOW.g, BuildingKit.LAMP_GLOW.b)
+local GLOW_VENUE = 0.8
+local GLOW_DAY_SHOP = 0.45
+local NIGHT_POLL_SECONDS = 30
+
+-- Attributes a glass part carries so the day/night switch is lossless.
+local DAY_COLOR_ATTRIBUTE = "dayColor"
+local DAY_MATERIAL_ATTRIBUTE = "dayMaterial"
+local NIGHT_COLOR_ATTRIBUTE = "nightColor"
+
 -- Plan material names (strings — the plan stays engine-free) mapped to real materials. An
 -- unknown name falls back to Plastic rather than failing a placement over cosmetics.
 local MATERIALS: { [string]: Enum.Material } = {
+	Brick = Enum.Material.Brick,
+	ClayRoofTiles = Enum.Material.ClayRoofTiles,
 	Concrete = Enum.Material.Concrete,
-	Slate = Enum.Material.Slate,
-	Plastic = Enum.Material.Plastic,
+	Fabric = Enum.Material.Fabric,
 	Glass = Enum.Material.Glass,
+	Metal = Enum.Material.Metal,
 	Neon = Enum.Material.Neon,
+	Plaster = Enum.Material.Plaster,
+	Plastic = Enum.Material.Plastic,
+	RoofShingles = Enum.Material.RoofShingles,
+	Slate = Enum.Material.Slate,
 	SmoothPlastic = Enum.Material.SmoothPlastic,
+	WoodPlanks = Enum.Material.WoodPlanks,
 }
 
 export type BuildingsSystemModule = {
@@ -73,6 +119,8 @@ export type BuildingsSystemModule = {
 	folder: () -> Folder?,
 	-- The model name a slab's building gets, "Biz_<slabId>".
 	modelName: (slabId: string) -> string,
+	-- Re-apply the day/night window look to every building now (the watcher's tick, callable by QA).
+	refreshNight: () -> (),
 }
 
 -- Resolved at require time on purpose: the client calls Net.remote("ManageOpen") during its own
@@ -83,20 +131,58 @@ local manageRemote: RemoteEvent = Net.remote(MANAGED_REMOTE)
 
 local inited = false
 local folder: Folder? = nil
+local watching = false
+local lastNight: boolean? = nil
 
 local function materialFor(name: string): Enum.Material
 	return MATERIALS[name] or Enum.Material.Plastic
 end
 
---- One Instance for one PartSpec: anchored, centred on the spec position, tagged per the plan.
-local function createPart(spec: BuildingKit.PartSpec): BasePart
+--- The lighting module, or nil when it is missing or failed to load. Looked up lazily so a broken
+--- LightingSystem can only cost us the night glow, never the buildings themselves.
+local function lightingView(): LightingView?
+	local moduleScript = script.Parent:FindFirstChild("LightingSystem")
+	if moduleScript == nil or not moduleScript:IsA("ModuleScript") then
+		return nil
+	end
+	local ok, result = pcall(require, moduleScript)
+	if not ok then
+		return nil
+	end
+	return result :: LightingView
+end
+
+--- True when the real server clock is in the evening/night window. False when LightingSystem is
+--- unavailable — a building that stays day-lit is a cosmetic loss, a crash is not.
+local function nightNow(): boolean
+	local lighting = lightingView()
+	if lighting == nil then
+		return false
+	end
+	local ok, result = pcall(lighting.isNight)
+	return ok and result == true
+end
+
+--- One Instance for one PartSpec: anchored, centred on the spec position, rotated by the plan's
+--- facade yaw about the slab centre, tagged per the plan. Only the body collides: trims, awnings and
+--- signs are decoration and must never trap a player.
+---
+--- The plan keeps its part offsets slab-local (so its 8x8 footprint invariant is checkable as
+--- written) and carries the angle the whole facade has to turn by; the drawer applies it here — the
+--- spec's CFrame is CFrame.new(slabCentre) * yaw * CFrame.new(offset relative to the slab centre),
+--- which rotates the part's POSITION about the slab centre and turns the part itself. Without this
+--- every street pose showed the back wall of the building (round-02 critic gap #1).
+local function createPart(spec: BuildingKit.PartSpec, origin: Vector3): BasePart
 	local part = Instance.new("Part")
 	part.Name = spec.name
 	part.Anchored = true
-	part.CanCollide = true
+	part.CanCollide = spec.name == BODY_PART_NAME
 	part.CastShadow = true
 	part.Size = Vector3.new(spec.sx, spec.sy, spec.sz)
-	part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z))
+	local rotation = CFrame.Angles(0, math.rad(spec.yaw or 0), 0)
+	part.CFrame = CFrame.new(origin)
+		* rotation
+		* CFrame.new(spec.x - origin.X, spec.y, spec.z - origin.Z)
 	part.Color = Color3.fromRGB(spec.color.r, spec.color.g, spec.color.b)
 	part.Material = materialFor(spec.material)
 	part.TopSurface = Enum.SurfaceType.Smooth
@@ -109,8 +195,114 @@ local function createPart(spec: BuildingKit.PartSpec): BasePart
 	return part
 end
 
---- The parent "Businesses" hangs under the existing Workspace.City folder when WorldGen has
---- built it already, otherwise directly under Workspace.
+--- Remember what a glass part looked like by day and how it should glow at night. `glow` is how far
+--- the pane is pulled toward the warm lamp colour: night venues read lit, day shops stay subtle.
+local function rememberGlass(part: BasePart, glow: number): ()
+	part:SetAttribute(DAY_COLOR_ATTRIBUTE, part.Color)
+	part:SetAttribute(DAY_MATERIAL_ATTRIBUTE, part.Material.Name)
+	part:SetAttribute(NIGHT_COLOR_ATTRIBUTE, part.Color:Lerp(LAMP_COLOR, glow))
+end
+
+--- Switch every glass part of one model between "day" and "night" without losing the plan's look.
+local function applyNight(model: Model, night: boolean): ()
+	for _, child in model:GetChildren() do
+		if not child:IsA("BasePart") or not CollectionService:HasTag(child, WINDOW_TAG) then
+			continue
+		end
+		local dayColor = child:GetAttribute(DAY_COLOR_ATTRIBUTE) :: Color3?
+		local nightColor = child:GetAttribute(NIGHT_COLOR_ATTRIBUTE) :: Color3?
+		if dayColor == nil or nightColor == nil then
+			continue
+		end
+		if night then
+			child.Color = nightColor
+			child.Material = Enum.Material.Neon
+		else
+			child.Color = dayColor
+			local dayMaterial = child:GetAttribute(DAY_MATERIAL_ATTRIBUTE) :: string?
+			child.Material = materialFor(if dayMaterial ~= nil then dayMaterial else "Glass")
+		end
+	end
+end
+
+--- Which faces a plan label asks for. "Sides" is a blade board: its wide faces are ±X, so both of
+--- them carry the text and the name reads from either direction of the cross street.
+local LABEL_FACES: { [string]: { Enum.NormalId } } = {
+	Back = { Enum.NormalId.Back },
+	Front = { Enum.NormalId.Front },
+	Both = { Enum.NormalId.Back, Enum.NormalId.Front },
+	Top = { Enum.NormalId.Top },
+	Sides = { Enum.NormalId.Right, Enum.NormalId.Left },
+}
+
+-- Cream shop ink (GAME_SPEC §7 #F2E8D5) and the board resolution the kit asks for.
+local LABEL_INK = Color3.fromRGB(242, 232, 213)
+local LABEL_PIXELS_PER_STUD = 50
+
+--- One SurfaceGui with one centred TextLabel on one face of a board. This is the whole job of the
+--- signage in the plan: BuildingKit only says WHERE the board is and WHAT it says.
+local function paintFace(
+	part: BasePart,
+	face: Enum.NormalId,
+	text: string,
+	pixelsPerStud: number?,
+	ink: Color3
+): ()
+	local surface = Instance.new("SurfaceGui")
+	surface.Name = "ShopLabel"
+	surface.Face = face
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	surface.PixelsPerStud = if pixelsPerStud ~= nil then pixelsPerStud else LABEL_PIXELS_PER_STUD
+	-- Mostly self-lit: cream lettering has to survive the dusk lighting without glowing like Neon.
+	surface.LightInfluence = 0.15
+	surface.AlwaysOnTop = false
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Text"
+	label.BackgroundTransparency = 1
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.5)
+	label.Size = UDim2.fromScale(0.94, 0.82)
+	label.FontFace = Font.fromEnum(Enum.Font.GothamBold)
+	label.Text = text
+	label.TextColor3 = ink
+	label.TextScaled = true
+	label.TextWrapped = false
+	label.TextStrokeTransparency = 0.4
+	label.Parent = surface
+
+	surface.Parent = part
+end
+
+--- Paint one plan label (the fascia board, the blade board) onto its board part. An unknown face name
+--- falls back to the +Z street face rather than dropping the shop's name.
+local function addBoardLabel(part: BasePart, label: BuildingKit.LabelSpec): ()
+	local faces: { Enum.NormalId } = LABEL_FACES.Back
+	local requested = label.face
+	if requested ~= nil then
+		local found = LABEL_FACES[requested]
+		if found ~= nil then
+			faces = found
+		end
+	end
+	local ink = LABEL_INK
+	local requestedInk = label.ink
+	if requestedInk ~= nil then
+		ink = Color3.fromRGB(requestedInk.r, requestedInk.g, requestedInk.b)
+	end
+	for _, face in faces do
+		paintFace(part, face, label.text, label.pixelsPerStud, ink)
+	end
+end
+
+--- The archetype name painted onto the Neon sign board (the +Z face, i.e. NormalId.Back). Neon board or
+--- not, a shop that reads "BAKERY" is the cheapest archetype identity in the game.
+local function addSignFace(signPart: BasePart, archetypeName: string): ()
+	paintFace(signPart, Enum.NormalId.Back, string.upper(archetypeName), nil, LABEL_INK)
+end
+
+--- The parent "Businesses" hangs under the existing Workspace.City folder when WorldGen has built it
+--- already, otherwise directly under Workspace (see ensureFolder for the re-home on late world gen).
 local function containerFor(): Instance
 	local city = workspace:FindFirstChild(CITY_FOLDER_NAME)
 	if city ~= nil and city:IsA("Folder") then
@@ -119,16 +311,21 @@ local function containerFor(): Instance
 	return workspace
 end
 
---- The shared folder the models live in, created on first use.
+--- The shared folder the models live in, created on first use. BuildingsSystem boots BEFORE WorldGen
+--- (init.server.luau ORDER), so the folder may be created under Workspace first; it is re-parented
+--- into Workspace.City as soon as that exists.
 local function ensureFolder(): Folder
 	BuildingKit.bind(CityLogic)
 
+	local parent = containerFor()
 	local existing = folder
 	if existing ~= nil and existing.Parent ~= nil then
+		if existing.Parent ~= parent then
+			existing.Parent = parent
+		end
 		return existing
 	end
 
-	local parent = containerFor()
 	local found = parent:FindFirstChild(BUSINESSES_FOLDER_NAME)
 	if found ~= nil and found:IsA("Folder") then
 		folder = found
@@ -142,8 +339,8 @@ local function ensureFolder(): Folder
 	return created
 end
 
---- District prestige of the slab's block (★1..★5). A malformed id is a caller bug, but a
---- building on it is still better than none: fall back to the cheapest palette.
+--- District prestige of the slab's block (★1..★5). A malformed id is a caller bug, but a building
+--- on it is still better than none: fall back to the cheapest palette.
 local function starsFor(slabId: string): number
 	local row, col = CityLogic.parseSlabId(slabId)
 	if row == nil or col == nil then
@@ -156,8 +353,8 @@ local function starsFor(slabId: string): number
 	return data.stars
 end
 
---- The manage prompt: the only interactive thing on a building. Zero hold so a tap/click on
---- mobile and a key press on desktop both open the panel immediately.
+--- The manage prompt: the only interactive thing on a building. Zero hold so a tap/click on mobile
+--- and a key press on desktop both open the panel immediately.
 local function addPrompt(door: BasePart, slabId: string, archetypeName: string): ProximityPrompt
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = PROMPT_ACTION_PREFIX .. archetypeName
@@ -167,9 +364,9 @@ local function addPrompt(door: BasePart, slabId: string, archetypeName: string):
 	prompt.MaxActivationDistance = PROMPT_MAX_DISTANCE
 	prompt.Parent = door
 
-	-- Only the triggering player is told to open their panel; the server authors the slab id, so
-	-- the client never gets to pick which business it manages (and config mutations are
-	-- re-validated against the caller's own profile anyway).
+	-- Only the triggering player is told to open their panel; the server authors the slab id, so the
+	-- client never gets to pick which business it manages (and config mutations are re-validated
+	-- against the caller's own profile anyway).
 	prompt.Triggered:Connect(function(player: Player): ()
 		manageRemote:FireClient(player, slabId, archetypeName)
 	end)
@@ -183,8 +380,45 @@ end
 
 local BuildingsSystem = {} :: BuildingsSystemModule
 
---- Build (or rebuild) the building for one business. Idempotent by model name: placing on the
---- same slab twice replaces the old model instead of stacking a second one.
+--- Re-apply the window look to every building. Cheap: it only touches models when the phase flips,
+--- and it is a no-op while the clock stays on the same side of the day/night line.
+function BuildingsSystem.refreshNight(): ()
+	-- ensureFolder also re-parents the models into Workspace.City once WorldGen has built it: this
+	-- system boots first (init.server.luau ORDER), so the folder may start out under Workspace.
+	local target = ensureFolder()
+	local night = nightNow()
+	if night == lastNight then
+		return
+	end
+	lastNight = night
+
+	for _, child in target:GetChildren() do
+		if child:IsA("Model") and CollectionService:HasTag(child, BIZ_MODEL_TAG) then
+			applyNight(child, night)
+		end
+	end
+end
+
+--- Watch the real clock so the city lights up at dusk and dims at dawn, exactly once per flip.
+local function startNightWatch(): ()
+	if watching then
+		return
+	end
+	watching = true
+	task.spawn(function()
+		while true do
+			task.wait(NIGHT_POLL_SECONDS)
+			local ok = pcall(BuildingsSystem.refreshNight)
+			if not ok then
+				-- The window look is cosmetic: warn once per tick and try again at the next poll.
+				warn("[BuildingsSystem] night refresh failed - retrying at the next poll")
+			end
+		end
+	end)
+end
+
+--- Build (or rebuild) the building for one business. Idempotent by model name: placing on the same
+--- slab twice replaces the old model instead of stacking a second one.
 function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): Model?
 	local archetype = Catalog.get(record.archetype)
 	if archetype == nil then
@@ -192,7 +426,11 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 		return nil
 	end
 
-	local plan = BuildingKit.plan(archetype, slabId, starsFor(slabId))
+	-- The engine half decides intersection adjacency (a corner slab touches two streets) and hands
+	-- the decision to the kit, which then draws the cross-street blade board for it.
+	local plan = BuildingKit.plan(archetype, slabId, starsFor(slabId), CityLogic, {
+		bladeSign = BuildingKit.isIntersectionSlab(slabId, CityLogic),
+	})
 	local target = ensureFolder()
 	local name = modelName(slabId)
 
@@ -204,15 +442,35 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 	local model = Instance.new("Model")
 	model.Name = name
 
+	-- Night venues (and anything that trades after dark) glow brighter than a day-only shop.
+	local glow = if archetype.window == "day" then GLOW_DAY_SHOP else GLOW_VENUE
+
+	-- The slab centre the plan's part offsets are measured from: the facade yaw turns every part
+	-- around it, so the shopfront faces the street instead of the back of the block.
+	local centerX, centerZ = CityLogic.slabCenterWorld(slabId)
+	local origin = Vector3.new(centerX, 0, centerZ)
+
 	local body: BasePart? = nil
 	local door: BasePart? = nil
+	local sign: BasePart? = nil
 	for _, spec in plan.parts do
-		local part = createPart(spec)
+		local part = createPart(spec, origin)
+		if CollectionService:HasTag(part, WINDOW_TAG) then
+			rememberGlass(part, glow)
+		end
+		-- Fascia / blade boards: the kit positions the board and describes the text, this drawer
+		-- builds the SurfaceGui (a shop that reads "BAKERY" from 20 studs away is the point).
+		local label = spec.label
+		if label ~= nil then
+			addBoardLabel(part, label)
+		end
 		part.Parent = model
 		if spec.name == BODY_PART_NAME then
 			body = part
 		elseif spec.name == DOOR_PART_NAME then
 			door = part
+		elseif spec.name == SIGN_PART_NAME then
+			sign = part
 		end
 	end
 
@@ -227,8 +485,23 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 	model:SetAttribute("slabId", slabId)
 	model:SetAttribute("archetype", record.archetype)
 	model:SetAttribute("height", plan.meta.height)
+	model:SetAttribute("floors", plan.meta.floors)
+	model:SetAttribute("roofShape", plan.meta.roofShape)
+	model:SetAttribute("windowPattern", plan.meta.windowPattern)
+	-- The street read: which way the facade is turned, and whether this corner shop hangs a blade
+	-- board on its second street (later systems and QA read these instead of parsing part names).
+	model:SetAttribute("yaw", plan.meta.yaw)
+	model:SetAttribute("bladeSign", plan.meta.bladeSign)
+	model:SetAttribute("doorOffset", plan.meta.doorOffset)
 	model.Parent = target
 	CollectionService:AddTag(model, BUILDING_TAG)
+	CollectionService:AddTag(model, BIZ_MODEL_TAG)
+
+	-- Paint the shop name onto the Neon board.
+	local signPart = sign
+	if signPart ~= nil then
+		addSignFace(signPart, archetype.name)
+	end
 
 	local doorPart = door
 	if doorPart == nil then
@@ -236,6 +509,13 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 	else
 		addPrompt(doorPart, slabId, archetype.name)
 	end
+
+	-- Brand-new building: apply the current phase now (a shop bought at 20:00 lights up at once).
+	local night = nightNow()
+	lastNight = night
+	applyNight(model, night)
+
+	startNightWatch()
 
 	return model
 end

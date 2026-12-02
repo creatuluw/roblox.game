@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LeonTycoon — Live Build Progress</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#14161d; --card:#1d2029; --ink:#e8e4da; --mut:#9aa0ae; --gold:#d9a441; --red:#e05d5d; --green:#6fbf73; --teal:#2e8b8b; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--ink); font:15px/1.55 "Segoe UI",system-ui,sans-serif; padding:28px; max-width:1200px; margin:0 auto; }
+  h1 { font-size:26px; letter-spacing:.5px; } h1 span { color:var(--gold); }
+  .sub { color:var(--mut); margin:4px 0 22px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; margin-bottom:26px; }
+  .card { background:var(--card); border-radius:12px; padding:16px 18px; border:1px solid #2a2e3a; }
+  .k { color:var(--mut); font-size:12px; text-transform:uppercase; letter-spacing:1px; }
+  .v { font-size:24px; font-weight:600; margin-top:2px; } .v small { font-size:14px; color:var(--mut); }
+  .bar { height:6px; background:#2a2e3a; border-radius:3px; margin-top:10px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--gold); }
+  h2 { font-size:18px; margin:26px 0 10px; color:var(--gold); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border-radius:12px; overflow:hidden; }
+  th,td { text-align:left; padding:8px 12px; border-bottom:1px solid #262a35; font-size:13.5px; }
+  th { color:var(--mut); font-weight:600; text-transform:uppercase; font-size:11px; letter-spacing:1px; }
+  .chip { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; }
+  .done { background:#234; color:var(--green); } .run { background:#431; color:var(--gold); } .todo { background:#333a; color:var(--mut); } .fail { background:#422; color:var(--red); }
+  .round { background:var(--card); border:1px solid #2a2e3a; border-radius:12px; padding:14px 18px; margin-bottom:12px; }
+  .round h3 { font-size:15px; margin-bottom:6px; } .round .when { color:var(--mut); font-weight:400; font-size:12px; }
+  .round ul { margin:6px 0 0 18px; color:var(--mut); } .round li { margin:2px 0; }
+  .verdict { font-weight:600; } .rej { color:var(--red); } .acc { color:var(--green); }
+  .fidelity { font-size:40px; font-weight:700; color:var(--gold); }
+  .note { color:var(--mut); font-size:12.5px; margin-top:8px; }
+  code { background:#262a35; padding:1px 6px; border-radius:5px; font-size:12.5px; }
+</style>
+</head>
+<body>
+<h1>LeonTycoon <span>· live build progress</span></h1>
+<div class="sub">Goal: every <code>design/features.json</code> requirement ≥ 9/10 · street-level &amp; zoomed-out screenshots beat Monopoly&nbsp;Tycoon refs (<code>mt_01..mt_14</code>) at ≥ 90% fidelity · builder/critic loop with blind A/B</div>
+
+<div class="grid">
+  <div class="card"><div class="k">Requirements done</div><div class="v">11 <small>/ 49</small></div><div class="bar"><i style="width:22%"></i></div></div>
+  <div class="card"><div class="k">Requirements ≥ 9/10 (critic-scored)</div><div class="v">— <small>scoring starts round 01</small></div></div>
+  <div class="card"><div class="k">Visual fidelity (critic, blind)</div><div class="v class=fidelity>~18%</div><div class="note">round-00 baseline estimate — formal blind A/B starts round 01</div></div>
+  <div class="card"><div class="k">Gate</div><div class="v" style="color:var(--green)">GREEN</div><div class="note">145 specs · 0 failed</div></div>
+</div>
+
+<h2>Waves</h2>
+<table>
+  <tr><th>Wave</th><th>Scope</th><th>Status</th></tr>
+  <tr><td><b>Round 00</b></td><td>Baseline evidence: shots + state + logs before any change</td><td><span class="chip done">DONE</span></td></tr>
+  <tr><td><b>Wave V</b></td><td>Visual fidelity core — 7 parallel builders: V1 building kit (LTY-23), V2 streetscape+park+filler variety, V3 city life ≤400 people/≤120 cars (LTY-24/ADR-009), V4 lighting+day/night (CORE-07/LTY-25), V5 districts+ownership outlines (LTY-26), V6 plaza dressing (LTY-20 world), V7 QA/analytics/audio (CORE-05/10/11)</td><td><span class="chip run">BUILDING</span></td></tr>
+  <tr><td>Critic R1</td><td>Studio playtest · street+zoom shots · blind A/B vs refs · scores V1..V7 + fidelity %</td><td><span class="chip todo">QUEUED</span></td></tr>
+  <tr><td><b>Wave UI</b></td><td>CORE-08 shell, LTY-10 HUD, LTY-09 manage panel, City Map, Auction board, CORE-09 input</td><td><span class="chip todo">QUEUED</span></td></tr>
+  <tr><td><b>Wave M2</b></td><td>LTY-11..22 progression: permits, decay, insolvency, rent, auctions, offline, campaigns, upgrades, leaderboards, advisor, hardening</td><td><span class="chip todo">QUEUED</span></td></tr>
+  <tr><td><b>Wave M3</b></td><td>LTY-27..30: FTUE, juice, cosmetics, mobile/perf</td><td><span class="chip todo">QUEUED</span></td></tr>
+  <tr><td><b>Wave M4</b></td><td>LTY-31/32 + LAUNCH-01..05</td><td><span class="chip todo">QUEUED</span></td></tr>
+  <tr><td><b>Final</b></td><td>Full rescore 49/49 + blind fidelity verdict + release report</td><td><span class="chip todo">QUEUED</span></td></tr>
+</table>
+
+<h2>Round log</h2>
+
+<div class="round">
+  <h3>Round 00 — baseline captured <span class="when">2026-12-01 22:50</span></h3>
+  <ul>
+    <li>Evidence: <code>design/rounds/round-00/</code> — 3 shots (45° aerial, street level, as-loaded night), <code>data/state-before.json</code>, <code>ROUND.md</code></li>
+    <li>State: gate GREEN, 145 specs, boot clean (7 systems), 6,734 world parts, 0 businesses placed, no day/night system, HUD clock chip broken (mojibake glyph + missing countdown), Studio-window-minimized black-shot gotcha found and handled</li>
+    <li>Visual (orchestrator informal): identical beige filler boxes, orange dirt park (spec says green), no lane markings/crosswalks, no street life visible, toy cars parked on plaza — est. fidelity ~18%</li>
+  </ul>
+</div>
+
+<div class="note">Each round appends here with before/after shots, data diffs, logs, critic verdicts and ranked gaps. Bundles live in <code>games/leon-tycoon/design/rounds/round-NN/</code>.</div>
+</body>
+</html>

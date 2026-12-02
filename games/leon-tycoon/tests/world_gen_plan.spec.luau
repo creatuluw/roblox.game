@@ -1,15 +1,37 @@
 --!strict
 -- tests/world_gen_plan.spec.luau
--- Contract for src/shared/WorldGenPlan.luau: the deterministic city blockout (CORE-06,
--- GAME_SPEC §7). Counts 2,352 slabs + 16 roads + canal + 2 bridges + plaza pad + spawn +
--- 4,312 filler parts (2 per sellable slab) + 48 block outlines, pins slab placement to
--- CityLogic's grid, checks the district palette, the road/canal colours, the filler and outline
--- rules (park + plaza clearance), and proves the plan is deterministic.
+-- Contract for src/shared/WorldGenPlan.luau: the deterministic city blockout (CORE-06 / LTY-26,
+-- GAME_SPEC §7) AFTER the plots-first revision (design/DECISIONS.md 2026-12-01b).
 --
--- Runs headless via `lune run tools/test.luau leon-tycoon`. WorldGen (the part-creating
--- engine half) has no spec on purpose: it needs Instances, so it is a Studio playtest.
+-- What this pins:
+--   * the part census and the budget: 6,344 parts without a kit source (down from the 8,259
+--     filler-carpet city) and 11,884 with a real BuildingKit plan on every ambience slab and every
+--     quadrant landmark (the live game's rung of WorldGen's kit ladder);
+--   * ~90% of the sellable slabs are EMPTY PLOTS: district paving, a district kerb grid, one
+--     small brass, non-glowing for-sale plate at the road corner (tag ForSaleSign, Plot tag on
+--     the slab itself);
+--   * ~10% carry one permanent NPC AMBIENCE shop per slab, spread by district quota, never in the
+--     2x2 park, never in the spawn ring, never beside a landmark and never a run of three;
+--   * five LANDMARKS: one 35+ stud tower per city quadrant plus the slender OldTown clock tower;
+--   * ownership CARPET strips in the road along all four block edges, district-tinted, tagged
+--     OwnerCarpet with a blockId attribute, and 96 street names lying flat on the south and east
+--     strips (the round-01 kerbside posts are gone);
+--   * block outlines sunk to a map hint, and the V2 streetscape (paint, park, docks, station)
+--     unchanged;
+--   * both injected sources (fillerSpec boxes, planFor kit buildings) are optional and hostile-
+--     proof: the city always builds, falling back to this module's own seeded boxes.
+--
+-- Runs headless via `lune run tools/test.luau leon-tycoon`. WorldGen (the engine half) needs
+-- Instances, so it is covered by the Studio playtest, not here.
 
 type Rgb = { r: number, g: number, b: number }
+
+type LabelSpec = {
+	text: string,
+	pixelsPerStud: number?,
+	face: string?,
+	ink: Rgb?,
+}
 
 type PartSpec = {
 	name: string,
@@ -23,23 +45,68 @@ type PartSpec = {
 	material: string,
 	tags: { string },
 	transparency: number?,
+	collide: boolean?,
+	shape: string?,
+	ry: number?,
+	label: LabelSpec?,
+	attributes: { [string]: string }?,
+}
+
+type PlanMeta = {
+	slabCount: number,
+	roadCount: number,
+	plotCount: number,
+	plotPartCount: number,
+	kerbCount: number,
+	ambienceCount: number,
+	ambiencePartCount: number,
+	ambienceKitCount: number,
+	ambienceFallbackCount: number,
+	landmarkCount: number,
+	landmarkPartCount: number,
+	landmarkKitCount: number,
+	carpetCount: number,
+	carpetLabelCount: number,
+	outlineCount: number,
+	markingCount: number,
+	dashCount: number,
+	crosswalkCount: number,
+	signCount: number,
+	parkPartCount: number,
+	treeCount: number,
+	benchCount: number,
+	dockCount: number,
+	total: number,
 }
 
 type Plan = {
 	parts: { PartSpec },
-	meta: {
-		slabCount: number,
-		roadCount: number,
-		fillerCount: number,
-		outlineCount: number,
-		total: number,
-	},
+	meta: PlanMeta,
+}
+
+type KitPart = {
+	name: string,
+	x: number,
+	y: number,
+	z: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	color: Rgb,
+	material: string,
+	shape: string?,
+	ry: number?,
+	transparency: number?,
+	collide: boolean?,
 }
 
 return function(t, m)
 	local CityLogic = m["game/CityLogic"]
 	local WorldGenPlan = m["game/WorldGenPlan"]
+	local BuildingKit = m["game/BuildingKit"]
 
+	-- The default plan: no injected sources, so every ambience shop and landmark falls back to the
+	-- module's own seeded box (the "no BuildingKit at all" server).
 	local plan: Plan = WorldGenPlan.plan(CityLogic)
 	local parts = plan.parts
 
@@ -75,8 +142,16 @@ return function(t, m)
 		return color.r == r and color.g == g and color.b == b
 	end
 
-	-- One line per part: name already encodes identity (slab id / RoadH_0 / Bridge4 ...).
+	-- One line per part: name already encodes identity (slab id / PlotKerb_B11_Z1 / ...). Every
+	-- field a downstream Instance cares about is in here, so determinism covers the whole spec.
 	local function signature(part: PartSpec): string
+		local attributes = {}
+		if part.attributes ~= nil then
+			for key, value in part.attributes do
+				table.insert(attributes, `{key}={value}`)
+			end
+			table.sort(attributes)
+		end
 		return table.concat({
 			part.name,
 			tostring(part.x),
@@ -91,6 +166,12 @@ return function(t, m)
 			part.material,
 			table.concat(part.tags, ","),
 			tostring(part.transparency),
+			tostring(part.collide),
+			tostring(part.shape),
+			tostring(part.ry),
+			if part.label ~= nil then part.label.text else "-",
+			if part.label ~= nil then tostring(part.label.face) else "-",
+			table.concat(attributes, ","),
 		}, "|")
 	end
 
@@ -99,148 +180,923 @@ return function(t, m)
 		return row >= 3 and row <= 4 and col >= 4 and col <= 5
 	end
 
-	t:test("meta counts the whole blockout: 2352 slabs, 16 roads, 6733 parts", function()
+	-- Junction centres sit at (n * 72 - 8) on both axes; the nearest one to a coordinate is
+	-- found by rounding, which is how the carriageway/junction assertions below stay readable.
+	local function nearestJunction(value: number): number
+		return math.floor((value + 8) / 72 + 0.5) * 72 - 8
+	end
+
+	-- Every sellable slab: non-park blocks, minus the slabs under the 20-stud plaza clearance.
+	-- 2,352 - 196 park slabs = 2,156 candidates. The composition splits all of them.
+	local function sellableSlabs(): { string }
+		local out: { string } = {}
+		for _, block in CityLogic.allBlockIds() do
+			local row, col = CityLogic.parseBlockId(block)
+			if row ~= nil and col ~= nil and not isParkBlock(row, col) then
+				for _, slab in CityLogic.slabsOfBlock(block) do
+					local x, z = CityLogic.slabCenterWorld(slab)
+					local dx = x - 280
+					local dz = z - 208
+					if dx * dx + dz * dz >= 20 * 20 then
+						table.insert(out, slab)
+					end
+				end
+			end
+		end
+		return out
+	end
+
+	-- The slab a part belongs to ("Filler_B11:S22_Amb_3_Body" -> "B11:S22"), when it has one.
+	local function slabOf(part: PartSpec): string?
+		return string.match(part.name, "^Filler_(B%d%d:S%d%d)_")
+	end
+
+	-- World-space half extents of a part, honouring the plan's 90-degree yaws.
+	local function halfExtents(part: PartSpec): (number, number)
+		local yaw = math.abs((part.ry or 0) % 180)
+		if math.abs(yaw - 90) < 0.001 then
+			return part.sz / 2, part.sx / 2
+		end
+		return part.sx / 2, part.sz / 2
+	end
+
+	-- True when the part sticks out of its 8x8 slab (the kit's footprint invariant).
+	local function insideSlab(part: PartSpec, slabId: string): boolean
+		local centerX, centerZ = CityLogic.slabCenterWorld(slabId)
+		local halfX, halfZ = halfExtents(part)
+		return math.abs(part.x - centerX) + halfX <= 4 + 1e-6
+			and math.abs(part.z - centerZ) + halfZ <= 4 + 1e-6
+	end
+
+	local function countOf(set: { [string]: boolean }): number
+		local total = 0
+		for _ in set do
+			total += 1
+		end
+		return total
+	end
+
+	local SLAB_LIMIT = 60 -- the plan's skyline ceiling (a 48-stud Hotel + its roof crown)
+
+	t:test("census: 6344 parts, 1935 plots, 216 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
 		assert(plan.meta.roadCount == 16, `roadCount is {plan.meta.roadCount}, expected 16`)
-		-- 44 sellable blocks x 49 slabs x 2 parts (body + roof).
+		assert(plan.meta.plotCount == 1935, `plotCount is {plan.meta.plotCount}, expected 1935`)
 		assert(
-			plan.meta.fillerCount == 4312,
-			`fillerCount is {plan.meta.fillerCount}, expected 4312`
+			plan.meta.plotPartCount == plan.meta.plotCount,
+			"every plot needs exactly one for-sale plate"
 		)
+		assert(plan.meta.kerbCount == 528, `kerbCount is {plan.meta.kerbCount}, expected 528`)
+		assert(
+			plan.meta.ambienceCount == 216,
+			`ambienceCount is {plan.meta.ambienceCount}, expected 216`
+		)
+		assert(
+			plan.meta.landmarkCount == 5,
+			`landmarkCount is {plan.meta.landmarkCount}, expected 5`
+		)
+		assert(plan.meta.carpetCount == 192, `carpetCount is {plan.meta.carpetCount}, expected 192`)
+		assert(
+			plan.meta.carpetLabelCount == 96,
+			`carpetLabelCount is {plan.meta.carpetLabelCount}, expected 96`
+		)
+		assert(plan.meta.signCount == 96, `signCount is {plan.meta.signCount}, expected 96`)
 		assert(
 			plan.meta.outlineCount == 48,
 			`outlineCount is {plan.meta.outlineCount}, expected 48`
 		)
-		assert(plan.meta.total == 6733, `total is {plan.meta.total}, expected 6733`)
+		assert(plan.meta.dashCount == 218, `dashCount is {plan.meta.dashCount}, expected 218`)
+		assert(
+			plan.meta.crosswalkCount == 408,
+			`crosswalkCount is {plan.meta.crosswalkCount}, expected 408`
+		)
+		assert(
+			plan.meta.markingCount == plan.meta.dashCount + plan.meta.crosswalkCount,
+			"markingCount is not dashes + crosswalk bars"
+		)
+		assert(plan.meta.treeCount == 20, `treeCount is {plan.meta.treeCount}, expected 20`)
+		assert(plan.meta.benchCount == 12, `benchCount is {plan.meta.benchCount}, expected 12`)
+		assert(
+			plan.meta.parkPartCount == plan.meta.treeCount * 3 + plan.meta.benchCount * 4,
+			"parkPartCount disagrees with 3 parts per tree + 4 per bench"
+		)
+		assert(plan.meta.dockCount == 33, `dockCount is {plan.meta.dockCount}, expected 33`)
+		assert(plan.meta.total == 6344, `total is {plan.meta.total}, expected 6344`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
+
+		-- The filler carpet is gone: no part may be tagged Filler any more.
+		assert(#tagged("Filler") == 0, "the old filler pass still runs")
+		-- Every tag agrees with meta, so no builder can drift out of the counters.
 		assert(#tagged("Slab") == plan.meta.slabCount, "Slab-tagged parts disagree with meta")
 		assert(#tagged("Road") == plan.meta.roadCount, "Road-tagged parts disagree with meta")
-		assert(#tagged("Filler") == plan.meta.fillerCount, "Filler-tagged parts disagree with meta")
+		assert(
+			#tagged("ForSaleSign") == plan.meta.plotPartCount,
+			"for-sale plates disagree with meta"
+		)
+		assert(#tagged("PlotKerb") == plan.meta.kerbCount, "kerb strips disagree with meta")
+		assert(
+			#tagged("Ambience") == plan.meta.ambiencePartCount,
+			"ambience parts disagree with meta"
+		)
+		assert(
+			#tagged("Landmark") == plan.meta.landmarkPartCount,
+			"landmark parts disagree with meta"
+		)
+		assert(#tagged("OwnerCarpet") == plan.meta.carpetCount, "carpet strips disagree with meta")
+		assert(
+			#tagged("StreetSign") == plan.meta.signCount,
+			"labelled strips disagree with signCount"
+		)
 		assert(
 			#tagged("BlockOutline") == plan.meta.outlineCount,
 			"BlockOutline-tagged parts disagree with meta"
 		)
 		assert(
-			#parts == 2352 + 16 + 1 + 2 + 1 + 1 + 4312 + 48,
-			`expected slabs + roads + canal + bridges + pad + spawn + fillers + outlines, got {#parts}`
+			#tagged("RoadMarking") == plan.meta.markingCount,
+			"RoadMarking-tagged parts disagree with the marking count"
 		)
+		assert(#tagged("ParkTree") == plan.meta.treeCount * 3, "each tree is 3 parts")
+		assert(#tagged("ParkBench") == plan.meta.benchCount * 4, "each bench is 4 parts")
+		assert(#tagged("Pier") == 15, "three piers of three planks + two mooring posts")
+		assert(#tagged("RailStation") == 18, "rail station parts disagree with dockCount")
+
+		-- The plots-first city is CHEAPER than the filler carpet it replaced (8,259 parts).
+		assert(#parts <= 7000, `the plot city costs {#parts} parts, over the 7000-part ceiling`)
 	end)
 
-	t:test("every sellable slab carries one 7x(8..20)x7 filler plus a roof", function()
-		local fillers = tagged("Filler")
-		assert(#fillers == plan.meta.fillerCount, "filler parts disagree with meta")
+	t:test("composition: ~90% plots / ~10% shops / 5 landmarks over every sellable slab", function()
+		local sellable = sellableSlabs()
+		assert(#sellable == 2156, `{#sellable} sellable slabs, expected 2156`)
+		local counted = plan.meta.plotCount + plan.meta.ambienceCount + plan.meta.landmarkCount
+		assert(counted == #sellable, `{counted} classified slabs for {#sellable} sellable slabs`)
 
-		local bodies: { [string]: PartSpec } = {}
-		local roofs: { [string]: PartSpec } = {}
-		for _, filler in fillers do
-			local bodyId = string.match(filler.name, "^Filler_(B%d%d:S%d%d)$")
-			local roofId = string.match(filler.name, "^Filler_(B%d%d:S%d%d)_Roof$")
-			if bodyId ~= nil then
-				bodies[bodyId] = filler
-			elseif roofId ~= nil then
-				roofs[roofId] = filler
-			else
-				assert(false, `filler part "{filler.name}" is not Filler_<slabId>[_Roof]`)
+		local plotShare = plan.meta.plotCount / #sellable
+		assert(
+			plotShare >= 0.85 and plotShare <= 0.93,
+			`plots are {math.floor(plotShare * 1000) / 10}% of the sellable slabs, expected ~90%`
+		)
+
+		-- Slabs are exclusive: no slab may be a plot, an ambience shop and a landmark at once.
+		local plotSlabs: { [string]: boolean } = {}
+		for _, slab in tagged("Plot") do
+			if not hasTag(slab, "ForSaleSign") then
+				assert(slabOf(slab) == nil, `plot slab part "{slab.name}" is Filler-named`)
+				assert(not plotSlabs[slab.name], `slab {slab.name} is tagged Plot twice`)
+				plotSlabs[slab.name] = true
+			end
+		end
+		assert(countOf(plotSlabs) == plan.meta.plotCount, "the Plot tag misses plot slabs")
+
+		local ambienceSlabs: { [string]: boolean } = {}
+		local landmarkSlabs: { [string]: boolean } = {}
+		for _, part in tagged("Ambience") do
+			local slab = slabOf(part)
+			assert(slab ~= nil, `ambience part "{part.name}" carries no slab id`)
+			ambienceSlabs[slab] = true
+		end
+		for _, part in tagged("Landmark") do
+			local slab = slabOf(part)
+			assert(slab ~= nil, `landmark part "{part.name}" carries no slab id`)
+			landmarkSlabs[slab] = true
+		end
+		assert(countOf(ambienceSlabs) == plan.meta.ambienceCount, "ambience slab count drifted")
+		assert(countOf(landmarkSlabs) == plan.meta.landmarkCount, "landmark slab count drifted")
+		for slab in ambienceSlabs do
+			assert(not plotSlabs[slab], `{slab} is both a plot and an ambience shop`)
+			assert(not landmarkSlabs[slab], `{slab} is both a landmark and an ambience shop`)
+		end
+		for slab in landmarkSlabs do
+			assert(not plotSlabs[slab], `{slab} is both a plot and a landmark`)
+		end
+
+		-- Spread: every district gets its 10% share, so no district is a shop desert.
+		local ambiencePerDistrict: { [string]: number } = {}
+		for slab in ambienceSlabs do
+			local row, col = CityLogic.parseSlabId(slab)
+			assert(row ~= nil and col ~= nil, `{slab} is not a slab id`)
+			assert(not isParkBlock(row, col), `ambience shop {slab} sits in the protected park`)
+			local district = CityLogic.districtForBlock(row, col)
+			ambiencePerDistrict[district] = (ambiencePerDistrict[district] or 0) + 1
+		end
+		local districtBlocks: { [string]: number } = {
+			Docks = 8,
+			OldTown = 12,
+			Midtown = 12,
+			Uptown = 10,
+			Parkside = 6,
+		}
+		for district, blocks in districtBlocks do
+			local got = ambiencePerDistrict[district] or 0
+			assert(got > 0, `district {district} (${blocks} blocks) has no ambience shops`)
+			if district ~= "Parkside" then
+				-- ~10% of the district's sellable slabs, within the quota rounding + constraints.
+				local expected = blocks * 49 * 0.1
+				assert(
+					got >= expected * 0.7 and got <= expected * 1.2,
+					`district {district} has {got} shops, expected around {expected}`
+				)
 			end
 		end
 
-		local bodyCount = 0
-		for slabId, body in bodies do
-			bodyCount += 1
-			local roof = roofs[slabId]
-			assert(roof ~= nil, `filler {slabId} has a body but no roof`)
-			assert(
-				body.sx == 7 and body.sz == 7,
-				`filler {slabId} footprint is {body.sx}x{body.sz}, expected 7x7`
-			)
-			assert(
-				body.sy >= 8 and body.sy <= 20,
-				`filler {slabId} height is {body.sy}, expected 8..20`
-			)
-			-- Body stands on the slab top (y = 1) and is centred on its slab.
-			local slabX, slabZ = CityLogic.slabCenterWorld(slabId)
-			assert(
-				body.x == slabX and body.z == slabZ,
-				`filler {slabId} is not centred on its slab`
-			)
-			assert(
-				math.abs(body.y - (1 + body.sy / 2)) < 1e-9,
-				`filler {slabId} is not standing on the slab top`
-			)
-			assert(
-				roof.sx == 7.4 and roof.sy == 0.5 and roof.sz == 7.4,
-				`filler roof of {slabId} is {roof.sx}x{roof.sy}x{roof.sz}, expected 7.4x0.5x7.4`
-			)
-			assert(roof.y > body.y, `filler roof of {slabId} is not above its body`)
+		-- No run of three: at most two shops may share an edge (each in-block 4-neighbourhood).
+		local offsets = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+		for slab in ambienceSlabs do
+			local row, col, x, y = CityLogic.parseSlabId(slab)
+			assert(row ~= nil and col ~= nil and x ~= nil and y ~= nil, `{slab} is malformed`)
+			local neighbours = 0
+			for _, offset in offsets do
+				local nx = x + offset[1]
+				local ny = y + offset[2]
+				if nx >= 1 and nx <= 7 and ny >= 1 and ny <= 7 then
+					if ambienceSlabs[`B{row}{col}:S{nx}{ny}`] then
+						neighbours += 1
+					end
+				end
+			end
+			assert(neighbours <= 2, `ambience shop {slab} has {neighbours} shop neighbours`)
 		end
-		assert(bodyCount == #fillers / 2, `{bodyCount} bodies for {#fillers} filler parts`)
 
-		-- Every non-park slab got one: 44 blocks x 49 slabs.
-		assert(bodyCount == 2156, `{bodyCount} filler buildings, expected 2156`)
-		assert(
-			plan.meta.fillerCount > 2200,
-			`fillerCount is {plan.meta.fillerCount}, expected more than 2200 filler parts`
-		)
-
-		for slabId in bodies do
-			local row, col = CityLogic.parseSlabId(slabId)
-			assert(row ~= nil and col ~= nil, `filler "{slabId}" is not a slab id`)
-			assert(not isParkBlock(row, col), `park slab "{slabId}" has a filler building`)
-		end
-	end)
-
-	t:test("fillers keep the central plaza clear (20 studs around 280, 208)", function()
-		for _, filler in tagged("Filler") do
-			local dx = filler.x - 280
-			local dz = filler.z - 208
-			local distance = math.sqrt(dx * dx + dz * dz)
-			assert(
-				distance >= 20,
-				`filler "{filler.name}" is {distance} studs from the plaza centre, expected >= 20`
-			)
-		end
-		-- Sanity: the fillers really do surround the centre (the 2x2 park keeps it clear, so the
-		-- nearest building is a few slabs out, not the whole city away).
-		local nearest = math.huge
-		for _, filler in tagged("Filler") do
-			nearest = math.min(nearest, math.sqrt((filler.x - 280) ^ 2 + (filler.z - 208) ^ 2))
-		end
-		assert(nearest < 120, `the nearest filler is {nearest} studs out: the city centre is bare`)
-	end)
-
-	t:test("filler heights and roof colours vary per slab but are stable", function()
-		local heights: { [number]: boolean } = {}
-		local roofColours: { [number]: number } = {}
-		for _, filler in tagged("Filler") do
-			if string.find(filler.name, "_Roof$") == nil then
-				heights[filler.sy] = true
-			else
-				local key = filler.color.r * 65536 + filler.color.g * 256 + filler.color.b
-				roofColours[key] = (roofColours[key] or 0) + 1
+		-- Landmarks stand in a clearing: no shop within one slab (Chebyshev) of a landmark.
+		for landmarkSlab in landmarkSlabs do
+			local lrow, lcol, lx, ly = CityLogic.parseSlabId(landmarkSlab)
+			assert(lrow ~= nil and lcol ~= nil and lx ~= nil and ly ~= nil, "bad landmark slab")
+			for slab in ambienceSlabs do
+				local row, col, x, y = CityLogic.parseSlabId(slab)
+				if row == lrow and col == lcol and x ~= nil and y ~= nil then
+					assert(
+						math.abs(x - lx) > 1 or math.abs(y - ly) > 1,
+						`ambience shop {slab} crowds landmark {landmarkSlab}`
+					)
+				end
 			end
 		end
-		local distinctHeights = 0
-		for _ in heights do
-			distinctHeights += 1
-		end
-		assert(
-			distinctHeights >= 8,
-			`fillers only use {distinctHeights} distinct heights, expected a varied skyline`
-		)
 
-		-- Roofs alternate between the two palette colours by seed, so both must be present.
-		local slateKey = 74 * 65536 + 85 * 256 + 104
-		local brickKey = 181 * 65536 + 72 * 256 + 47
-		local slate = roofColours[slateKey] or 0
-		local brick = roofColours[brickKey] or 0
-		assert(slate > 0 and brick > 0, `roofs: {slate} slate, {brick} brick, expected both`)
-		assert(
-			slate + brick == 2156,
-			`{slate + brick} roofs use the palette colours, expected 2156`
-		)
+		-- The spawn ring stays free for the FTUE plot (ADR-012).
+		for slab in ambienceSlabs do
+			local x, z = CityLogic.slabCenterWorld(slab)
+			local distance = math.sqrt((x - 280) ^ 2 + (z - 208) ^ 2)
+			assert(distance >= 60, `ambience shop {slab} is {distance} studs from the spawn`)
+		end
 	end)
 
-	t:test("one transparent neon block outline per block, tinted by district stars", function()
+	t:test("plots: one small brass, non-glowing for-sale plate on the road corner", function()
+		local plates: { [string]: PartSpec } = {}
+		for _, plate in tagged("ForSaleSign") do
+			local slab = slabOf(plate)
+			assert(slab ~= nil, `plate "{plate.name}" carries no slab id`)
+			assert(string.find(plate.name, "_ForSale$") ~= nil, `plate "{plate.name}" is misnamed`)
+			assert(plates[slab] == nil, `plot {slab} has two for-sale plates`)
+			plates[slab] = plate
+
+			assert(hasTag(plate, "Plot"), `plate "{plate.name}" is not tagged Plot`)
+			-- Brass METAL, never Neon: the round-01 critic read every glowing accent as cheap.
+			assert(
+				isRgb(plate.color, 217, 164, 65),
+				`plate "{plate.name}" is not brass (217, 164, 65)`
+			)
+			assert(plate.material == "Metal", `plate "{plate.name}" is {plate.material}, not Metal`)
+			assert(plate.transparency == nil, `plate "{plate.name}" is see-through`)
+			assert(plate.collide == false, `plate "{plate.name}" collides with players`)
+			assert(
+				plate.sx == 2.2 and plate.sz == 2.2 and plate.sy == 0.12,
+				`plate "{plate.name}" is {plate.sx}x{plate.sy}x{plate.sz}, expected 2.2x0.12x2.2`
+			)
+			-- On the slab (not floating above it): the plate sits on the 1.05 sidewalk ledge.
+			assert(
+				math.abs(plate.y - 1.12) < 1e-9,
+				`plate "{plate.name}" sits at y {plate.y}, expected 1.12`
+			)
+
+			local row, col, x, y = CityLogic.parseSlabId(slab)
+			assert(row ~= nil and col ~= nil and x ~= nil and y ~= nil, "bad plot slab id")
+			assert(not isParkBlock(row, col), `plot {slab} is inside the park`)
+
+			-- The plate stands at the corner of the slab that points at the nearest block edge,
+			-- 2.8 studs from the slab centre on both axes.
+			local centerX, centerZ = CityLogic.slabCenterWorld(slab)
+			local dirX = if x <= 3.5 then -1 else 1
+			local dirZ = if y <= 3.5 then -1 else 1
+			assert(
+				math.abs(plate.x - (centerX + dirX * 2.8)) < 1e-9,
+				`plate "{plate.name}" is not on its slab's x corner`
+			)
+			assert(
+				math.abs(plate.z - (centerZ + dirZ * 2.8)) < 1e-9,
+				`plate "{plate.name}" is not on its slab's z corner`
+			)
+			assert(insideSlab(plate, slab), `plate "{plate.name}" leaves its slab`)
+			-- The plaza pad owns the centre; no plot plate may hide under it.
+			local dx = plate.x - 280
+			local dz = plate.z - 208
+			assert(
+				math.sqrt(dx * dx + dz * dz) >= 20,
+				`plate "{plate.name}" is under the plaza pad`
+			)
+		end
+		assert(
+			countOf(plates) == plan.meta.plotCount,
+			`{countOf(plates)} plates for {plan.meta.plotCount} plots`
+		)
+		for _, slab in sellableSlabs() do
+			local x, z = CityLogic.slabCenterWorld(slab)
+			local dx = x - 280
+			local dz = z - 208
+			if dx * dx + dz * dz >= 20 * 20 then
+				local isPlot = false
+				for _, part in tagged("Plot") do
+					if part.name == slab then
+						isPlot = true
+					end
+				end
+				if isPlot then
+					assert(plates[slab] ~= nil, `plot {slab} has no for-sale plate`)
+				end
+			end
+		end
+	end)
+
+	t:test("lot-line kerbs grid every non-park block in the district kerb colour", function()
+		local kerbs = tagged("PlotKerb")
+		assert(#kerbs == plan.meta.kerbCount, "kerb parts disagree with meta")
+		local perBlock: { [string]: number } = {}
+		local blocksSeen: { [string]: boolean } = {}
+		for _, kerb in kerbs do
+			local block = string.match(kerb.name, "^PlotKerb_(B%d%d)_[XZ]%d$")
+			assert(block ~= nil, `kerb "{kerb.name}" is not PlotKerb_<block>_<axis><n>`)
+			local row, col = CityLogic.parseBlockId(block)
+			assert(row ~= nil and col ~= nil, `kerb block "{block}" is malformed`)
+			assert(not isParkBlock(row, col), `block {block} is planted, not a plot grid`)
+			perBlock[block] = (perBlock[block] or 0) + 1
+			blocksSeen[block] = true
+
+			local district = CityLogic.districtForBlock(row, col)
+			local theme = CityLogic.districtTheme(district)
+			assert(theme ~= nil, `no district theme for {district}`)
+			local edge = theme :: { edgeColor: Rgb, edgeMaterial: string }
+			assert(
+				isRgb(kerb.color, edge.edgeColor.r, edge.edgeColor.g, edge.edgeColor.b),
+				`kerb "{kerb.name}" is not the {district} kerb colour`
+			)
+			assert(
+				kerb.material == edge.edgeMaterial,
+				`kerb "{kerb.name}" is {kerb.material}, expected {edge.edgeMaterial}`
+			)
+			assert(
+				kerb.y == 1.085 and kerb.sy == 0.16,
+				`kerb "{kerb.name}" sits at y {kerb.y}, expected a 0.16 kerb on the slab top`
+			)
+			assert(kerb.collide == false, `kerb "{kerb.name}" would trip characters`)
+			-- One axis is the 56-stud block span, the other the 0.35 kerb width.
+			local long, wide = math.max(kerb.sx, kerb.sz), math.min(kerb.sx, kerb.sz)
+			assert(long == 56 and wide == 0.35, `kerb "{kerb.name}" is {kerb.sx}x{kerb.sz}`)
+		end
+		local nonPark = 0
+		for _, block in CityLogic.allBlockIds() do
+			local row, col = CityLogic.parseBlockId(block)
+			if row ~= nil and col ~= nil and not isParkBlock(row, col) then
+				nonPark += 1
+				assert(blocksSeen[block], `block {block} has no lot kerbs`)
+				assert(
+					perBlock[block] == 12,
+					`block {block} has {perBlock[block]} kerbs, expected 12`
+				)
+			end
+		end
+		assert(nonPark == 44, `${nonPark} non-park blocks, expected 44`)
+		assert(plan.meta.kerbCount == nonPark * 12, "kerb count is not 12 per non-park block")
+	end)
+
+	t:test("ownership carpet: 4 district-tinted strips per block, laid in the roads", function()
+		local carpets = tagged("OwnerCarpet")
+		assert(#carpets == 192, `{#carpets} carpet strips, expected 48 blocks x 4`)
+
+		local edges: { [string]: boolean } = {}
+		for _, carpet in carpets do
+			local block, edge = string.match(carpet.name, "^OwnerCarpet_(B%d%d)_([SNEW])$")
+			assert(block ~= nil and edge ~= nil, `carpet "{carpet.name}" is misnamed`)
+			edges[block .. edge] = true
+
+			local row, col = CityLogic.parseBlockId(block)
+			assert(row ~= nil and col ~= nil, `carpet block "{block}" is malformed`)
+			-- District tint: the same colour the outline plate and the 2D CityMap use, with the
+			-- park blocks staying park green.
+			local want = if isParkBlock(row, col)
+				then { r = 90, g = 143, b = 76 }
+				else CityLogic.districtOutlineColor(CityLogic.districtForBlock(row, col))
+			assert(
+				isRgb(carpet.color, want.r, want.g, want.b),
+				`carpet "{carpet.name}" is ({carpet.color.r}, {carpet.color.g}, {carpet.color.b}), expected the district tint`
+			)
+			-- Flat, translucent, non-colliding: it is road paint, not a wall.
+			assert(carpet.transparency == 0.25, `carpet "{carpet.name}" transparency`)
+			assert(carpet.collide == false, `carpet "{carpet.name}" collides`)
+			assert(carpet.y == 0.775 and carpet.sy == 0.04, `carpet "{carpet.name}" is not flat`)
+			assert(
+				carpet.material == "SmoothPlastic",
+				`carpet "{carpet.name}" is {carpet.material}`
+			)
+			-- The strip lies in the ROAD, 1.25 studs out from the block edge, 2.5 studs wide, and
+			-- its long axis runs with the street it names (ry 0 along X, 90 along Z).
+			local originX = (col - 1) * 72
+			local originZ = (row - 1) * 72
+			local long = math.max(carpet.sx, carpet.sz)
+			local wide = math.min(carpet.sx, carpet.sz)
+			assert(long == 56 and wide == 2.5, `carpet "{carpet.name}" is {carpet.sx}x{carpet.sz}`)
+			assert(
+				carpet.attributes ~= nil and carpet.attributes.blockId == block,
+				`carpet "{carpet.name}" has no blockId attribute`
+			)
+			assert(
+				carpet.attributes ~= nil
+					and carpet.attributes.districtId == CityLogic.districtForBlock(row, col),
+				`carpet "{carpet.name}" has no districtId attribute`
+			)
+			if edge == "S" then
+				-- South edge = the block's max-z side, in the east-west road below it.
+				assert(carpet.ry == 0, `carpet "{carpet.name}" is rotated`)
+				assert(
+					math.abs(carpet.z - (originZ + 56 + 1.25)) < 1e-9,
+					`carpet "{carpet.name}" is not in the road south of its block`
+				)
+				assert(math.abs(carpet.x - (originX + 28)) < 1e-9, "south carpet is off-centre")
+			elseif edge == "N" then
+				assert(carpet.ry == 0, `carpet "{carpet.name}" is rotated`)
+				assert(
+					math.abs(carpet.z - (originZ - 1.25)) < 1e-9,
+					`carpet "{carpet.name}" is not in the road north of its block`
+				)
+			elseif edge == "E" then
+				assert(carpet.ry == 90, `carpet "{carpet.name}" ry is {carpet.ry}, expected 90`)
+				assert(
+					math.abs(carpet.x - (originX + 56 + 1.25)) < 1e-9,
+					`carpet "{carpet.name}" is not in the road east of its block`
+				)
+			else
+				assert(carpet.ry == 90, `carpet "{carpet.name}" ry is {carpet.ry}, expected 90`)
+				assert(
+					math.abs(carpet.x - (originX - 1.25)) < 1e-9,
+					`carpet "{carpet.name}" is not in the road west of its block`
+				)
+			end
+		end
+		assert(countOf(edges) == 192, "every block needs four carpet strips")
+		-- No carpet may sit on the block's paving: the strip is in the road, past the kerb.
+		for _, carpet in carpets do
+			local block = string.match(carpet.name, "^OwnerCarpet_(B%d%d)_")
+			assert(block ~= nil, "bad carpet name")
+			local row, col = CityLogic.parseBlockId(block)
+			assert(row ~= nil and col ~= nil, "bad carpet block")
+			local originX = (col - 1) * 72
+			local originZ = (row - 1) * 72
+			local onPaving = carpet.x > originX
+				and carpet.x < originX + 56
+				and carpet.z > originZ
+				and carpet.z < originZ + 56
+			assert(not onPaving, `carpet "{carpet.name}" lies on the block paving`)
+		end
+	end)
+
+	t:test("street names lie flat on the south and east carpet strips", function()
+		local names: { PartSpec } = {}
+		for _, part in tagged("StreetSign") do
+			assert(
+				hasTag(part, "OwnerCarpet"),
+				`"{part.name}" is tagged StreetSign but is not a carpet strip`
+			)
+			assert(part.label ~= nil, `"{part.name}" is tagged StreetSign without text`)
+			table.insert(names, part)
+		end
+		assert(#names == 96, `{#names} labelled strips, expected 96`)
+
+		local south, east = 0, 0
+		local seen: { [string]: boolean } = {}
+		for _, strip in names do
+			assert(strip.label ~= nil, "labelled strip without a label")
+			local label = strip.label :: LabelSpec
+			assert(label.face == "Top", `"{strip.name}" label is not flat on the carpet`)
+			assert(label.ink ~= nil, `"{strip.name}" has no ink`)
+			if label.ink ~= nil then
+				assert(
+					isRgb(label.ink, 242, 232, 213),
+					`"{strip.name}" ink is not the cream palette role`
+				)
+			end
+			assert(
+				(label.pixelsPerStud or 0) >= 18,
+				`"{strip.name}" renders at {label.pixelsPerStud} px/stud, expected >= 18`
+			)
+			assert(#label.text > 0, `"{strip.name}" has empty text`)
+
+			local block, edge = string.match(strip.name, "^OwnerCarpet_(B%d%d)_([SNEW])$")
+			assert(block ~= nil and edge ~= nil, `"{strip.name}" is misnamed`)
+			assert(not seen[strip.name], `"{strip.name}" is labelled twice`)
+			seen[strip.name] = true
+			local row, col = CityLogic.parseBlockId(block)
+			assert(row ~= nil and col ~= nil, "bad labelled block")
+
+			if edge == "S" then
+				-- South strip names the east-west street on the block's max-z side.
+				south += 1
+				local wanted: { [number]: string } = {
+					[1] = "NORTH RIDGE",
+					[2] = "GRAND PARADE",
+					[3] = "PARK PROMENADE",
+					[4] = "MARKET AVENUE",
+					[5] = "HARBOUR WAY",
+					[6] = "SOUTH QUAY",
+				}
+				assert(label.text == wanted[row], `south strip of {block} reads "{label.text}"`)
+			elseif edge == "E" then
+				-- East strip names the north-south street on the block's max-x side.
+				east += 1
+				local wanted: { [number]: string } = {
+					[1] = "WEST GATE",
+					[2] = "FISH QUAY",
+					[3] = "TIMBER LANE",
+					[4] = "OLD TOWN AVE",
+					[5] = "CANAL STREET",
+					[6] = "MARKET ROW",
+					[7] = "BRASS WAY",
+					[8] = "QUAY STREET",
+				}
+				assert(label.text == wanted[col], `east strip of {block} reads "{label.text}"`)
+			else
+				assert(false, `"{strip.name}" is labelled on a north/west edge`)
+			end
+		end
+		assert(south == 48, `{south} south labels, expected 8 blocks x 6 rows`)
+		assert(east == 48, `{east} east labels, expected 8 cols x 6 rows`)
+
+		-- The round-01 kerbside posts are gone: every StreetSign part is a carpet strip.
+		for _, part in parts do
+			if hasTag(part, "StreetSign") then
+				assert(hasTag(part, "OwnerCarpet"), `street-sign post "{part.name}" survived`)
+			end
+		end
+		assert(plan.meta.signCount == #names, "signCount is not the number of named strips")
+	end)
+
+	t:test("ambience: one low-rise NPC shop per ambience slab, seeded box without a kit", function()
+		local bySlab: { [string]: { PartSpec } } = {}
+		for _, part in tagged("Ambience") do
+			local slab = slabOf(part)
+			assert(slab ~= nil, `ambience part "{part.name}" carries no slab id`)
+			assert(
+				string.find(part.name, "^Filler_") == 1,
+				`ambience part "{part.name}" is not Filler_-prefixed (FillerClear cannot clear it)`
+			)
+			assert(
+				string.find(part.name, `^Filler_{slab}_Amb`) == 1,
+				`ambience part "{part.name}" does not start with its slab id`
+			)
+			-- Ambience is NOT a business: the kit's own tags (Building/Door/Sign/...) are stripped,
+			-- so no gameplay code can mistake an NPC shop for a placed business.
+			assert(#part.tags == 1 and hasTag(part, "Ambience"), "ambience carries extra tags")
+			local bucket = bySlab[slab]
+			if bucket == nil then
+				bucket = {}
+				bySlab[slab] = bucket
+			end
+			table.insert(bucket, part)
+		end
+		assert(
+			countOf(bySlab) == plan.meta.ambienceCount,
+			"ambience slab count disagrees with meta"
+		)
+		assert(
+			plan.meta.ambienceKitCount == 0
+				and plan.meta.ambienceFallbackCount == plan.meta.ambienceCount,
+			"without a kit source every ambience shop must be a box"
+		)
+
+		for slab, bucket in bySlab do
+			-- Box fallback: body + roof (+ a window band on every third), 8..20 studs tall.
+			assert(#bucket >= 2 and #bucket <= 3, `ambience {slab} has {#bucket} parts`)
+			local body: PartSpec? = nil
+			local roof: PartSpec? = nil
+			for _, part in bucket do
+				if string.find(part.name, "_Body$") ~= nil then
+					body = part
+				elseif string.find(part.name, "_Roof$") ~= nil then
+					roof = part
+				end
+				assert(insideSlab(part, slab), `ambience part "{part.name}" leaves its slab`)
+			end
+			assert(body ~= nil and roof ~= nil, `ambience {slab} has no body/roof`)
+			local box = body :: PartSpec
+			assert(
+				box.sy >= 8 and box.sy <= 20,
+				`ambience {slab} is {box.sy} studs tall, expected the low-rise 8..20 band`
+			)
+			assert(
+				math.abs(box.y - (1 + box.sy / 2)) < 1e-9,
+				`ambience {slab} does not stand on the slab top`
+			)
+			local cap = roof :: PartSpec
+			assert(cap.y > box.y, `ambience {slab} roof is not above its body`)
+			local centerX, centerZ = CityLogic.slabCenterWorld(slab)
+			assert(box.x == centerX and box.z == centerZ, `ambience {slab} is not centred`)
+		end
+	end)
+
+	-- The game injects BuildingKit.planFor; here the same contract is exercised with a real
+	-- BuildingKit building (BuildingKit.plan on the slab), which is what planFor returns.
+	local function makeKitSource(
+		calls: { { archetypeId: string, slabId: string, maxStuds: number } }?
+	)
+		return function(archetypeId: string, slabId: string, maxStuds: number)
+			if calls ~= nil then
+				table.insert(
+					calls,
+					{ archetypeId = archetypeId, slabId = slabId, maxStuds = maxStuds }
+				)
+			end
+			local ok, built = pcall(
+				BuildingKit.plan,
+				{ id = archetypeId, name = archetypeId, window = "day" },
+				slabId,
+				3,
+				CityLogic
+			)
+			if not ok or built == nil then
+				return nil
+			end
+			local kitParts: { KitPart } = {}
+			for _, part in built.parts do
+				table.insert(kitParts, part)
+			end
+			return kitParts
+		end
+	end
+
+	t:test("a kit source builds every ambience shop and the four quadrant towers", function()
+		local calls: { { archetypeId: string, slabId: string, maxStuds: number } } = {}
+		local kitPlan: Plan =
+			WorldGenPlan.plan(CityLogic, BuildingKit.fillerSpec, makeKitSource(calls))
+		assert(
+			kitPlan.meta.ambienceKitCount == kitPlan.meta.ambienceCount,
+			`{kitPlan.meta.ambienceKitCount} of {kitPlan.meta.ambienceCount} shops came from the kit`
+		)
+		assert(
+			kitPlan.meta.ambienceFallbackCount == 0,
+			"the kit source silently fell back to boxes"
+		)
+		assert(kitPlan.meta.landmarkKitCount == 4, "the four quadrant landmarks are not kit-built")
+		assert(
+			kitPlan.meta.ambienceCount == plan.meta.ambienceCount,
+			"injecting a kit changed the ambience slab selection"
+		)
+		assert(
+			kitPlan.meta.plotCount == plan.meta.plotCount,
+			"injecting a kit changed the plot selection"
+		)
+		assert(
+			kitPlan.meta.total > plan.meta.total,
+			"kit buildings must add parts over the box fallback"
+		)
+		assert(
+			kitPlan.meta.total <= 16000,
+			`the kit city costs {kitPlan.meta.total} parts, over the 16000-part ceiling`
+		)
+
+		-- The kit is asked for one low-rise shop per ambience slab and a tall tower per landmark.
+		local ambienceNames: { [string]: boolean } = {
+			Cafe = true,
+			Newsstand = true,
+			Florist = true,
+			Barbershop = true,
+			BookStore = true,
+			Deli = true,
+		}
+		local shopCalls, towerCalls = 0, 0
+		for _, call in calls do
+			if call.maxStuds == 24 then
+				shopCalls += 1
+				assert(
+					ambienceNames[call.archetypeId] == true,
+					`ambience asked for unknown archetype "{call.archetypeId}"`
+				)
+			elseif call.maxStuds == 48 then
+				towerCalls += 1
+				assert(call.archetypeId == "Hotel", `landmark asked for "{call.archetypeId}"`)
+			else
+				assert(false, `unexpected kit call with maxStuds {call.maxStuds}`)
+			end
+		end
+		assert(shopCalls == kitPlan.meta.ambienceCount, `{shopCalls} shop calls`)
+		assert(towerCalls == 4, `{towerCalls} tower calls, expected one per quadrant`)
+
+		-- Every kit part stays on its slab, stands on the slab top and is Filler_-named.
+		local bottomBySlab: { [string]: number } = {}
+		for _, part in kitPlan.parts do
+			local slab = slabOf(part)
+			if slab ~= nil and (hasTag(part, "Ambience") or hasTag(part, "Landmark")) then
+				assert(insideSlab(part, slab), `kit part "{part.name}" hangs off {slab}`)
+				local bottom = part.y - part.sy / 2
+				local known = bottomBySlab[slab]
+				if known == nil or bottom < known then
+					bottomBySlab[slab] = bottom
+				end
+				assert(
+					string.find(part.name, `^Filler_{slab}_`) == 1,
+					`kit part "{part.name}" does not start with its slab id`
+				)
+			end
+		end
+		for slab, bottom in bottomBySlab do
+			assert(
+				bottom >= 1 - 1e-6,
+				`the building on {slab} starts at y {bottom}, below the slab top`
+			)
+		end
+
+		-- Kit parts are tagged Ambience/Landmark only (never Building: ambience is not gameplay).
+		for _, part in kitPlan.parts do
+			if hasTag(part, "Ambience") then
+				assert(#part.tags == 1, `kit ambience part "{part.name}" carries extra tags`)
+			end
+		end
+
+		-- Same source, same city.
+		local again: Plan = WorldGenPlan.plan(CityLogic, BuildingKit.fillerSpec, makeKitSource(nil))
+		assert(#again.parts == #kitPlan.parts, "two kit runs disagree on the part count")
+		for index = 1, #kitPlan.parts do
+			assert(
+				signature(again.parts[index]) == signature(kitPlan.parts[index]),
+				`kit part {index} differs between two runs`
+			)
+		end
+	end)
+
+	t:test("four 35+ stud quadrant towers and the slender OldTown clock tower", function()
+		local landmarkSlabs: { [string]: boolean } = {}
+		local quadrantSlabs: { [string]: boolean } = {}
+		local tops: { [string]: number } = {}
+		local clockSlab: string? = nil
+		for _, part in tagged("Landmark") do
+			local slab = slabOf(part)
+			assert(slab ~= nil, `landmark part "{part.name}" carries no slab id`)
+			landmarkSlabs[slab] = true
+			tops[slab] = math.max(tops[slab] or 0, part.y + part.sy / 2)
+			if string.find(part.name, "_Clock_") ~= nil then
+				clockSlab = slab
+			else
+				quadrantSlabs[slab] = true
+			end
+		end
+		assert(countOf(landmarkSlabs) == 5, "{count} landmark slabs, expected 5")
+		assert(countOf(quadrantSlabs) == 4, "expected four quadrant landmarks beside the clock")
+
+		-- One quadrant tower per city quadrant (rows 1-3 / 4-6 x cols 1-4 / 5-8).
+		local quadrants: { [string]: number } = {}
+		for slab in quadrantSlabs do
+			local row, col = CityLogic.parseSlabId(slab)
+			assert(row ~= nil and col ~= nil, `landmark {slab} is not a slab id`)
+			local key = `{if row <= 3 then "N" else "S"}{if col <= 4 then "W" else "E"}`
+			quadrants[key] = (quadrants[key] or 0) + 1
+		end
+		for _, key in { "NW", "NE", "SW", "SE" } do
+			assert(quadrants[key] == 1, `quadrant {key} has {quadrants[key] or 0} landmarks`)
+		end
+
+		-- Every landmark is a real skyline anchor in the 35..48-stud band (revision 2026-12-01b).
+		-- The band is the BODY height; the roof crown/finial on top is trim.
+		local bodies: { [string]: number } = {}
+		for _, part in tagged("Landmark") do
+			local slab = slabOf(part)
+			if slab ~= nil then
+				bodies[slab] = math.max(bodies[slab] or 0, part.sy)
+			end
+		end
+		for slab, top in tops do
+			assert(top <= 56, `landmark {slab} tops out at {top} studs, expected <= 56`)
+			assert(top <= SLAB_LIMIT, `landmark {slab} breaks the city skyline ceiling`)
+			if slab ~= clockSlab then
+				local body = bodies[slab] or 0
+				assert(
+					body >= 35 and body <= 48,
+					`landmark {slab} body is {body} studs, expected the 35..48 landmark band`
+				)
+			end
+		end
+
+		-- The clock tower: slender, 40+ studs, four brass clock plates, in OldTown.
+		assert(clockSlab ~= nil, "no clock tower")
+		local clock = clockSlab :: string
+		local row, col = CityLogic.parseSlabId(clock)
+		assert(row ~= nil and col ~= nil, "bad clock slab")
+		assert(
+			CityLogic.districtForBlock(row, col) == "OldTown",
+			`the clock tower is in {CityLogic.districtForBlock(row, col)}, expected OldTown`
+		)
+		local clockParts: { PartSpec } = {}
+		for _, part in tagged("Landmark") do
+			if slabOf(part) == clock then
+				table.insert(clockParts, part)
+			end
+		end
+		assert(#clockParts == 11, `{#clockParts} clock parts, expected 11`)
+
+		local plates = 0
+		local shaft: PartSpec? = nil
+		local top = 0
+		for _, part in clockParts do
+			assert(insideSlab(part, clock), `clock part "${part.name}" leaves its slab`)
+			top = math.max(top, part.y + part.sy / 2)
+			if string.find(part.name, "_Shaft$") ~= nil then
+				shaft = part
+			end
+			if string.find(part.name, "^Filler_B%d%d:S%d%d_Clock_Clock") ~= nil then
+				plates += 1
+				assert(
+					isRgb(part.color, 217, 164, 65) and part.material == "Metal",
+					`clock plate "{part.name}" is not brass Metal`
+				)
+				-- A square plate 0.22 thick on whichever face it hangs (E/W plates run in Z).
+				local face = math.max(part.sx, part.sz)
+				local depth = math.min(part.sx, part.sz)
+				assert(
+					face == 2.6 and part.sy == 2.6 and depth == 0.22,
+					`clock plate "{part.name}" is {part.sx}x{part.sy}x{part.sz}, expected 2.6x2.6x0.22`
+				)
+			end
+		end
+		assert(plates == 4, `{plates} clock plates, expected one per face`)
+		assert(top >= 40, `the clock tower tops out at {top} studs, expected >= 40`)
+		assert(shaft ~= nil, "the clock tower has no shaft")
+		local tower = shaft :: PartSpec
+		assert(tower.sx <= 4, `the clock tower shaft is {tower.sx} wide, expected a slender tower`)
+		assert(tower.sy >= 30, `the clock tower shaft is only {tower.sy} studs tall`)
+		assert(tower.material == "Brick", `the clock tower shaft is {tower.material}`)
+	end)
+
+	t:test("a broken, lying or absent kit source degrades to the seeded box", function()
+		-- nil / throwing / garbage parts all fall back; the composition never changes.
+		local function throwing(): { KitPart }?
+			error("kit exploded")
+		end
+		local function nothing(): { KitPart }?
+			return nil
+		end
+		local function garbage(): { KitPart }?
+			return {
+				{
+					name = "Huge",
+					x = 0,
+					y = 5,
+					z = 0,
+					sx = 40,
+					sy = 40,
+					sz = 40,
+					color = { r = 1, g = 2, b = 3 },
+					material = "Plastic",
+				},
+				{
+					name = "Tiny",
+					x = 0,
+					y = -20,
+					z = 0,
+					sx = -1,
+					sy = 0,
+					sz = 0,
+					color = { r = 1, g = 2, b = 3 },
+					material = "Plastic",
+				},
+			}
+		end
+		local function outside(): { KitPart }?
+			return {
+				{
+					name = "Runaway",
+					x = 40,
+					y = 5,
+					z = 40,
+					sx = 2,
+					sy = 2,
+					sz = 2,
+					color = { r = 9, g = 9, b = 9 },
+					material = "Plastic",
+				},
+			}
+		end
+
+		for _, source in { throwing, nothing, garbage, outside } do
+			local hostile: Plan = WorldGenPlan.plan(CityLogic, nil, source)
+			assert(
+				hostile.meta.total == plan.meta.total,
+				`a hostile kit changed the part total ({hostile.meta.total} vs {plan.meta.total})`
+			)
+			assert(
+				hostile.meta.ambienceFallbackCount == hostile.meta.ambienceCount,
+				"a hostile kit did not fall back to boxes"
+			)
+			assert(hostile.meta.landmarkKitCount == 0, "a hostile kit built a landmark")
+			assert(hostile.meta.plotCount == plan.meta.plotCount, "a hostile kit moved the plots")
+			assert(hostile.meta.landmarkCount == 5, "a hostile kit lost a landmark")
+		end
+	end)
+
+	t:test("block outlines are sunk and faded to a map hint", function()
 		local outlines = tagged("BlockOutline")
 		assert(#outlines == 48, `{#outlines} outlines, expected 48`)
 		local starColors: { [number]: { r: number, g: number, b: number } } = {
@@ -251,6 +1107,7 @@ return function(t, m)
 			[5] = { r = 181, g = 72, b = 47 }, -- red #B5482F
 		}
 		local seen: { [string]: boolean } = {}
+		local parkOutlines = 0
 		for _, outline in outlines do
 			local blockId = string.match(outline.name, "^BlockOutline_(B%d%d)$")
 			assert(blockId ~= nil, `outline "{outline.name}" is not BlockOutline_<blockId>`)
@@ -259,40 +1116,54 @@ return function(t, m)
 
 			local row, col = CityLogic.parseBlockId(blockId)
 			assert(row ~= nil and col ~= nil, `outline block "{blockId}" is malformed`)
-			local data = CityLogic.districtData(CityLogic.districtForBlock(row, col))
-			assert(data ~= nil, `no district data for block {blockId}`)
-			local want = starColors[data.stars]
-			assert(want ~= nil, `no star colour for {data.stars} stars`)
-			assert(
-				isRgb(outline.color, want.r, want.g, want.b),
-				`outline {blockId} is ({outline.color.r}, {outline.color.g}, {outline.color.b}), expected the {data.stars}-star tint`
-			)
+			if isParkBlock(row, col) then
+				parkOutlines += 1
+				assert(
+					isRgb(outline.color, 90, 143, 76),
+					`park outline {blockId} is not park green`
+				)
+				assert(
+					outline.transparency == 0.9,
+					`park outline {blockId} transparency is {outline.transparency}, expected 0.9`
+				)
+			else
+				local data = CityLogic.districtData(CityLogic.districtForBlock(row, col))
+				assert(data ~= nil, `no district data for block {blockId}`)
+				local want = starColors[data.stars]
+				assert(want ~= nil, `no star colour for {data.stars} stars`)
+				assert(
+					isRgb(outline.color, want.r, want.g, want.b),
+					`outline {blockId} is not the {data.stars}-star tint`
+				)
+				assert(
+					outline.transparency == 0.88,
+					`outline {blockId} transparency is {outline.transparency}, expected 0.88`
+				)
+			end
 
 			assert(
 				outline.sx == 56 and outline.sy == 0.15 and outline.sz == 56,
 				`outline {blockId} is {outline.sx}x{outline.sy}x{outline.sz}, expected 56x0.15x56`
 			)
-			assert(outline.y == 2.2, `outline {blockId} sits at y {outline.y}, expected 2.2`)
-			-- Block centre: block origin + half a block (56 / 2).
+			-- Sunk onto the block floor (the round-01 plate floated at y 2.2 and read as a slab).
+			assert(outline.y == 1.35, `outline {blockId} sits at y {outline.y}, expected 1.35`)
 			assert(
 				outline.x == (col - 1) * 72 + 28 and outline.z == (row - 1) * 72 + 28,
 				`outline {blockId} is not centred on its block`
 			)
+			assert(outline.material == "Neon", `outline {blockId} is {outline.material}`)
 			assert(
-				outline.material == "Neon",
-				`outline {blockId} is {outline.material}, expected Neon`
-			)
-			assert(
-				outline.transparency == 0.75,
-				`outline {blockId} transparency is {outline.transparency}, expected 0.75`
+				outline.transparency ~= nil and outline.transparency >= 0.85,
+				"outline is visible"
 			)
 		end
+		assert(parkOutlines == 4, `{parkOutlines} park outlines, expected 4`)
 		for _, blockId in CityLogic.allBlockIds() do
 			assert(seen[blockId], `block {blockId} has no outline`)
 		end
 	end)
 
-	t:test("the slab run starts with B11:S11 at (4, 0.5, 4), 8x1x8", function()
+	t:test("the slab run starts with B11:S11 at (4, 0.5, 4) and ends with B68:S77", function()
 		local first = parts[1]
 		assert(first ~= nil, "the plan is empty")
 		assert(first.name == "B11:S11", `first part is {first.name}, expected B11:S11`)
@@ -305,46 +1176,64 @@ return function(t, m)
 			first.sx == 8 and first.sy == 1 and first.sz == 8,
 			`first slab is {first.sx}x{first.sy}x{first.sz}, expected 8x1x8`
 		)
-		local worldX, worldZ = CityLogic.slabCenterWorld("B11:S11")
-		assert(
-			first.x == worldX and first.z == worldZ,
-			"the plan disagrees with CityLogic on B11:S11"
-		)
-	end)
+		-- B11:S11 is a corner slab: a plot, so the paving part carries the Plot tag too.
+		assert(hasTag(first, "Plot"), "the first slab is not a plot")
 
-	t:test("the slab run ends with B68:S77 at (556, 0.5, 412)", function()
 		local last = parts[plan.meta.slabCount]
 		assert(last.name == "B68:S77", `last slab is {last.name}, expected B68:S77`)
-		-- col 8 starts at (8-1)*72 = 504, slab x = 7 adds (7-1)*8 = 48, centre adds 4 -> 556.
-		-- row 6 starts at (6-1)*72 = 360, slab y = 7 adds 48, centre adds 4 -> 412.
-		local worldX, worldZ = CityLogic.slabCenterWorld("B68:S77")
-		assert(worldX == 556 and worldZ == 412, `CityLogic puts B68:S77 at ({worldX}, {worldZ})`)
 		assert(
 			last.x == 556 and last.y == 0.5 and last.z == 412,
 			`last slab at ({last.x}, {last.y}, {last.z}), expected (556, 0.5, 412)`
 		)
 	end)
 
-	t:test("every part is a positive-size box", function()
-		for index, part in parts do
-			assert(
-				part.sx > 0 and part.sy > 0 and part.sz > 0,
-				`part {index} ({part.name}) has a non-positive size`
-			)
-			assert(part.name ~= "", `part {index} has no name`)
-			assert(#part.tags >= 1, `part {index} ({part.name}) has no tags`)
-			assert(part.material ~= "", `part {index} ({part.name}) has no material`)
-			assert(
-				part.color.r >= 0
-					and part.color.r <= 255
-					and part.color.g >= 0
-					and part.color.g <= 255
-					and part.color.b >= 0
-					and part.color.b <= 255,
-				`part {index} ({part.name}) has an out-of-range colour`
-			)
+	t:test(
+		"every part is a positive-size box with a bounded colour, material and height",
+		function()
+			for index, part in parts do
+				assert(
+					part.sx > 0 and part.sy > 0 and part.sz > 0,
+					`part {index} ({part.name}) has a non-positive size`
+				)
+				assert(part.name ~= "", `part {index} has no name`)
+				assert(#part.tags >= 1, `part {index} ({part.name}) has no tags`)
+				assert(part.material ~= "", `part {index} ({part.name}) has no material`)
+				assert(
+					part.color.r >= 0
+						and part.color.r <= 255
+						and part.color.g >= 0
+						and part.color.g <= 255
+						and part.color.b >= 0
+						and part.color.b <= 255,
+					`part {index} ({part.name}) has an out-of-range colour`
+				)
+				if part.shape ~= nil then
+					assert(
+						part.shape == "Block" or part.shape == "Ball",
+						`part {index} has unknown shape "{part.shape}"`
+					)
+				end
+				if part.transparency ~= nil and part.transparency > 0 then
+					assert(
+						part.collide == nil or part.collide == false,
+						`see-through part {index} ({part.name}) would still collide`
+					)
+				end
+				if part.label ~= nil then
+					assert(#part.label.text > 0, `part {index} ({part.name}) has an empty label`)
+					assert(
+						part.label.face == nil or part.label.face == "Top",
+						`part {index} has unknown label face "{part.label.face}"`
+					)
+				end
+				assert(part.y > 0, `part {index} ({part.name}) sits at y {part.y}`)
+				assert(
+					part.y < SLAB_LIMIT,
+					`part {index} ({part.name}) is far above the city (y {part.y})`
+				)
+			end
 		end
-	end)
+	)
 
 	t:test("slab colours follow the district palette from GAME_SPEC §7", function()
 		local expected: { [string]: { r: number, g: number, b: number } } = {
@@ -363,22 +1252,15 @@ return function(t, m)
 			assert(want ~= nil, `slab "{slab.name}" is in unknown district "{district}"`)
 			assert(
 				isRgb(slab.color, want.r, want.g, want.b),
-				`{district} slab "{slab.name}" is ({slab.color.r}, {slab.color.g}, {slab.color.b}), expected ({want.r}, {want.g}, {want.b})`
+				`{district} slab "{slab.name}" is the wrong colour`
 			)
 			if district == "Parkside" then
-				assert(
-					slab.material == "Grass",
-					`park slab "{slab.name}" is {slab.material}, expected Grass`
-				)
+				assert(slab.material == "Grass", `park slab "{slab.name}" is not Grass`)
 			else
-				assert(
-					slab.material == "Concrete",
-					`slab "{slab.name}" is {slab.material}, expected Concrete`
-				)
+				assert(slab.material == "Concrete", `slab "{slab.name}" is not Concrete`)
 			end
 			counts[district] = (counts[district] or 0) + 1
 		end
-		-- 49 slabs per block: Docks 8, Old Town 12, Midtown 12, Uptown 10, Parkside 6.
 		local expectedCounts: { [string]: number } = {
 			Docks = 392,
 			OldTown = 588,
@@ -397,11 +1279,9 @@ return function(t, m)
 		assert(#roads == 16, `{#roads} road parts, expected 16`)
 		local seen: { [string]: boolean } = {}
 		for _, road in roads do
-			assert(
-				isRgb(road.color, 58, 63, 70),
-				`road "{road.name}" is ({road.color.r}, {road.color.g}, {road.color.b}), expected asphalt (58, 63, 70)`
-			)
+			assert(isRgb(road.color, 58, 63, 70), `road "{road.name}" is not asphalt (58, 63, 70)`)
 			assert(road.y == 0.25 and road.sy == 1, `road "{road.name}" is not a 1-stud street`)
+			assert(road.material == "Asphalt", `road "{road.name}" is {road.material}`)
 			assert(not seen[road.name], `road "{road.name}" is duplicated`)
 			seen[road.name] = true
 		end
@@ -417,16 +1297,13 @@ return function(t, m)
 		local canal = findByTag("Canal")
 		assert(canal ~= nil, "no part is tagged Canal")
 		assert(canal.name == "Canal", `canal part is named {canal.name}`)
-		assert(
-			isRgb(canal.color, 46, 139, 139),
-			`canal is ({canal.color.r}, {canal.color.g}, {canal.color.b}), expected teal (46, 139, 139)`
-		)
+		assert(isRgb(canal.color, 46, 139, 139), `canal is not teal (46, 139, 139)`)
 		assert(canal.x > 560, `canal centre x is {canal.x}, expected east of the 560-stud city`)
 
 		local bridges = tagged("Bridge")
 		assert(#bridges == 2, `{#bridges} bridges, expected 2`)
-		assert(bridges[1].name == "Bridge1", `first bridge is {bridges[1].name}, expected Bridge1`)
-		assert(bridges[2].name == "Bridge4", `second bridge is {bridges[2].name}, expected Bridge4`)
+		assert(bridges[1].name == "Bridge1", `first bridge is {bridges[1].name}`)
+		assert(bridges[2].name == "Bridge4", `second bridge is {bridges[2].name}`)
 		for _, bridge in bridges do
 			assert(bridge.x == canal.x, `bridge "{bridge.name}" does not cross the canal centre`)
 		end
@@ -444,38 +1321,294 @@ return function(t, m)
 		end
 		assert(spawn ~= nil, "no SpawnLocation part is tagged PlazaSpawn")
 		assert(pad ~= nil, "no PlazaPad part is tagged PlazaSpawn")
-		assert(spawn.sx == 12 and spawn.sz == 12, `spawn is {spawn.sx}x{spawn.sz}, expected 12x12`)
-		assert(pad.sx == 24 and pad.sz == 24, `plaza pad is {pad.sx}x{pad.sz}, expected 24x24`)
-		-- City span x 560 -> centre 280; span z 416 -> centre 208 (8 blocks wide, 6 tall).
+		local spawnPart = spawn :: PartSpec
+		local padPart = pad :: PartSpec
 		assert(
-			spawn.x == 280 and spawn.z == 208,
-			`spawn at ({spawn.x}, {spawn.z}), expected (280, 208)`
+			spawnPart.sx == 12 and spawnPart.sz == 12,
+			`spawn is {spawnPart.sx}x{spawnPart.sz}, expected 12x12`
+		)
+		assert(
+			padPart.sx == 24 and padPart.sz == 24,
+			`plaza pad is {padPart.sx}x{padPart.sz}, expected 24x24`
+		)
+		assert(
+			spawnPart.x == 280 and spawnPart.z == 208,
+			`spawn at ({spawnPart.x}, {spawnPart.z}), expected (280, 208)`
+		)
+		assert(isRgb(padPart.color, 217, 164, 65), "plaza pad is not brass")
+		assert(spawnPart.y > padPart.y, "spawn does not sit above the plaza pad")
+	end)
+
+	t:test("lane dashes are painted on every through road, never inside a junction", function()
+		local dashes = 0
+		local horizontal, vertical = 0, 0
+		for _, part in tagged("RoadMarking") do
+			if string.match(part.name, "^Dash") ~= nil then
+				dashes += 1
+				assert(part.y == 0.77, `dash "{part.name}" sits at y {part.y}, expected 0.77`)
+				assert(part.sy == 0.06, `dash "{part.name}" is {part.sy} thick, expected 0.06`)
+				assert(isRgb(part.color, 217, 164, 65), `dash "{part.name}" is not brass paint`)
+				assert(part.material == "SmoothPlastic", `dash "{part.name}" is {part.material}`)
+				assert(part.collide == false, `dash "{part.name}" collides with characters`)
+
+				if string.match(part.name, "^DashH") ~= nil then
+					horizontal += 1
+					assert(part.sx == 14 and part.sz == 1.1, `dash "{part.name}" is rotated wrong`)
+					local roadZ = nearestJunction(part.z)
+					assert(math.abs(part.z - roadZ) < 1e-9, `dash "{part.name}" is off the roadway`)
+					assert(
+						math.abs(part.x - nearestJunction(part.x)) >= 15,
+						`dash "{part.name}" is painted inside a junction`
+					)
+				elseif string.match(part.name, "^DashV") ~= nil then
+					vertical += 1
+					assert(part.sx == 1.1 and part.sz == 14, `dash "{part.name}" is rotated wrong`)
+					local roadX = nearestJunction(part.x)
+					assert(math.abs(part.x - roadX) < 1e-9, `dash "{part.name}" is off the roadway`)
+					assert(
+						math.abs(part.z - nearestJunction(part.z)) >= 15,
+						`dash "{part.name}" is painted inside a junction`
+					)
+				else
+					assert(false, `road marking "{part.name}" is neither a dash nor a crossing`)
+				end
+			end
+		end
+		assert(dashes == plan.meta.dashCount, `{dashes} dashes, meta says {plan.meta.dashCount}`)
+		assert(horizontal == 111, `{horizontal} east-west dashes, expected 111`)
+		assert(vertical == 107, `{vertical} north-south dashes, expected 107`)
+	end)
+
+	t:test("crosswalks give every interior intersection four three-bar crossings", function()
+		local bars = 0
+		local crossings: { [string]: number } = {}
+		for _, part in tagged("RoadMarking") do
+			if string.match(part.name, "^Crosswalk") ~= nil then
+				bars += 1
+				assert(part.collide == false, `crosswalk bar "{part.name}" collides`)
+				assert(part.sy == 0.06, `crosswalk bar "{part.name}" is {part.sy} thick`)
+				assert(
+					isRgb(part.color, 242, 232, 213),
+					`crosswalk bar "{part.name}" is not cream road paint`
+				)
+				local colKey, rowKey = string.match(part.name, "^Crosswalk[HV]_(%d+)_(%d+)_")
+				assert(colKey ~= nil and rowKey ~= nil, `bad crosswalk name "{part.name}"`)
+				local junctionX = tonumber(colKey) * 72 - 8
+				local junctionZ = tonumber(rowKey) * 72 - 8
+				assert(junctionX > 0 and junctionX < 560, `crosswalk at the city edge: {part.name}`)
+				assert(junctionZ > 0 and junctionZ < 416, `crosswalk at the city edge: {part.name}`)
+				if string.match(part.name, "^CrosswalkH") ~= nil then
+					assert(part.sx == 14 and part.sz == 1.6, `bar "{part.name}" is rotated wrong`)
+					assert(
+						math.abs(math.abs(part.x - junctionX) - 11.5) < 1e-9,
+						`bar "{part.name}" is not just outside the junction`
+					)
+				else
+					assert(part.sx == 1.6 and part.sz == 14, `bar "{part.name}" is rotated wrong`)
+					assert(
+						math.abs(math.abs(part.z - junctionZ) - 11.5) < 1e-9,
+						`bar "{part.name}" is not just outside the junction`
+					)
+				end
+				local key = `{colKey}_{rowKey}`
+				crossings[key] = (crossings[key] or 0) + 1
+			end
+		end
+		assert(
+			bars == plan.meta.crosswalkCount,
+			`{bars} bars, meta says {plan.meta.crosswalkCount}`
+		)
+		assert(bars == 34 * 4 * 3, `{bars} crosswalk bars, expected 34 junctions x 4 x 3`)
+		for key, count in crossings do
+			assert(count == 12, `junction {key} has {count} bars, expected 4 crossings x 3`)
+		end
+		for _, part in tagged("RoadMarking") do
+			local dx = part.x - 280
+			local dz = part.z - 208
+			assert(
+				math.sqrt(dx * dx + dz * dz) >= 12,
+				`marking "{part.name}" is hidden under the plaza pad`
+			)
+		end
+	end)
+
+	t:test("the 2x2 park is grass with 20 trees and 12 brass benches", function()
+		local parkSlabs = 0
+		for _, slab in tagged("Slab") do
+			local row, col = CityLogic.parseSlabId(slab.name)
+			assert(row ~= nil and col ~= nil, `slab part "{slab.name}" is not a slab id`)
+			if isParkBlock(row, col) then
+				parkSlabs += 1
+				assert(isRgb(slab.color, 90, 143, 76), `park slab "{slab.name}" is not park green`)
+				assert(slab.material == "Grass", `park slab "{slab.name}" is not Grass`)
+				assert(not hasTag(slab, "Plot"), `park slab "{slab.name}" is a buyable plot`)
+			end
+		end
+		assert(parkSlabs == 4 * 49, `{parkSlabs} park slabs, expected 196`)
+
+		local trunks, canopies = {}, {}
+		local crowns = 0
+		for _, part in tagged("ParkTree") do
+			local slabId = string.match(part.name, "^ParkTree_(B%d%d:S%d%d)_%d+_")
+			assert(slabId ~= nil, `park tree part "{part.name}" carries no slab id`)
+			local row, col = CityLogic.parseSlabId(slabId)
+			assert(row ~= nil and col ~= nil, `park tree part "{part.name}" has a bad slab id`)
+			assert(isParkBlock(row, col), `park tree part "{part.name}" is not in the park`)
+			if string.find(part.name, "_Trunk$") ~= nil then
+				table.insert(trunks, part)
+			elseif string.find(part.name, "_Canopy$") ~= nil then
+				table.insert(canopies, part)
+			else
+				crowns += 1
+			end
+		end
+		assert(#trunks == plan.meta.treeCount, `{#trunks} trunks, expected {plan.meta.treeCount}`)
+		assert(#canopies == plan.meta.treeCount, "every tree needs a leaf canopy")
+		assert(crowns == plan.meta.treeCount, "every tree needs a crown ball")
+
+		local seats = 0
+		for _, part in tagged("ParkBench") do
+			if string.find(part.name, "_Seat$") ~= nil then
+				seats += 1
+				assert(isRgb(part.color, 217, 164, 65), `bench seat "{part.name}" is not brass`)
+			end
+			assert(part.x > 216 and part.x < 344, `park part "{part.name}" left the park`)
+			assert(part.z > 144 and part.z < 272, `park part "{part.name}" left the park`)
+		end
+		assert(
+			seats == plan.meta.benchCount,
+			`{seats} bench seats, expected {plan.meta.benchCount}`
 		)
 
+		-- Nothing sellable (plot, plate, shop, landmark) may grow inside the park.
+		for _, part in parts do
+			local slab = slabOf(part)
+			if slab ~= nil and not hasTag(part, "ParkTree") and not hasTag(part, "ParkBench") then
+				local row, col = CityLogic.parseSlabId(slab)
+				assert(row ~= nil and col ~= nil, `"{part.name}" has a bad slab id`)
+				assert(not isParkBlock(row, col), `"{part.name}" grew in the park`)
+			end
+		end
+	end)
+
+	t:test("docks: three canal piers, bridge lamps and the RailStation across the water", function()
+		local canal = findByTag("Canal")
+		assert(canal ~= nil, "no part is tagged Canal")
+		local canalWest = canal.x - canal.sx / 2
+		local canalEast = canal.x + canal.sx / 2
+		assert(canalWest == 576, `canal west bank is {canalWest}, expected 576`)
+		assert(canalEast == 608, `canal east bank is {canalEast}, expected 608`)
+
+		local planks, moorings = 0, 0
+		for _, part in tagged("Pier") do
+			if string.find(part.name, "_Plank") ~= nil then
+				planks += 1
+				assert(part.material == "WoodPlanks", `pier "{part.name}" is {part.material}`)
+				assert(
+					part.x - part.sx / 2 >= canalWest - 0.001 and part.x + part.sx / 2 <= canalEast,
+					`pier "{part.name}" is not over the canal`
+				)
+			else
+				moorings += 1
+				assert(part.material == "Metal", `mooring "{part.name}" is {part.material}`)
+			end
+		end
+		assert(planks == 9, `{planks} pier planks, expected 3 piers x 3`)
+		assert(moorings == 6, `{moorings} mooring posts, expected 3 piers x 2`)
+
+		local rail = tagged("RailStation")
+		assert(#rail == plan.meta.dockCount - 15, "dock parts disagree with the RailStation tag")
+		local lamps, heads, tracks, signPlate = 0, 0, 0, 0
+		for _, part in rail do
+			assert(part.x >= 568, `rail part "{part.name}" at x {part.x} is not by the canal`)
+			if string.find(part.name, "_Pole$") ~= nil then
+				lamps += 1
+				assert(isRgb(part.color, 217, 164, 65), `brass lamp "{part.name}" is not brass`)
+			elseif string.find(part.name, "_Head$") ~= nil then
+				heads += 1
+				assert(part.material == "Neon", `lamp head "{part.name}" is {part.material}`)
+			elseif string.find(part.name, "_Track") ~= nil then
+				tracks += 1
+			elseif part.name == "RailStation_SignPlate" then
+				signPlate += 1
+				assert(part.label ~= nil, "the station sign has no text")
+				local label = part.label :: LabelSpec
+				assert(label.text == "LEON CENTRAL", `station sign reads "{label.text}"`)
+				assert(label.face == nil, "the station sign must keep its two vertical faces")
+			end
+		end
+		assert(lamps == 6, `{lamps} brass lamp posts, expected 4 bridge + 2 platform`)
+		assert(heads == lamps, `{heads} lamp heads for {lamps} posts`)
+		assert(tracks == 2, `{tracks} rail tracks, expected 2`)
+		assert(signPlate == 1, "expected exactly one station sign plate")
+	end)
+
+	t:test("the ambience/landmark map is queryable per slab (placement guards)", function()
+		local ambienceSlabs: { [string]: boolean } = {}
+		local landmarkSlabs: { [string]: boolean } = {}
+		for _, part in tagged("Ambience") do
+			local slab = slabOf(part)
+			if slab ~= nil then
+				ambienceSlabs[slab] = true
+			end
+		end
+		for _, part in tagged("Landmark") do
+			local slab = slabOf(part)
+			if slab ~= nil then
+				landmarkSlabs[slab] = true
+			end
+		end
+		for slab in ambienceSlabs do
+			assert(
+				WorldGenPlan.isAmbienceSlab(slab, CityLogic),
+				`{slab} is not reported as ambience`
+			)
+			assert(not WorldGenPlan.isLandmarkSlab(slab, CityLogic), `{slab} is a landmark too`)
+		end
+		for slab in landmarkSlabs do
+			assert(
+				WorldGenPlan.isLandmarkSlab(slab, CityLogic),
+				`{slab} is not reported as landmark`
+			)
+			assert(
+				not WorldGenPlan.isAmbienceSlab(slab, CityLogic),
+				`{slab} is an ambience slab too`
+			)
+		end
 		assert(
-			isRgb(pad.color, 217, 164, 65),
-			`plaza pad is ({pad.color.r}, {pad.color.g}, {pad.color.b}), expected brass (217, 164, 65)`
+			not WorldGenPlan.isAmbienceSlab("B11:S11", CityLogic),
+			"a corner plot is reported as an ambience slab"
 		)
-		assert(pad.x == spawn.x and pad.z == spawn.z, "spawn is not on the plaza pad")
-		assert(spawn.y > pad.y, "spawn does not sit above the plaza pad")
+		assert(
+			not WorldGenPlan.isLandmarkSlab("B11:S11", CityLogic),
+			"a corner plot is reported as a landmark"
+		)
 	end)
 
 	t:test("the plan is deterministic: two calls give identical parts", function()
 		local again: Plan = WorldGenPlan.plan(CityLogic)
-		assert(
-			#again.parts == #parts,
-			`{#again.parts} parts on the second call, {#parts} on the first`
-		)
+		assert(#again.parts == #parts, `{#again.parts} parts on the second call, {#parts} first`)
 		for index = 1, #parts do
 			assert(
 				signature(again.parts[index]) == signature(parts[index]),
 				`part {index} differs between calls`
 			)
 		end
+		local firstMeta, secondMeta = plan.meta, again.meta
 		assert(
-			again.meta.slabCount == plan.meta.slabCount
-				and again.meta.roadCount == plan.meta.roadCount
-				and again.meta.total == plan.meta.total,
+			firstMeta.plotCount == secondMeta.plotCount
+				and firstMeta.ambienceCount == secondMeta.ambienceCount
+				and firstMeta.ambiencePartCount == secondMeta.ambiencePartCount
+				and firstMeta.landmarkCount == secondMeta.landmarkCount
+				and firstMeta.landmarkPartCount == secondMeta.landmarkPartCount
+				and firstMeta.kerbCount == secondMeta.kerbCount
+				and firstMeta.carpetCount == secondMeta.carpetCount
+				and firstMeta.carpetLabelCount == secondMeta.carpetLabelCount
+				and firstMeta.markingCount == secondMeta.markingCount
+				and firstMeta.treeCount == secondMeta.treeCount
+				and firstMeta.benchCount == secondMeta.benchCount
+				and firstMeta.dockCount == secondMeta.dockCount
+				and firstMeta.total == secondMeta.total,
 			"meta differs between calls"
 		)
 	end)

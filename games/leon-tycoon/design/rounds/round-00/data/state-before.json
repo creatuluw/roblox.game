@@ -1,0 +1,10 @@
+{
+  "capturedAt": "2026-12-01T22:50:00Z",
+  "boot": "7 systems ok, 0 errors (DataSystem..CityLife)",
+  "cityParts": 6734, "slabs": 2352, "businesses": 0,
+  "qaCommandsActual": ["setCash", "getCash", "setPermits", "forceSettlement", "setTimeOffset"],
+  "qaCommandsRequired": ["help", "Cash.grant", "Clock.set", "Clock.advanceMinutes", "Slab.grant", "Business.place", "Settlement.run", "Data.reset", "Data.reload", "Offline.simulate"],
+  "lightingAtCapture": { "ClockTime": 14, "Brightness": 3, "FogEnd": 100000, "Atmosphere": null, "note": "no day/night system yet (LTY-25 todo); HUD chip said NIGHT from real clock while render stayed day" },
+  "hudBugs": ["clock chip shows mojibake glyph before NIGHT", "'next settlement in' truncated - no time value"],
+  "studioNotes": ["window minimized -> black screenshots (restored)", "player camera spawns embedded at map corner fillers", "DataStore unavailable in Studio (API services off) - in-memory fallback active"]
+}

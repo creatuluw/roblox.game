@@ -1,0 +1,30 @@
+{
+  "round": "round-01",
+  "scoring_rule": "1-10, stingy: 9 = would ship, 7 = good prototype, 5 = placeholder. ACCEPT only at >=9/10 AND fidelity >=90%.",
+  "blind_ab": [
+    { "pair": "p1", "ours": "after-street-intersection-1", "ref": "mt_09_oldgames_9", "winner": "REF", "margin": "dominant", "fidelity_ours_vs_ref": 20 },
+    { "pair": "p2", "ours": "after-street-business-row", "ref": "mt_10_oldgames_10", "winner": "REF", "margin": "clear", "fidelity_ours_vs_ref": 35 },
+    { "pair": "p3", "ours": "after-street-bakery-corner", "ref": "mt_11_pcgames_97991", "winner": "REF", "margin": "clear", "fidelity_ours_vs_ref": 35 },
+    { "pair": "p4", "ours": "after-life-closeup", "ref": "mt_08_oldgames_7", "winner": "REF", "margin": "dominant", "fidelity_ours_vs_ref": 15 },
+    { "pair": "p5", "ours": "after-aerial-city-45deg", "ref": "mt_12_nexusmods_full", "winner": "REF", "margin": "clear", "fidelity_ours_vs_ref": 55 }
+  ],
+  "fidelity_summary": { "street_level_avg": 26, "aerial": 55 },
+  "scores": [
+    { "id": "LTY-23 building kit", "score": 4, "verdict": "REJECT" },
+    { "id": "LTY-24 / ADR-009 city life", "score": 5, "verdict": "REJECT" },
+    { "id": "CORE-07 / LTY-25 lighting", "score": 2, "verdict": "REJECT" },
+    { "id": "LTY-26 districts + ownership", "score": 5, "verdict": "REJECT" },
+    { "id": "LTY-20-world plaza dressing", "score": 1, "verdict": "REJECT" },
+    { "id": "CORE-05/10/11 QA/analytics/audio", "score": 6, "verdict": "REJECT" },
+    { "id": "Worldgen aerial composition", "score": 4, "verdict": "REJECT" }
+  ],
+  "score_rationale": {
+    "LTY-23": "Kit builds real multi-part buildings (32-56 parts, chimney/parapet/awning families verified in instance dump) BUT at street level every sampled building reads as a blank slab wall: no readable shopfront, no doors, no signage facing the camera; facade variety = flat color swap; roofs flat; blind reads called it 'placeholder box, warehouse row'.",
+    "LTY-24": "Caps verified in data (400/120/6) and live pool 102/54/3 at closed-phase factor is internally consistent, but 0 moving cars and 0-3 pedestrians in every street read; CityLife ignores the QA clock offset (source-verified) so daytime crowd staging is impossible; unpolished.",
+    "CORE-07": "Broken at boot: LightingSystem.init dies reading Lighting.Technology before creating the rig; live Lighting has no Atmosphere/Bloom/Sky, ClockTime frozen at default 14; golden hour and night shots are the SAME default noon light; night window-glow logic cannot run.",
+    "LTY-26": "Paving data verified correct per district (5/5 sampled right); owner tint works; but presentation = floating plates that read as UI glitches; no MT-style road carpet; park punched through by an owned plot (integrity bug).",
+    "LTY-20": "Source-verified placeholder stub: '[PlazaSystem] placeholder ready - builder replaces this body'. Nothing built.",
+    "CORE-05/10/11": "QA surface excellent (15 commands, permits gate, settlement, funnel 10/10 logged); analytics console evidence solid; audio mix printed only; but Clock.set offset is not read by CityLife (wiring gap in the QA story) and audio has no playtest evidence.",
+    "Worldgen": "User's monotone complaint CONFIRMED blind: red/slate two-tone checkerboard, near-zero height variance, water reads as city floating in sky; grid + crosswalks + park read well; plots-first revision (design/DECISIONS.md 2026-12-01b) not implemented."
+  }
+}

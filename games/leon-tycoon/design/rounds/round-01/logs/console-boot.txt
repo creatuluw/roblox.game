@@ -1,0 +1,38 @@
+[round-01 fresh playtest boot, captured by critic]
+
+[boot] DataSystem ok
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: SetAsync, Data Store: ____PS
+[profilestore]: Roblox API services unavailable - data will not be saved
+DataStoreService: StudioAccessToApisNotAllowed: Studio access to APIs is not allowed. API: GetAsync, Data Store: LeonTycoonCity_v1
+[CityStore] load failed, starting with an empty city: 502: API Services rejected request with error. Error code: 7 Reason: Studio access to APIs is not allowed.
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync, district look)
+[boot] CitySystem ok
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest)
+[boot] BusinessSystem ok
+[StaffSystem] ready (StaffRequest / StaffReply)
+[boot] StaffSystem ok
+[SettlementSystem] ready - next settlement (day 0) in 4h 30m
+[boot] SettlementSystem ok
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 15 commands; invoke "help")
+[boot] QACommands ok
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] BuildingsSystem ok
+[boot] WorldGen ok
+[CityLife] 96 citizens, 54 cars, 3 buses (phase closed, 1079 B/tick)
+[boot] CityLife ok
+[boot] LightingSystem FAILED: The current thread cannot read 'Technology' (lacking capability RobloxScript)
+[PlazaSystem] placeholder ready - builder replaces this body
+[boot] PlazaSystem ok
+[analytics] step Join (1/10) player=creatuluw77:12098332566 funnel=CoreFunnel
+AnalyticsService: LogFunnelStepEvent event fired.
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[boot] AnalyticsSystem ok
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7 (0 volume corrections)
+[boot] AudioSystem ok
+[server] LeonTycoon boot complete
+[client] boot
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type

@@ -56,6 +56,13 @@ export type PlaceParams = {
 	archetypeUnlocked: boolean,
 	buildCost: number,
 	businessesCount: number,
+	-- Protected-park guard: true when the target slab's BLOCK is inside the central 2x2 park, i.e.
+	-- `CityLogic.isParkSlab(slabId)` (or isParkCenter of the block) for the slab being built on. The
+	-- layout owns that answer — this module stays index-free and engine-free — so the caller resolves
+	-- it. Optional only for callers not wired for it yet: nil skips the guard instead of refusing
+	-- every placement, and those callers still cannot reach park land, because CitySystem refuses to
+	-- sell it and purges any park claim a saved registry brought back.
+	parkBlock: boolean?,
 }
 
 -- R13 cost-optimization tiers, each 0..MAX_UPGRADE_TIER.
@@ -92,15 +99,30 @@ local function quantize(value: number): number
 	return math.floor(value * MONEY_EPSILON + 0.5) / MONEY_EPSILON
 end
 
--- ── Placement (R4 cap / ownership / archetype gate / cash) ──────────────────────────────────────
+-- ── Placement (R4 cap / protected park / ownership / archetype gate / cash) ──────────────────
+
+--- Why a placement on park land is refused. Prose on purpose: it is the one refusal that ends up in
+--- front of a player verbatim (QACommands' "placement refused: ..." and BusinessSystem's reply), and
+--- "park blocks are protected" needs no translation. Mirrors CityLogic.PARK_PROTECTED_MESSAGE; the
+--- two are asserted equal in tests/business_logic.spec.luau so they cannot drift.
+local PARK_PROTECTED_MESSAGE = "park blocks are protected"
+
+BusinessLogic.PARK_PROTECTED_MESSAGE = PARK_PROTECTED_MESSAGE
 
 --- Validate a placement request. Returns `(true, nil)` or `(false, reasonCode)`.
 --- Checks run cheapest-first and are reported as the first failing code, so the client can show
---- exactly one actionable message: "cap" (10 businesses), "not-owned" (not your slab),
---- "slab-occupied" (one business per slab), "locked" (archetype permit gate), "cash".
+--- exactly one actionable message: "cap" (10 businesses), "park blocks are protected" (the slab is
+--- inside the central park), "not-owned" (not your slab), "slab-occupied" (one business per slab),
+--- "locked" (archetype permit gate), "cash".
 function BusinessLogic.validatePlace(params: PlaceParams): (boolean, string?)
 	if params.businessesCount >= MAX_BUSINESSES then
 		return false, "cap"
+	end
+	-- Park land is nobody's building plot (round-01 critic: a business stood inside the park). This
+	-- outranks the ownership checks on purpose — owning a park slab is a bug in the caller, and
+	-- "not-owned" would hide it behind a message a QA run then "fixes" by granting the slab.
+	if params.parkBlock == true then
+		return false, PARK_PROTECTED_MESSAGE
 	end
 	if not params.slabOwned then
 		return false, "not-owned"

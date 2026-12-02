@@ -57,3 +57,15 @@ User-added requirements captured during the interview: two leaderboards (ADR-015
 ## Revisions
 
 - (none yet)
+
+## Revision 2026-12-01b — Ambient city composition: plots-first + 10% NPC buildings (user decision)
+
+**Change:** the world no longer fills every slab with generic filler buildings. Composition is now:
+
+- ~90% of building slabs render as **empty plots** until a player buys and builds (paved + kerb + subtle "for sale" hint; owned plot shows owner color).
+- ~10% of slabs (seeded, spread across districts, never the 2x2 park, never the starter slab cluster) carry **permanent NPC-run general-purpose buildings** — café, newsstand, florist, barbershop, bookstore, deli — built from BuildingKit archetypes at low height bands, tagged `Ambience`, non-interactive in v1 (they shape density and street feel, they are not businesses).
+- Owned/played slabs use the full BuildingKit archetype models (Wave V1).
+
+**Why:** aerial reference (mt_08..mt_12) reads as *varied low-rise city with breathing room*; a full carpet of identical filler boxes reads monotone and cheap (user, round-00 paste). Player-built buildings stay the visual protagonists; NPC buildings give the pre-player city life (ADR-009 vibe) and street-wall continuity at intersections.
+
+**Applies to:** WorldGenPlan/WorldGen (filler pass → plots + ambience pass), CityLogic (isAmbienceSlab seeded map), BuildingsSystem (ambience models use kit), FillerClear (must clear both filler and ambience parts on the slab a player builds on).

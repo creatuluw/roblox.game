@@ -12,10 +12,26 @@
 -- an older plan) it is destroyed and rebuilt, so a layout change self-heals on boot instead
 -- of leaving half a city behind.
 --
--- Cost: 6,733 anchored parts (2,352 slabs + 16 roads + canal/bridges/plaza + 4,312 filler
--- parts + 48 block outlines), created once at server start, then never touched. Physics is idle
--- (anchored; the transparent outlines are CanCollide=false) and StreamingEnabled lets clients
--- stream the city in.
+-- Cost (plots-first revision, design/DECISIONS.md 2026-12-01b): the city's cost depends on which
+-- rung of the kit ladder answers.
+--   * box fallback (no BuildingKit, or every kit call failed): 6,344 anchored parts — 2,352 slabs
+--     + 16 roads + canal/bridges/plaza + 626 street-paint parts (218 lane dashes + 408 zebra bars)
+--     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 192 ownership carpet strips +
+--     528 lot-line kerbs + 1,935 for-sale plates + 474 ambience box parts (216 shops) + 27
+--     landmark parts (4 quadrant boxes + the 11-part clock tower) + 48 sunk block outlines.
+--   * kit buildings (the live game — BuildingKit.planFor when it exists, else BuildingKit.plan):
+--     12,572 parts. Same city, but each of the 216 ambience slabs carries a real shopfront
+--     (6,446 parts, ~30 each) and each of the 4 quadrant landmarks a 48-stud Hotel tower
+--     (283 landmark parts including the clock tower).
+-- Either way the city is created once at server start and never touched again. Physics is idle
+-- (anchored; decoration parts are CanCollide false) and StreamingEnabled lets clients stream it in.
+-- Labels: 1 SurfaceGui per street-name carpet strip (96) + 2 on the station plate, never extra parts.
+--
+-- Injections: WorldGenPlan takes a filler SOURCE (BuildingKit.fillerSpec, for the box fallback's
+-- wall/roof look) and a KIT source (BuildingKit.planFor, for the ambience shops and the quadrant
+-- landmarks). Both are wrapped defensively here (resolveFillerSource / resolveKitSource) and every
+-- result is validated by the plan, so a missing, renamed or throwing BuildingKit only ever costs
+-- the city its kit buildings — it never fails the build.
 --
 -- Not wired here: init.server.luau calls WorldGen.init() at boot (an integrator owns that
 -- file). Nothing else in the server reads WorldGen yet.
@@ -42,6 +58,43 @@ local MATERIALS: { [string]: Enum.Material } = {
 	Glass = Enum.Material.Glass,
 	-- Block outlines: unlit, so the district colour stays readable from the zoomed-out camera.
 	Neon = Enum.Material.Neon,
+	-- V2 streetscape: road paint, timber piers, metal posts/plates, shingled filler roofs and
+	-- leafy tree canopies.
+	SmoothPlastic = Enum.Material.SmoothPlastic,
+	WoodPlanks = Enum.Material.WoodPlanks,
+	Metal = Enum.Material.Metal,
+	RoofShingles = Enum.Material.RoofShingles,
+	LeafyGrass = Enum.Material.LeafyGrass,
+	-- Roads: Enum.Material.Asphalt applies to BaseParts (Water, by contrast, is Terrain-only —
+	-- which is why the canal stays Glass tinted teal instead of a Water part).
+	Asphalt = Enum.Material.Asphalt,
+	-- The OldTown clock tower's shaft is brick (§7 palette role).
+	Brick = Enum.Material.Brick,
+}
+
+-- Plan shape names ("Block" when absent) mapped to real part shapes.
+local SHAPES: { [string]: Enum.PartType } = {
+	Block = Enum.PartType.Block,
+	Ball = Enum.PartType.Ball,
+	Cylinder = Enum.PartType.Cylinder,
+}
+
+-- Street-name plates: text resolution and the cream ink on the slate plate (GAME_SPEC §7).
+local LABEL_PIXELS_PER_STUD = 45
+local LABEL_TEXT_COLOR = Color3.fromRGB(242, 232, 213) -- cream #F2E8D5
+local LABEL_FONT = Enum.Font.GothamBold
+-- How long to wait for BuildingKit before building without its APIs (see resolveFiller/resolveKit).
+local FILLER_WAIT_SECONDS = 10
+local KIT_WAIT_SECONDS = 10
+
+-- Design ids this kit may not know yet (design/DECISIONS.md names florists, barbershops and delis;
+-- ARD-011's catalog ships the small-shop family instead). The alias is tried ONLY when the
+-- requested id fails, so a Catalog that grows the real archetype wins automatically.
+local KIT_ALIASES: { [string]: string } = {
+	Florist = "Grocer",
+	Barbershop = "ClothesStore",
+	Deli = "Butcher",
+	OfficeTower = "Hotel",
 }
 
 -- Scene look per GAME_SPEC §7 / ADR-014: bright mid-afternoon, warm latitude, neutral
@@ -69,9 +122,46 @@ local function materialFor(name: string): Enum.Material
 	return MATERIALS[name] or Enum.Material.Plastic
 end
 
---- One Instance for one PartSpec: anchored, centred on the spec position, tagged for the
---- systems that look parts up later (Slab, Road, Canal, Bridge, PlazaSpawn, Filler,
---- BlockOutline).
+--- One SurfaceGui text panel on one face of a part. A "plate" label (no face) gets one on both
+--- vertical faces so it reads from either direction; a FLAT label (face = "Top") gets a single
+--- face lying on top, which is how the street names sit on the ownership carpet.
+local function addLabelFace(part: BasePart, face: Enum.NormalId, label: WorldGenPlan.LabelSpec): ()
+	local surface = Instance.new("SurfaceGui")
+	surface.Name = "Nameplate"
+	surface.Face = face
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	surface.PixelsPerStud = label.pixelsPerStud or LABEL_PIXELS_PER_STUD
+	-- A SurfaceGui draws no background of its own, so the plate keeps its slate/brass colour and
+	-- only the cream text sits on it.
+	-- Mostly self-lit so the plate stays legible at night without glowing like a Neon sign.
+	surface.LightInfluence = 0.2
+	surface.AlwaysOnTop = false
+
+	local text = Instance.new("TextLabel")
+	text.Name = "StreetName"
+	text.AnchorPoint = Vector2.new(0.5, 0.5)
+	text.Position = UDim2.fromScale(0.5, 0.5)
+	text.Size = UDim2.fromScale(0.92, 0.76)
+	text.BackgroundTransparency = 1
+	text.Font = LABEL_FONT
+	text.Text = label.text
+	local ink = label.ink
+	text.TextColor3 = if ink ~= nil then Color3.fromRGB(ink.r, ink.g, ink.b) else LABEL_TEXT_COLOR
+	text.TextScaled = true
+	-- Flat labels (street names on the road carpet) need a firmer outline: the ink sits on a
+	-- saturated district tint instead of on a slate plate.
+	text.TextStrokeTransparency = if face == Enum.NormalId.Top then 0.25 else 0.6
+	text.TextXAlignment = Enum.TextXAlignment.Center
+	text.TextYAlignment = Enum.TextYAlignment.Center
+	text.Parent = surface
+
+	surface.Parent = part
+end
+
+--- One Instance for one PartSpec: anchored, centred on the spec position, optionally rotated,
+--- shaped, labelled and attributed, then tagged for the systems that look parts up later (Slab,
+--- Plot, Road, Canal, Bridge, PlazaSpawn, ForSaleSign, PlotKerb, Ambience, Landmark, OwnerCarpet,
+--- StreetSign, BlockOutline, RoadMarking, ParkTree, ParkBench, Pier, RailStation).
 local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	local part: BasePart
 	if spec.name == SPAWN_PART_NAME then
@@ -90,18 +180,46 @@ local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	part.Name = spec.name
 	part.Anchored = true
 	part.Size = Vector3.new(spec.sx, spec.sy, spec.sz)
-	part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z))
+	-- ry is the only rotation the plan uses (street plates face their street); it is in degrees.
+	local yaw = math.rad(spec.ry or 0)
+	part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z)) * CFrame.Angles(0, yaw, 0)
 	part.Color = Color3.fromRGB(spec.color.r, spec.color.g, spec.color.b)
 	part.Material = materialFor(spec.material)
 	part.Transparency = transparency
-	-- A see-through plan part is decoration (the block outlines): it must never block citizens,
-	-- characters or raycasts on the street below it.
-	part.CanCollide = transparency == 0
+	-- A see-through plan part is decoration (block outlines), so its collision follows it unless
+	-- the spec overrides it (street paint and tree canopies never collide).
+	local collide = if spec.collide ~= nil then spec.collide else transparency == 0
+	part.CanCollide = collide
+	part.CanTouch = collide
+	part.CanQuery = collide
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
 
+	if spec.shape ~= nil then
+		local shape = SHAPES[spec.shape]
+		if shape ~= nil and part:IsA("Part") then
+			part.Shape = shape
+		end
+	end
+
+	if spec.label ~= nil then
+		if spec.label.face == "Top" then
+			-- Lying flat on the part's top face (street names on the ownership carpet).
+			addLabelFace(part, Enum.NormalId.Top, spec.label)
+		else
+			addLabelFace(part, Enum.NormalId.Front, spec.label)
+			addLabelFace(part, Enum.NormalId.Back, spec.label)
+		end
+	end
+
 	for _, tag in spec.tags do
 		CollectionService:AddTag(part, tag)
+	end
+
+	if spec.attributes ~= nil then
+		for key, value in spec.attributes do
+			part:SetAttribute(key, value)
+		end
 	end
 
 	return part
@@ -127,6 +245,212 @@ local function applyLighting(): ()
 	Lighting.ExposureCompensation = LIGHTING_EXPOSURE
 end
 
+--- BuildingKit.fillerSpec wrapped as a plan filler source — DEFENSIVELY. BuildingKit is a shared
+--- module extended by other pieces, so this never assumes the filler API exists or behaves: a
+--- missing module, a renamed function or a throwing call all just return nil, and WorldGenPlan
+--- falls back to its own seeded filler. The city must always build.
+local function resolveFillerSource(): WorldGenPlan.FillerSource?
+	local ok, kit = pcall(function()
+		return require(Game:WaitForChild("BuildingKit", FILLER_WAIT_SECONDS))
+	end)
+	if not ok or type(kit) ~= "table" then
+		return nil
+	end
+
+	local candidate = kit.fillerSpec
+	if type(candidate) ~= "function" then
+		return nil
+	end
+
+	return function(seed: number): WorldGenPlan.FillerSpec?
+		local called, spec = pcall(candidate, seed)
+		if not called or type(spec) ~= "table" then
+			return nil
+		end
+		-- WorldGenPlan re-validates every field; this only keeps a non-table out of it.
+		return spec
+	end
+end
+
+--- What BuildingKit.planFor is expected to look like when the kit grows it. Declared here (instead
+--- of on the real module type) because BuildingKit is a cross-piece API: the version this module
+--- runs against may not have planFor yet, and that must degrade to the plan's box fallback, never
+--- to a type error. Both kit return shapes are accepted (a bare part array or { parts = ... }).
+type KitBuild = {
+	parts: { WorldGenPlan.KitPart }?,
+	[number]: WorldGenPlan.KitPart,
+}
+
+type KitOptions = {
+	maxStuds: number,
+	slabId: string,
+}
+
+type KitPlanFor = (archetypeId: string, seed: number, options: KitOptions) -> KitBuild?
+
+--- One planFor call, mapped onto the plan's KitPart list. Anything that throws or returns nothing
+--- usable returns nil, so WorldGenPlan draws its own seeded box for that slab.
+local function buildWithKit(
+	planFor: KitPlanFor,
+	archetypeId: string,
+	seed: number,
+	slabId: string,
+	maxStuds: number
+): { WorldGenPlan.KitPart }?
+	local ok, produced = pcall(planFor, archetypeId, seed, { maxStuds = maxStuds, slabId = slabId })
+	if not ok or produced == nil then
+		return nil
+	end
+	local list: { WorldGenPlan.KitPart } = produced
+	local wrapped = produced.parts
+	if wrapped ~= nil then
+		list = wrapped
+	end
+	local parts: { WorldGenPlan.KitPart } = {}
+	for _, part in list do
+		if type(part) ~= "table" then
+			return nil
+		end
+		table.insert(parts, part)
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return parts
+end
+
+--- The kit ladder wrapped as a plan kit source — DEFENSIVELY:
+---   1. BuildingKit.planFor(archetypeId, seed, { maxStuds }) when the kit has grown it (the newest,
+---      seed-driven API the world builder was designed against),
+---   2. BuildingKit.plan(archetype, slabId, stars) — the shipping API, and what actually draws the
+---      NPC shopfronts today,
+---   3. nil, and WorldGenPlan draws its own seeded box for that slab.
+--- Each rung is tried for the requested archetype and then for its KIT_ALIASES fallback, so a
+--- design archetype the Catalog does not have yet (a florist) still gets a shopfront (a grocer).
+--- A missing module, a renamed field or a throwing call all just return nil. The city must always
+--- build — a cross-piece API change may never fail a server start.
+local function resolveKitSource(): WorldGenPlan.KitSource?
+	local ok, kit = pcall(function()
+		return require(Game:WaitForChild("BuildingKit", KIT_WAIT_SECONDS))
+	end)
+	if not ok or type(kit) ~= "table" then
+		return nil
+	end
+	-- Capability probe, not a direct field read: the module this runs against may not have planFor
+	-- yet (BuildingKit is extended by other pieces), and a missing field must mean "next rung".
+	local planFor: KitPlanFor? = rawget(kit, "planFor")
+	local planArchetype = kit.plan
+	if planFor == nil and type(planArchetype) ~= "function" then
+		return nil
+	end
+
+	-- BuildingKit.plan needs a bound city layout. BuildingsSystem normally binds it, but WorldGen
+	-- must not depend on another system having booted first (and re-binding is idempotent).
+	local bind = kit.bind
+	if type(bind) == "function" then
+		pcall(bind, CityLogic)
+	end
+
+	local okCatalog, catalogModule = pcall(function()
+		return require(Game:WaitForChild("Catalog", KIT_WAIT_SECONDS))
+	end)
+	local catalogGet = if okCatalog and type(catalogModule) == "table"
+		then catalogModule.get
+		else nil
+
+	--- Rung 2: the archetype's own shopfront at its natural height. The caller's ceiling is
+	--- enforced on the finished plan's meta.height, so an archetype that outgrows the ambience band
+	--- is refused instead of towering over the plots. `stars` comes from the slab's district, so the
+	--- wall colour and trim follow the district prestige exactly like a player business.
+	local function buildWithArchetypePlan(
+		archetypeId: string,
+		slabId: string,
+		maxStuds: number
+	): { WorldGenPlan.KitPart }?
+		if catalogGet == nil or type(planArchetype) ~= "function" then
+			return nil
+		end
+		local okArchetype, archetype = pcall(catalogGet, archetypeId)
+		if not okArchetype or type(archetype) ~= "table" then
+			return nil
+		end
+		local row, col = CityLogic.parseSlabId(slabId)
+		if row == nil or col == nil then
+			return nil
+		end
+		local okStars, stars = pcall(CityLogic.districtStars, CityLogic.districtForBlock(row, col))
+		if not okStars or type(stars) ~= "number" then
+			return nil
+		end
+		local okBuilt, built = pcall(planArchetype, archetype, slabId, stars)
+		if not okBuilt or built == nil then
+			return nil
+		end
+		if built.meta.height > maxStuds then
+			return nil
+		end
+		-- Mapped field by field (not passed through): a BuildingKit part has no optional rotation /
+		-- transparency fields, and the plan's KitPart contract declares them.
+		local parts: { WorldGenPlan.KitPart } = {}
+		for _, part in built.parts do
+			table.insert(parts, {
+				name = part.name,
+				x = part.x,
+				y = part.y,
+				z = part.z,
+				sx = part.sx,
+				sy = part.sy,
+				sz = part.sz,
+				color = part.color,
+				material = part.material,
+			})
+		end
+		if #parts == 0 then
+			return nil
+		end
+		return parts
+	end
+
+	--- The kit's own per-(archetype, slab) seed when it offers one, else the plan's hash, so two
+	--- slabs of the same archetype never share a silhouette and every server draws the same city.
+	local function seedOf(archetypeId: string, slabId: string): number
+		local seedFor: ((string, string) -> number)? = rawget(kit, "seedFor")
+		if seedFor ~= nil then
+			local called, value = pcall(seedFor, archetypeId, slabId)
+			if called and type(value) == "number" then
+				return value
+			end
+		end
+		return WorldGenPlan.hashOf(`{archetypeId}|{slabId}`)
+	end
+
+	local function buildOnce(
+		archetypeId: string,
+		slabId: string,
+		maxStuds: number
+	): { WorldGenPlan.KitPart }?
+		if planFor ~= nil then
+			local built =
+				buildWithKit(planFor, archetypeId, seedOf(archetypeId, slabId), slabId, maxStuds)
+			if built ~= nil then
+				return built
+			end
+		end
+		return buildWithArchetypePlan(archetypeId, slabId, maxStuds)
+	end
+
+	return function(archetypeId: string, slabId: string, maxStuds: number)
+		local built = buildOnce(archetypeId, slabId, maxStuds)
+		if built == nil then
+			local alias = KIT_ALIASES[archetypeId]
+			if alias ~= nil then
+				built = buildOnce(alias, slabId, maxStuds)
+			end
+		end
+		return built
+	end
+end
+
 --- StreamingEnabled is best-effort: the property can be locked once the server is running
 --- (a place that saves it as false keeps it false), and a blockout must not fail over it.
 local function applyStreaming(): boolean
@@ -148,7 +472,7 @@ function WorldGen.init(): ()
 	applyStreaming()
 
 	WorldGenPlan.bind(CityLogic)
-	local plan = WorldGenPlan.plan()
+	local plan = WorldGenPlan.plan(nil, resolveFillerSource(), resolveKitSource())
 
 	local existing = workspace:FindFirstChild(CITY_FOLDER_NAME)
 	if existing ~= nil then

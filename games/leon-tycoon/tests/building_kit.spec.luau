@@ -1,16 +1,40 @@
 --!strict
 -- tests/building_kit.spec.luau
--- Contract for src/shared/BuildingKit.luau: the deterministic per-business building plan
--- (LTY-23, GAME_SPEC §7 — 12–48 stud buildings on an 8x8 slab, palette from ADR-014).
+-- Contract for src/shared/BuildingKit.luau: the deterministic archetype building kit (LTY-23,
+-- GAME_SPEC §7 — 12–48 stud buildings on an 8x8 slab, palette from ADR-014, per-instance seeded
+-- variation so no two bakeries look identical).
 --
--- Pins the part list (body / roof / door / sign / 2 window strips), the archetype heights, the
--- slab-centre placement, the district wall colours, the night-venue brick roof, the brass door
--- and determinism (same slab → same plan, different slab → different hue).
+-- Pins: all 12 catalog archetypes build a valid multi-part model, one distinct roof silhouette per
+-- archetype family, the slab footprint invariant (nothing past ±4 studs), the 12..48 height band
+-- under ±25% jitter, hue jitter bounds, the brass door / Neon sign / glass windows, the night-venue
+-- terracotta roof, variation determinism (same seed → identical plan, different seeds → different
+-- plans), the identity/catalog tone cross-check, and the fillerSpec contract the V2 world builder
+-- consumes.
+--
+-- Round-02 (street readability) pins, on top of the above:
+--   * planFor(archetypeId, seed, {maxStuds}) — the entry point the V2 world builder calls for the
+--     ambience shops — clamps the body height for the six ambience ids AND the game archetypes,
+--     recomputes the storeys to fit, anchors at the origin, and never throws on junk input.
+--   * facade orientation: facadeYaw()/plan() turn the shopfront to the nearest block edge for
+--     corner / edge / interior slabs (ties to +Z), and every part carries the `yaw` the engine
+--     drawer applies about the slab centre.
+--   * signage: every archetype hangs a fascia board over the shopfront carrying its upper-cased
+--     name in cream on a brick/brass board, and an intersection-adjacent slab adds the cross-street
+--     blade board.
+--   * facade depth: window and shopfront glass sit 0.3 studs behind their sill/head bars, and the
+--     seeded ground-floor arrangement moves the door left / centre / right.
 --
 -- Runs headless via `lune run tools/test.luau leon-tycoon`. The engine half
 -- (src/server/systems/BuildingsSystem.luau) needs Instances, so it is a Studio playtest.
 
 type Rgb = { r: number, g: number, b: number }
+
+type LabelSpec = {
+	text: string,
+	face: string?,
+	ink: Rgb?,
+	pixelsPerStud: number?,
+}
 
 type PartSpec = {
 	name: string,
@@ -23,17 +47,77 @@ type PartSpec = {
 	color: Rgb,
 	material: string,
 	tags: { string },
+	yaw: number?,
+	label: LabelSpec?,
+}
+
+type PlanMeta = {
+	height: number,
+	footprint: number,
+	roofShape: string,
+	windowPattern: string,
+	floors: number,
+	topY: number,
+	yaw: number,
+	bladeSign: boolean,
+	doorOffset: number,
 }
 
 type Plan = {
 	parts: { PartSpec },
-	meta: { height: number, footprint: number },
+	meta: PlanMeta,
 }
 
 type ArchetypeView = {
 	id: string,
 	name: string,
 	window: string,
+}
+
+type FillerSpec = {
+	heightStuds: number,
+	wallColor: Rgb,
+	roofColor: Rgb,
+	roofShape: string,
+	windowPattern: string,
+}
+
+local ROOF_SHAPES: { [string]: boolean } = {
+	flat = true,
+	parapet = true,
+	pitched = true,
+	awning = true,
+	mansard = true,
+	tower = true,
+}
+
+local WINDOW_PATTERNS: { [string]: boolean } = { band = true, pair = true, trio = true }
+
+-- The archetype → roof family table the kit promises (GAME_SPEC §7: "distinct roof shape per
+-- archetype family"). A failure here means an archetype lost its identity.
+local EXPECTED_ROOF: { [string]: string } = {
+	Bakery = "pitched",
+	Grocer = "parapet",
+	Cafe = "awning",
+	Butcher = "pitched",
+	Newsstand = "flat",
+	Diner = "awning",
+	ClothesStore = "parapet",
+	BookStore = "mansard",
+	Bar = "awning",
+	Cinema = "parapet",
+	Theatre = "mansard",
+	Hotel = "tower",
+}
+
+-- The part that must exist for each roof family to be visually distinct from the others.
+local ROOF_SIGNATURE_PART: { [string]: string } = {
+	flat = "RoofUnit",
+	parapet = "CopingFront",
+	pitched = "Ridge",
+	awning = "Awning1",
+	mansard = "DormerL",
+	tower = "Spire",
 }
 
 return function(t, m)
@@ -46,6 +130,15 @@ return function(t, m)
 	BuildingKit.bind(CityLogic)
 
 	local SLAB = "B12:S34"
+	local PALETTE_SLATE: Rgb = { r = 74, g = 85, b = 104 }
+	local PALETTE_CREAM: Rgb = { r = 242, g = 232, b = 213 }
+	local PALETTE_BRICK: Rgb = { r = 181, g = 72, b = 47 }
+	local PALETTE_BRASS: Rgb = { r = 217, g = 164, b = 65 }
+
+	--- Every catalog archetype id, in catalog order (permit 8 unlocks all 12).
+	local function allIds(): { string }
+		return Catalog.unlockedAt(8)
+	end
 
 	local function archetype(id: string): ArchetypeView
 		local row = Catalog.get(id)
@@ -57,6 +150,35 @@ return function(t, m)
 		return BuildingKit.plan(archetype(id), slabId, stars)
 	end
 
+	--- The plan of one archetype across a spread of slab ids (districts, slabs, hashes).
+	--- Slab ids are `B<row><col>:S<x><y>` with row 1..6, col 1..8, x/y 1..7 (CityLogic.parseSlabId).
+	local function sampleSlabs(): { string }
+		local out: { string } = {}
+		for index = 1, 20 do
+			local row = index % 6 + 1
+			local col = index % 8 + 1
+			local x = index % 7 + 1
+			local y = (index * 3) % 7 + 1
+			table.insert(out, `B{row}{col}:S{x}{y}`)
+			local row2 = (index * 5) % 6 + 1
+			local col2 = (index * 3) % 8 + 1
+			local x2 = (index * 2) % 7 + 1
+			local y2 = (index * 5) % 7 + 1
+			table.insert(out, `B{row2}{col2}:S{x2}{y2}`)
+		end
+		return out
+	end
+
+	local function partsNamed(plan: Plan, name: string): { PartSpec }
+		local out: { PartSpec } = {}
+		for _, part in plan.parts do
+			if part.name == name then
+				table.insert(out, part)
+			end
+		end
+		return out
+	end
+
 	local function partNamed(plan: Plan, name: string): PartSpec?
 		for _, part in plan.parts do
 			if part.name == name then
@@ -66,11 +188,51 @@ return function(t, m)
 		return nil
 	end
 
+	local function partsTagged(plan: Plan, tag: string): { PartSpec }
+		local out: { PartSpec } = {}
+		for _, part in plan.parts do
+			for _, entry in part.tags do
+				if entry == tag then
+					table.insert(out, part)
+					break
+				end
+			end
+		end
+		return out
+	end
+
+	local function hasTag(part: PartSpec, tag: string): boolean
+		for _, entry in part.tags do
+			if entry == tag then
+				return true
+			end
+		end
+		return false
+	end
+
 	local function isRgb(color: Rgb, r: number, g: number, b: number): boolean
 		return color.r == r and color.g == g and color.b == b
 	end
 
-	local function signature(part: PartSpec): string
+	--- Near a palette colour, within the seed's ±4% hue jitter (4% of 255 ≈ 11).
+	local function near(color: Rgb, base: Rgb, tolerance: number): boolean
+		return math.abs(color.r - base.r) <= tolerance
+			and math.abs(color.g - base.g) <= tolerance
+			and math.abs(color.b - base.b) <= tolerance
+	end
+
+	--- True when the two part volumes share space (with a small tolerance, so parts that merely
+	--- abut are not reported).
+	local function overlaps(a: PartSpec, b: PartSpec): boolean
+		local function axis(pa: number, sa: number, pb: number, sb: number): boolean
+			return math.abs(pa - pb) < (sa + sb) / 2 - 0.01
+		end
+		return axis(a.x, a.sx, b.x, b.sx)
+			and axis(a.y, a.sy, b.y, b.sy)
+			and axis(a.z, a.sz, b.z, b.sz)
+	end
+
+	local function partSignature(part: PartSpec): string
 		return table.concat({
 			part.name,
 			tostring(part.x),
@@ -87,130 +249,312 @@ return function(t, m)
 		}, "|")
 	end
 
-	t:test("a Bakery on a slab is 6 parts: body, roof, door, sign, two windows", function()
-		local plan = planFor("Bakery", SLAB, 1)
-		assert(#plan.parts == 6, `Bakery plan has {#plan.parts} parts, expected 6`)
-		local order: { string } = { "Body", "Roof", "Door", "Sign", "Window1", "Window2" }
-		for index, name in order do
-			local part = plan.parts[index]
-			assert(part ~= nil, `part {index} is missing`)
-			assert(
-				part.name == name,
-				`part {index} is {part.name}, expected {name} (build order matters)`
-			)
+	local function planSignature(plan: Plan): string
+		local parts: { string } = {}
+		for _, part in plan.parts do
+			table.insert(parts, partSignature(part))
 		end
-		assert(plan.meta.height == 14, `meta.height is {plan.meta.height}, expected 14`)
-		assert(plan.meta.footprint == 8, `meta.footprint is {plan.meta.footprint}, expected 8`)
+		table.insert(parts, `meta:{plan.meta.height}:{plan.meta.floors}:{plan.meta.roofShape}`)
+		table.insert(parts, `:{plan.meta.windowPattern}:{plan.meta.topY}`)
+		return table.concat(parts, "\n")
+	end
+
+	local function fillerSignature(spec: FillerSpec): string
+		return table.concat({
+			tostring(spec.heightStuds),
+			tostring(spec.wallColor.r),
+			tostring(spec.wallColor.g),
+			tostring(spec.wallColor.b),
+			tostring(spec.roofColor.r),
+			tostring(spec.roofColor.g),
+			tostring(spec.roofColor.b),
+			spec.roofShape,
+			spec.windowPattern,
+		}, "|")
+	end
+
+	--- Turn a slab-local (dx, dz) by a yaw in degrees — the same turn the engine drawer applies to a
+	--- part's offset from the slab centre (BuildingsSystem.createPart).
+	local function rotateOffset(dx: number, dz: number, yaw: number): (number, number)
+		local radians = math.rad(yaw)
+		local cos = math.cos(radians)
+		local sin = math.sin(radians)
+		return dx * cos + dz * sin, -dx * sin + dz * cos
+	end
+
+	--- A fake 7x7 block ("T<x>:<y>", x/y 1..7). The kit only asks a layout for the slab centre, the
+	--- block-local slab index and the block edge length, so the facade-direction contract can be
+	--- proven without CityLogic (and on a grid CityLogic does not use).
+	local function fakeLayout()
+		local side = 7
+		local function index(slabId: string): (number, number)
+			local xText, yText = string.match(slabId, "^T(%d+):(%d+)$")
+			local x = tonumber(xText) or 1
+			local y = tonumber(yText) or 1
+			return x, y
+		end
+		return {
+			SLABS_PER_SIDE = side,
+			slabCenterWorld = function(slabId: string): (number, number)
+				local x, y = index(slabId)
+				return (x - 0.5) * 8, (y - 0.5) * 8
+			end,
+			parseSlabId = function(slabId: string): (number?, number?, number?, number?)
+				local x, y = index(slabId)
+				return 1, 1, x, y
+			end,
+		}
+	end
+
+	--- How many slabs a block position is from each of the block's four road edges.
+	local function edgeDistances(x: number, y: number, side: number): { [string]: number }
+		return {
+			west = x,
+			east = side + 1 - x,
+			north = y,
+			south = side + 1 - y,
+		}
+	end
+
+	-- World direction of each block edge (+Z is south, matching CityLogic's row-to-z mapping).
+	local EDGE_DIRECTION: { [string]: { number } } = {
+		west = { -1, 0 },
+		east = { 1, 0 },
+		north = { 0, -1 },
+		south = { 0, 1 },
+	}
+
+	--- The block edge a slab-local point ends up pointing at, once the plan's yaw is applied.
+	local function facingEdge(plan: Plan, part: PartSpec, centerX: number, centerZ: number): string
+		local dx, dz = rotateOffset(part.x - centerX, part.z - centerZ, plan.meta.yaw)
+		if math.abs(dx) > math.abs(dz) then
+			return if dx > 0 then "east" else "west"
+		end
+		return if dz > 0 then "south" else "north"
+	end
+
+	t:test("all 12 archetypes build a valid multi-part model on the 8x8 slab", function()
+		local ids = allIds()
+		assert(#ids == 12, `catalog exposes {#ids} archetypes, LTY-23 needs 12`)
+
+		for _, id in ids do
+			local plan = planFor(id, SLAB, 2)
+			assert(
+				#plan.parts >= 20,
+				`{id} plan has only {#plan.parts} parts - no archetype detail`
+			)
+
+			local body = partNamed(plan, "Body")
+			assert(body ~= nil, `{id} has no Body part`)
+			local door = partNamed(plan, "Door")
+			assert(door ~= nil, `{id} has no Door part`)
+			local sign = partNamed(plan, "Sign")
+			assert(sign ~= nil, `{id} has no Sign part`)
+
+			assert(plan.meta.footprint == 8, `{id} footprint is {plan.meta.footprint}, expected 8`)
+			assert(
+				plan.meta.height >= 12 and plan.meta.height <= 48,
+				`{id} height {plan.meta.height} is outside the §7 12..48 band`
+			)
+			assert(plan.meta.floors >= 1, `{id} has no upper floor`)
+			assert(plan.meta.topY > plan.meta.height, `{id} roof does not rise above the body`)
+			assert(
+				ROOF_SHAPES[plan.meta.roofShape] == true,
+				`{id} roof shape "{plan.meta.roofShape}" is not a kit roof family`
+			)
+			assert(
+				WINDOW_PATTERNS[plan.meta.windowPattern] == true,
+				`{id} window pattern "{plan.meta.windowPattern}" is not a kit pattern`
+			)
+
+			local seen: { [string]: boolean } = {}
+			for _, part in plan.parts do
+				assert(not seen[part.name], `{id} has two parts named "{part.name}"`)
+				seen[part.name] = true
+				assert(
+					part.sx > 0 and part.sy > 0 and part.sz > 0,
+					`{id} {part.name} has no volume`
+				)
+				assert(part.y >= 1, `{id} {part.name} starts below the slab top (y = {part.y})`)
+				assert(hasTag(part, "Building"), `{id} {part.name} is not tagged Building`)
+			end
+		end
+	end)
+
+	t:test("nothing leaves the 8x8 slab: every part sits inside ±4 studs", function()
+		local centerX, centerZ = CityLogic.slabCenterWorld(SLAB)
+		for _, id in allIds() do
+			for _, stars in { 1, 4 } do
+				local plan = planFor(id, SLAB, stars)
+				for _, part in plan.parts do
+					assert(
+						math.abs(part.x - centerX) <= 4,
+						`{id} {part.name} x offset is {part.x - centerX}, outside ±4`
+					)
+					assert(
+						math.abs(part.z - centerZ) <= 4,
+						`{id} {part.name} z offset is {part.z - centerZ}, outside ±4`
+					)
+					assert(
+						part.sx <= 8 and part.sz <= 8,
+						`{id} {part.name} is {part.sx}x{part.sz} - wider than the slab`
+					)
+				end
+			end
+		end
+	end)
+
+	t:test("every archetype family has its own roof silhouette", function()
+		for id, expected in EXPECTED_ROOF do
+			local plan = planFor(id, SLAB, 3)
+			assert(
+				plan.meta.roofShape == expected,
+				`{id} roof is "{plan.meta.roofShape}", expected "{expected}"`
+			)
+			local marker = ROOF_SIGNATURE_PART[expected]
+			assert(marker ~= nil, `no signature part defined for roof family "{expected}"`)
+			assert(
+				partNamed(plan, marker) ~= nil,
+				`{id} claims a {expected} roof but has no "{marker}" part`
+			)
+			local roofParts = partsTagged(plan, "Roof")
+			assert(#roofParts >= 1, `{id} has no part tagged Roof`)
+		end
 	end)
 
 	t:test(
-		"heights follow §7: shops 14, venues 20-32, Theatre 40, Hotel 48, unknown 14",
+		"signature details: a chimney on the baker shops, a rooftop board on night venues",
 		function()
-			local expected: { [string]: number } = {
-				Bakery = 14,
-				Grocer = 14,
-				Cafe = 14,
-				Newsstand = 14,
-				Butcher = 14,
-				BookStore = 14,
-				Diner = 20,
-				Bar = 20,
-				ClothesStore = 20,
-				Cinema = 32,
-				Theatre = 40,
-				Hotel = 48,
-			}
-			for id, want in expected do
-				local got = BuildingKit.heightFor(id)
-				assert(got == want, `heightFor("{id}") is {got}, expected {want}`)
+			local chimneys: { [string]: boolean } = { Bakery = true, Butcher = true }
+			local roofSigns: { [string]: boolean } = { Diner = true, Bar = true, Cinema = true }
+			for _, id in allIds() do
+				local plan = planFor(id, SLAB, 2)
+				local chimney = partNamed(plan, "Chimney")
+				local roofSign = partNamed(plan, "RoofSign")
+				assert(
+					(chimney ~= nil) == (chimneys[id] == true),
+					`{id} chimney presence is wrong (GAME_SPEC §7 archetype identity)`
+				)
+				assert(
+					(roofSign ~= nil) == (roofSigns[id] == true),
+					`{id} rooftop sign presence is wrong (GAME_SPEC §7 archetype identity)`
+				)
+				if chimney ~= nil then
+					assert(
+						chimney.y + chimney.sy / 2 > BuildingKit.SLAB_TOP_Y + plan.meta.height,
+						`{id} chimney does not clear the roofline`
+					)
+				end
+				if roofSign ~= nil then
+					assert(roofSign.material == "Neon", `{id} rooftop sign is not neon`)
+					assert(
+						roofSign.y - roofSign.sy / 2 > BuildingKit.SLAB_TOP_Y + plan.meta.height,
+						`{id} rooftop sign is not above the roof`
+					)
+					assert(hasTag(roofSign, "Sign"), `{id} rooftop sign is not tagged Sign`)
+				end
 			end
-			assert(BuildingKit.heightFor("Bakery") == 14, "Bakery is not 14 studs")
-			assert(BuildingKit.heightFor("Hotel") == 48, "Hotel is not 48 studs")
-			assert(BuildingKit.heightFor("Submarine") == 14, "an unknown archetype is not 14 studs")
 		end
 	)
 
-	t:test("the body fills the slab height and sits on the slab top (y = 1)", function()
-		local plan = planFor("Bakery", SLAB, 1)
-		local body = partNamed(plan, "Body")
-		assert(body ~= nil, "no Body part")
-		local wantY = 1 + 14 / 2
-		assert(body.sy == 14, `body is {body.sy} studs tall, expected 14`)
-		assert(body.y == wantY, `body centre y is {body.y}, expected {wantY}`)
-		assert(body.sx == 7 and body.sz == 7, `body is {body.sx}x{body.sz}, expected 7x7`)
-
-		local roof = partNamed(plan, "Roof")
-		assert(roof ~= nil, "no Roof part")
-		assert(roof.y == 1 + 14 + 0.3, `roof centre y is {roof.y}, expected 15.3`)
-		assert(roof.sy == 0.6, `roof is {roof.sy} thick, expected 0.6`)
-	end)
-
-	t:test("every part sits inside the slab footprint (+-4.5 studs of the slab centre)", function()
-		for _, id in { "Bakery", "Diner", "Cinema", "Theatre", "Hotel" } do
-			local plan = planFor(id, SLAB, 3)
-			local centerX, centerZ = CityLogic.slabCenterWorld(SLAB)
-			for _, part in plan.parts do
-				assert(
-					math.abs(part.x - centerX) <= 4.5,
-					`{id} {part.name} x is {part.x}, slab centre {centerX} +-4.5`
-				)
-				assert(
-					math.abs(part.z - centerZ) <= 4.5,
-					`{id} {part.name} z is {part.z}, slab centre {centerZ} +-4.5`
-				)
-				assert(part.y >= 1, `{id} {part.name} starts below the slab top (y = {part.y})`)
-			end
+	t:test("the kit's day/night tone agrees with the catalog window column", function()
+		for _, id in allIds() do
+			local row = Catalog.get(id)
+			assert(row ~= nil, `catalog lost "{id}"`)
+			local expected = if row.window == "day" then "day" else "night"
+			local identity = BuildingKit.identityFor(id)
+			assert(
+				identity.tone == expected,
+				`{id} tone is "{identity.tone}", catalog window is "{row.window}"`
+			)
 		end
 	end)
 
-	t:test("the door is brass on the +z face and tagged Door", function()
-		local plan = planFor("Cafe", SLAB, 1)
-		local door = partNamed(plan, "Door")
-		assert(door ~= nil, "no Door part")
-		assert(
-			isRgb(door.color, 217, 164, 65),
-			`door is ({door.color.r}, {door.color.g}, {door.color.b}), expected brass (217, 164, 65)`
-		)
-		assert(door.material == "SmoothPlastic", `door material is {door.material}`)
-		assert(door.sx == 2 and door.sy == 5, `door is {door.sx}x{door.sy}, expected 2x5`)
-		local _, centerZ = CityLogic.slabCenterWorld(SLAB)
-		assert(door.z > centerZ, "the door is not on the +z front face")
-		local tagged = false
-		for _, tag in door.tags do
-			if tag == "Door" then
-				tagged = true
-			end
+	t:test("base heights follow §7 and jitter stays inside 12..48", function()
+		local expected: { [string]: number } = {
+			Bakery = 14,
+			Grocer = 14,
+			Cafe = 14,
+			Newsstand = 14,
+			Butcher = 14,
+			BookStore = 14,
+			Diner = 20,
+			Bar = 20,
+			ClothesStore = 20,
+			Cinema = 32,
+			Theatre = 40,
+			Hotel = 48,
+		}
+		for id, want in expected do
+			local got = BuildingKit.heightFor(id)
+			assert(got == want, `heightFor("{id}") is {got}, expected {want}`)
 		end
-		assert(tagged, "the door is not tagged Door")
+		assert(BuildingKit.heightFor("Submarine") == 14, "an unknown archetype is not 14 studs")
+
+		local slabIds = sampleSlabs()
+		for id in expected do
+			local base = BuildingKit.heightFor(id)
+			-- ±25% jitter, then clamped into §7's 12..48 band (a 14-stud shop cannot go below 12).
+			local low = math.max(12, base * 0.75 - 1)
+			local high = math.min(48, base * 1.25 + 1)
+			local heights: { [number]: number } = {}
+			local distinct = 0
+			local differs = false
+			local minSeen, maxSeen = math.huge, -math.huge
+			for _, slabId in slabIds do
+				local height = planFor(id, slabId, 2).meta.height
+				minSeen = math.min(minSeen, height)
+				maxSeen = math.max(maxSeen, height)
+				assert(
+					height >= 12 and height <= 48,
+					`{id} on {slabId} is {height} studs, outside 12..48`
+				)
+				assert(
+					height >= low and height <= high,
+					`{id} on {slabId} is {height} studs, more than ±25% off the {base} base`
+				)
+				if heights[height] == nil then
+					heights[height] = 0
+					distinct += 1
+				end
+				if height ~= base then
+					differs = true
+				end
+			end
+			assert(distinct >= 2, `{id} always builds the same height - no height jitter`)
+			assert(differs, `{id} never leaves its base height - jitter is not wired`)
+			-- The band had to be STRENGTHENED to ±25% (round-02 gap: neighbours read as clones), so a
+			-- 20-stud archetype must be seen more than 15% off its base in a 40-slab sample.
+			assert(
+				maxSeen >= base * 1.15 - 0.001 or minSeen <= base * 0.85 + 0.001,
+				`{id} only spans {minSeen}..{maxSeen} studs around {base} - jitter is still ±15%`
+			)
+		end
 	end)
 
-	t:test("night venues get a brick roof and a brass sign; day shops slate and teal", function()
-		local diner = planFor("Diner", SLAB, 2)
-		local dinerRoof = partNamed(diner, "Roof")
-		local dinerSign = partNamed(diner, "Sign")
-		assert(dinerRoof ~= nil and dinerSign ~= nil, "the Diner plan has no roof or sign")
-		assert(
-			isRgb(dinerRoof.color, 181, 72, 47),
-			`Diner roof is ({dinerRoof.color.r}, {dinerRoof.color.g}, {dinerRoof.color.b}), expected brick (181, 72, 47)`
-		)
-		assert(
-			isRgb(dinerSign.color, 217, 164, 65),
-			`Diner sign is ({dinerSign.color.r}, {dinerSign.color.g}, {dinerSign.color.b}), expected brass`
-		)
-
-		local bakery = planFor("Bakery", SLAB, 2)
-		local bakeryRoof = partNamed(bakery, "Roof")
-		local bakerySign = partNamed(bakery, "Sign")
-		assert(bakeryRoof ~= nil and bakerySign ~= nil, "the Bakery plan has no roof or sign")
-		assert(
-			isRgb(bakeryRoof.color, 74, 85, 104),
-			`Bakery roof is ({bakeryRoof.color.r}, {bakeryRoof.color.g}, {bakeryRoof.color.b}), expected slate (74, 85, 104)`
-		)
-		assert(
-			isRgb(bakerySign.color, 46, 139, 139),
-			`Bakery sign is ({bakerySign.color.r}, {bakerySign.color.g}, {bakerySign.color.b}), expected canal teal`
-		)
-		assert(bakerySign.material == "Neon", `sign material is {bakerySign.material}`)
+	t:test("hue jitter is ±4% per channel and differs per instance", function()
+		local slabIds = sampleSlabs()
+		local bodies: { Rgb } = {}
+		for _, slabId in slabIds do
+			local body = partNamed(planFor("Grocer", slabId, 1), "Body")
+			assert(body ~= nil, "no Body part")
+			-- Cream ±4%: 4% of 242 is ~10, allow 12 for rounding.
+			assert(
+				near(body.color, PALETTE_CREAM, 12),
+				`Grocer wall on {slabId} is ({body.color.r}, {body.color.g}, {body.color.b}), not cream ±4%`
+			)
+			table.insert(bodies, body.color)
+		end
+		local distinct = 0
+		local seen: { [string]: boolean } = {}
+		for _, color in bodies do
+			local key = `{color.r}:{color.g}:{color.b}`
+			if not seen[key] then
+				seen[key] = true
+				distinct += 1
+			end
+		end
+		assert(distinct >= 2, "every Grocer on every slab has the same wall colour")
 	end)
 
 	t:test("walls are cream up to ★3 and slate from ★4", function()
@@ -219,91 +563,708 @@ return function(t, m)
 			assert(body ~= nil, "no Body part")
 			return body.color
 		end
-		-- The hue jitter is +-3%, so cream (~242/232/213) stays bright and slate stays dark.
 		for _, stars in { 1, 2, 3 } do
-			local color = bodyColor(stars)
-			assert(color.r > 200 and color.g > 190, `★{stars} wall is not cream`)
+			assert(near(bodyColor(stars), PALETTE_CREAM, 12), `★{stars} wall is not cream`)
 		end
 		for _, stars in { 4, 5 } do
-			local color = bodyColor(stars)
-			assert(color.r < 110 and color.b > color.r, `★{stars} wall is not slate`)
+			assert(near(bodyColor(stars), PALETTE_SLATE, 12), `★{stars} wall is not slate`)
 		end
-		local cream = BuildingKit.wallColor(1)
-		local slate = BuildingKit.wallColor(4)
-		assert(isRgb(cream, 242, 232, 213), "wallColor(1) is not cream #F2E8D5")
-		assert(isRgb(slate, 74, 85, 104), "wallColor(4) is not slate #4A5568")
+		assert(isRgb(BuildingKit.wallColor(1), 242, 232, 213), "wallColor(1) is not cream #F2E8D5")
+		assert(isRgb(BuildingKit.wallColor(4), 74, 85, 104), "wallColor(4) is not slate #4A5568")
 	end)
 
-	t:test("window strips are glass at 55% and 80% of the height", function()
-		local plan = planFor("Cinema", SLAB, 3)
-		assert(#plan.parts == 6, `Cinema plan has {#plan.parts} parts, expected 6`)
-		local low = partNamed(plan, "Window1")
-		local high = partNamed(plan, "Window2")
-		assert(low ~= nil and high ~= nil, "the Cinema plan is missing a window strip")
-		assert(low.y == 1 + 32 * 0.55, `Window1 y is {low.y}, expected 18.6`)
-		assert(high.y == 1 + 32 * 0.8, `Window2 y is {high.y}, expected 26.6`)
+	t:test("night venues roof in terracotta, day shops in slate", function()
+		for _, slabId in { "B11:S11", "B22:S33", "B34:S12" } do
+			local dinerRoof = partNamed(planFor("Diner", slabId, 2), "Roof")
+			assert(dinerRoof ~= nil, "the Diner plan has no roof slab")
+			assert(near(dinerRoof.color, PALETTE_BRICK, 12), `Diner roof on {slabId} is not brick`)
+
+			local bakeryRoof = partNamed(planFor("Bakery", slabId, 2), "RoofTier1")
+			assert(bakeryRoof ~= nil, "the Bakery plan has no pitched roof")
+			assert(
+				near(bakeryRoof.color, PALETTE_SLATE, 12),
+				`Bakery roof on {slabId} is not slate`
+			)
+			assert(
+				bakeryRoof.material == "RoofShingles",
+				`Bakery roof material is {bakeryRoof.material}, expected RoofShingles`
+			)
+		end
+	end)
+
+	t:test("the door is brass on the +z facade and tagged Door (the prompt part)", function()
+		local plan = planFor("Cafe", SLAB, 1)
+		local doors = partsNamed(plan, "Door")
+		assert(#doors == 1, `the Cafe plan has {#doors} Door parts, expected exactly 1`)
+		local door = doors[1]
+		assert(door ~= nil, "no Door part")
 		assert(
-			isRgb(low.color, 217, 232, 242),
-			`window is ({low.color.r}, {low.color.g}, {low.color.b}), expected #D9E8F2`
+			isRgb(door.color, PALETTE_BRASS.r, PALETTE_BRASS.g, PALETTE_BRASS.b)
+				or door.material == "Glass",
+			"a shop door is neither brass nor a glazed lobby door"
 		)
-		assert(low.material == "Glass", `window material is {low.material}`)
-		assert(low.sx == 6 and low.sy == 1.5, `window is {low.sx}x{low.sy}, expected 6x1.5`)
+		assert(hasTag(door, "Door"), "the door is not tagged Door")
+		local base = BuildingKit.SLAB_TOP_Y
+		assert(door.y == base + 2.5, `door centre y is {door.y}, expected {base + 2.5}`)
+		assert(door.sy >= 5, `door is {door.sy} studs tall - an R15 character cannot pass`)
+		local _, centerZ = CityLogic.slabCenterWorld(SLAB)
+		assert(door.z > centerZ, "the door is not on the +z front face")
+
+		-- Day shops wear a wooden brass door; the venues with a lobby get glazed double doors.
+		local shopDoor = partNamed(planFor("Bakery", SLAB, 1), "Door")
+		assert(shopDoor ~= nil, "the Bakery has no door")
+		assert(shopDoor.material == "WoodPlanks", `shop door material is {shopDoor.material}`)
+		local lobbyDoor = partNamed(planFor("Hotel", SLAB, 1), "Door")
+		assert(lobbyDoor ~= nil, "the Hotel has no door")
+		assert(lobbyDoor.material == "Glass", `lobby door material is {lobbyDoor.material}`)
+	end)
+
+	t:test("windows: glass panes on every upper floor plus the shopfront", function()
+		local hotel = planFor("Hotel", SLAB, 3)
+		local bakery = planFor("Bakery", SLAB, 3)
+		local hotelWindows = partsTagged(hotel, "Window")
+		local bakeryWindows = partsTagged(bakery, "Window")
+		assert(#hotelWindows > #bakeryWindows, "the Hotel has no more windows than a Bakery")
+		assert(#hotelWindows >= hotel.meta.floors * 3, "the Hotel's window rows are missing")
+
+		for _, part in hotelWindows do
+			assert(
+				part.material == "Glass",
+				`{part.name} material is {part.material}, expected Glass`
+			)
+			assert(
+				isRgb(part.color, 217, 232, 242),
+				`{part.name} is ({part.color.r}, {part.color.g}, {part.color.b}), expected #D9E8F2`
+			)
+		end
+
+		-- The shopfront panes flank the door on the ground floor.
+		local shopPanes = partsNamed(bakery, "ShopPaneL")
+		assert(#shopPanes == 1, "the Bakery has no left shopfront pane")
+		local pane = shopPanes[1]
+		assert(pane ~= nil, "no shopfront pane")
+		assert(pane.sx > 1, `shopfront pane is only {pane.sx} studs wide`)
+
+		-- Every storey carries one window row plus one window per side wall.
+		for floor = 1, bakery.meta.floors do
+			assert(
+				partNamed(bakery, `Band{floor}`) ~= nil,
+				`the Bakery is missing its floor {floor} string course`
+			)
+			assert(
+				partNamed(bakery, `Window{floor}_1`) ~= nil,
+				`the Bakery is missing its floor {floor} window row`
+			)
+			assert(
+				partNamed(bakery, `SideWindow{floor}L`) ~= nil
+					and partNamed(bakery, `SideWindow{floor}R`) ~= nil,
+				`the Bakery is missing its floor {floor} side windows`
+			)
+		end
+	end)
+
+	t:test("the sign is a Neon board over the shopfront, marquee-sized for venues", function()
+		local bakerySign = partNamed(planFor("Bakery", SLAB, 2), "Sign")
+		assert(bakerySign ~= nil, "the Bakery has no sign")
+		assert(bakerySign.material == "Neon", `sign material is {bakerySign.material}`)
+		assert(bakerySign.sx == 4.2, `shop sign is {bakerySign.sx} wide, expected 4.2`)
+		assert(bakerySign.y > BuildingKit.SLAB_TOP_Y + 5.6, "the sign is not above the shopfront")
+		assert(
+			near(bakerySign.color, PALETTE_BRASS, 12) or bakerySign.color.g > 100,
+			"odd sign colour"
+		)
+
+		local cinemaSign = partNamed(planFor("Cinema", SLAB, 2), "Sign")
+		assert(cinemaSign ~= nil, "the Cinema has no sign")
+		assert(
+			cinemaSign.sx == 6.4,
+			`marquee sign is {cinemaSign.sx} wide, expected 6.4 (Cinema/Theatre marquee)`
+		)
+		assert(
+			partNamed(planFor("Cinema", SLAB, 2), "SignFrame") ~= nil,
+			"the sign is not mounted on a frame"
+		)
+	end)
+
+	t:test("the sign board never overlaps a window pane", function()
+		for _, slabId in { "B12:S34", "B45:S21", "B63:S17" } do
+			for _, id in allIds() do
+				local plan = planFor(id, slabId, 2)
+				local sign = partNamed(plan, "Sign")
+				assert(sign ~= nil, `{id} has no sign`)
+				for _, window in partsTagged(plan, "Window") do
+					assert(
+						not overlaps(sign, window),
+						`{id} on {slabId}: the sign covers "{window.name}"`
+					)
+				end
+			end
+		end
+	end)
+
+	t:test("the awning canopy clears the door and the shopfront glass", function()
+		for _, id in { "Bakery", "Cafe", "Diner", "Bar" } do
+			for _, slabId in { "B12:S34", "B45:S21", "B63:S17" } do
+				local plan = planFor(id, slabId, 2)
+				for index = 1, 5 do
+					local stripe = partNamed(plan, `Awning{index}`)
+					assert(stripe ~= nil, `{id} on {slabId} has no awning stripe {index}`)
+					for _, other in plan.parts do
+						if other.name == "Door" or hasTag(other, "Window") then
+							assert(
+								not overlaps(stripe, other),
+								`{id} on {slabId}: awning stripe {index} cuts "{other.name}"`
+							)
+						end
+					end
+				end
+			end
+		end
+	end)
+
+	t:test("the plan is deterministic: the same (archetype, slab) is identical", function()
+		local first = planFor("Hotel", SLAB, 5)
+		local again = planFor("Hotel", SLAB, 5)
+		assert(planSignature(again) == planSignature(first), "two calls for one slab differ")
+		assert(
+			BuildingKit.seedFor("Hotel", SLAB) == BuildingKit.seedFor("Hotel", SLAB),
+			"seedFor is unstable"
+		)
+
+		-- The seed is derived from BOTH inputs: same slab, other archetype, other variation seed.
+		assert(
+			BuildingKit.seedFor("Hotel", SLAB) ~= BuildingKit.seedFor("Bar", SLAB),
+			"the variation seed ignores the archetype"
+		)
+	end)
+
+	t:test("different seeds give different buildings of the same archetype", function()
+		local slabIds = sampleSlabs()
+		local signatures: { [string]: boolean } = {}
+		local distinct = 0
+		for _, slabId in slabIds do
+			local signature = planSignature(planFor("Bakery", slabId, 2))
+			if not signatures[signature] then
+				signatures[signature] = true
+				distinct += 1
+			end
+		end
+		-- 9 hue × 7 height × 3 pattern × 3 accent = 567 combinations; 40 slabs must mostly collide
+		-- only by chance, never systematically.
+		assert(
+			distinct >= 34,
+			`only {distinct} of {#slabIds} Bakeries differ - per-instance variation is too weak`
+		)
+	end)
+
+	t:test("an unknown archetype falls back to a low flat shopfront instead of erroring", function()
+		local plan =
+			BuildingKit.plan({ id = "Submarine", name = "Submarine", window = "day" }, SLAB, 1)
+		assert(#plan.parts >= 20, "the fallback plan is empty")
+		assert(
+			plan.meta.roofShape == "flat",
+			`fallback roof is {plan.meta.roofShape}, expected flat`
+		)
+		local base = BuildingKit.heightFor("Submarine")
+		assert(
+			plan.meta.height >= 12 and plan.meta.height <= math.min(48, base * 1.25),
+			`the fallback is {plan.meta.height} studs, expected a low shop`
+		)
+		assert(plan.meta.footprint == 8, "the fallback does not fit the slab")
+	end)
+
+	-- Round 02: planFor (the V2 world builder's entry point)
+
+	-- The six ids WorldGenPlan sprinkles over the empty plots plus three game archetypes: planFor
+	-- has to produce a real, clamped building for every one of them.
+	local AMBIENCE_IDS: { string } = {
+		"Cafe",
+		"Newsstand",
+		"Florist",
+		"Barbershop",
+		"BookStore",
+		"Deli",
+	}
+
+	t:test("planFor clamps the body height for the ambience ids and the game archetypes", function()
+		local ids: { string } = { "Bakery", "BookStore", "Hotel" }
+		for _, id in AMBIENCE_IDS do
+			table.insert(ids, id)
+		end
+
+		for _, id in ids do
+			for _, seed in { 0, 4242, 99999 } do
+				for _, ceiling in { 24, 18 } do
+					local plan = BuildingKit.planFor(id, seed, { maxStuds = ceiling })
+					local label = `{id}/{seed}@{ceiling}`
+					assert(
+						plan.meta.height <= ceiling,
+						`{label} is {plan.meta.height} studs, over the {ceiling} ceiling`
+					)
+					assert(
+						plan.meta.height >= 12,
+						`{label} is {plan.meta.height} studs, below the §7 floor of 12`
+					)
+
+					local body = partNamed(plan, "Body")
+					assert(body ~= nil, `{label} has no Body`)
+					assert(
+						body.sy == plan.meta.height,
+						`{label} body is {body.sy} studs, meta says {plan.meta.height}`
+					)
+
+					-- Floors recomputed to fit: whole storeys, each at least the 4.8-stud minimum.
+					if plan.meta.floors > 0 then
+						local storey = (plan.meta.height - 6.4) / plan.meta.floors
+						assert(
+							storey >= 4.8 - 1e-9,
+							`{label} squeezed its {plan.meta.floors} storey(s) into {storey} studs`
+						)
+					end
+
+					-- Same contract as plan(): a full kit building, not a stub.
+					assert(#plan.parts >= 20, `{label} has only {#plan.parts} parts`)
+					assert(partNamed(plan, "Door") ~= nil, `{label} has no Door`)
+					assert(partNamed(plan, "Sign") ~= nil, `{label} has no Sign`)
+					assert(partNamed(plan, "FasciaBoard") ~= nil, `{label} has no fascia board`)
+					local seen: { [string]: boolean } = {}
+					for _, part in plan.parts do
+						assert(not seen[part.name], `{label} has two parts named "{part.name}"`)
+						seen[part.name] = true
+						assert(
+							part.sx > 0 and part.sy > 0 and part.sz > 0,
+							`{label} {part.name} has no volume`
+						)
+						assert(
+							math.abs(part.x) <= 4 and math.abs(part.z) <= 4,
+							`{label} {part.name} sits off the slab ({part.x}, {part.z})`
+						)
+					end
+
+					-- planFor anchors on the origin: the caller re-anchors the list on its slab.
+					assert(body.x == 0 and body.z == 0, `{label} body is not centred on the origin`)
+				end
+			end
+		end
+
+		-- A ceiling above the §7 band changes nothing (the Hotel still caps at 48).
+		local hotel = BuildingKit.planFor("Hotel", 1234, { maxStuds = 100 })
+		assert(hotel.meta.height <= 48, `Hotel under a 100 ceiling is {hotel.meta.height} studs`)
+		assert(hotel.meta.height > 24, `Hotel under a 100 ceiling is only {hotel.meta.height}`)
+
+		-- Deterministic: the same (id, seed, ceiling) is bit-identical.
+		local first = BuildingKit.planFor("Bakery", 777, { maxStuds = 24 })
+		local again = BuildingKit.planFor("Bakery", 777, { maxStuds = 24 })
+		assert(planSignature(first) == planSignature(again), "planFor is not deterministic")
+	end)
+
+	t:test("planFor never throws on an unknown id, an empty id or junk options", function()
+		local missing = nil
+		local cases = {
+			{ id = "Submarine", seed = 7, opts = { maxStuds = 24 } },
+			{ id = "ClockTower", seed = 3, opts = { maxStuds = 48 } },
+			{ id = "", seed = 1, opts = { maxStuds = 24 } },
+			{ id = "caf\u{e9}", seed = 2, opts = { maxStuds = 24 } },
+			{ id = "Barbershop ", seed = 2, opts = { maxStuds = 24 } },
+			{ id = missing, seed = 5, opts = nil },
+			{ id = "Bakery", seed = 0 / 0, opts = { maxStuds = 24 } },
+			{ id = "Bakery", seed = -99, opts = { maxStuds = 0 } },
+			{ id = "Bakery", seed = 5, opts = { maxStuds = 10 } },
+		}
+
+		for _, case in cases do
+			local ok, plan = pcall(BuildingKit.planFor, case.id, case.seed, case.opts)
+			assert(ok, `planFor threw on id "{tostring(case.id)}": {tostring(plan)}`)
+			local built = plan :: Plan
+			assert(#built.parts >= 20, `planFor("{tostring(case.id)}") returned a stub`)
+			assert(built.meta.footprint == 8, `planFor("{tostring(case.id)}") left the slab`)
+			-- A ceiling under the §7 floor still returns a squat building rather than nothing.
+			if case.opts ~= nil and case.opts.maxStuds == 10 then
+				assert(
+					built.meta.height <= 10,
+					`a 10-stud ceiling produced {built.meta.height} studs`
+				)
+			end
+		end
+	end)
+
+	-- Round 02: street-facing orientation
+
+	t:test(
+		"the shopfront turns to the nearest street on corner, edge and interior slabs",
+		function()
+			-- The yaw convention the drawer and the engine half share (0 = +Z south, 90 = +X east).
+			assert(BuildingKit.facingOf(0) == "south", "yaw 0 is not +Z")
+			assert(BuildingKit.facingOf(90) == "east", "yaw 90 is not +X")
+			assert(BuildingKit.facingOf(180) == "north", "yaw 180 is not -Z")
+			assert(BuildingKit.facingOf(270) == "west", "yaw 270 is not -X")
+
+			local layout = fakeLayout()
+			local side = 7
+			for x = 1, side do
+				for y = 1, side do
+					local slabId = `T{x}:{y}`
+					local plan = BuildingKit.plan(archetype("Bakery"), slabId, 2, layout)
+					local yaw = plan.meta.yaw
+					assert(
+						yaw == 0 or yaw == 90 or yaw == 180 or yaw == 270,
+						`{slabId} facade yaw {yaw} is not a quarter turn`
+					)
+					for _, part in plan.parts do
+						assert(
+							part.yaw == yaw,
+							`{slabId} {part.name} carries yaw {tostring(part.yaw)}, plan says {yaw}`
+						)
+					end
+
+					local centerX, centerZ = layout.slabCenterWorld(slabId)
+					local door = partNamed(plan, "Door")
+					assert(door ~= nil, `{slabId} has no door`)
+					local edge = facingEdge(plan, door, centerX, centerZ)
+					local distances = edgeDistances(x, y, side)
+					local closest =
+						math.min(distances.west, distances.east, distances.north, distances.south)
+					-- The door faces a street edge that is as close as the closest one.
+					assert(
+						distances[edge] == closest,
+						`{slabId} ({x},{y}) faces {edge} ({distances[edge]} slabs out), nearest edge is {closest}`
+					)
+					-- Ties resolve to +Z (south): a fully interior slab faces +Z.
+					if
+						distances.west == closest
+						and distances.east == closest
+						and distances.north == closest
+						and distances.south == closest
+					then
+						assert(
+							edge == "south",
+							`{slabId} is interior on all four sides but faces {edge}, expected +Z`
+						)
+					end
+
+					-- Everything that talks to the street travels with the door: sign, fascia board and
+					-- (shopfront identities) the shop panes.
+					for _, name in { "Sign", "FasciaBoard", "ShopPaneL" } do
+						local part = partNamed(plan, name)
+						assert(part ~= nil, `{slabId} has no {name}`)
+						local dx, dz = rotateOffset(part.x - centerX, part.z - centerZ, yaw)
+						local direction = EDGE_DIRECTION[edge]
+						assert(
+							dx * direction[1] + dz * direction[2] > 1,
+							`{slabId}: {name} is not on the street side ({edge})`
+						)
+					end
+				end
+			end
+		end
+	)
+
+	t:test("an intersection-adjacent slab hangs the cross-street blade board", function()
+		local layout = fakeLayout()
+		local side = 7
+		local corners = 0
+		for x = 1, side do
+			for y = 1, side do
+				local slabId = `T{x}:{y}`
+				local plan = BuildingKit.plan(archetype("Bakery"), slabId, 2, layout)
+				local onXEdge = x == 1 or x == side
+				local onYEdge = y == 1 or y == side
+				local isCorner = onXEdge and onYEdge
+				assert(
+					BuildingKit.isIntersectionSlab(slabId, layout) == isCorner,
+					`{slabId} intersection-adjacency is wrong`
+				)
+				assert(
+					plan.meta.bladeSign == isCorner,
+					`{slabId} meta.bladeSign is {tostring(plan.meta.bladeSign)}, expected {isCorner}`
+				)
+
+				local blade = partNamed(plan, "BladeSign")
+				assert(
+					(blade ~= nil) == isCorner,
+					`{slabId}: blade board presence disagrees with meta.bladeSign`
+				)
+				if blade == nil then
+					assert(partNamed(plan, "BladeFrame") == nil, `{slabId} has a stray blade frame`)
+					continue
+				end
+				corners += 1
+				assert(partNamed(plan, "BladeFrame") ~= nil, `{slabId} blade has no frame`)
+				assert(blade.sz >= 2 and blade.sy >= 1, `{slabId} blade board is too small to read`)
+				local label = blade.label
+				assert(label ~= nil, `{slabId} blade board carries no label`)
+				assert(label.text == "BAKERY", `{slabId} blade says "{label.text}"`)
+				assert(label.face == "Sides", `{slabId} blade label face is {tostring(label.face)}`)
+				assert(
+					label.ink ~= nil and isRgb(label.ink, 242, 232, 213),
+					`{slabId} blade ink is not cream`
+				)
+
+				-- It hangs on the SECOND street of the corner, not on the facade side.
+				local centerX, centerZ = layout.slabCenterWorld(slabId)
+				local door = partNamed(plan, "Door")
+				assert(door ~= nil, `{slabId} has no door`)
+				local facade = facingEdge(plan, door, centerX, centerZ)
+				local dx, dz = rotateOffset(blade.x - centerX, 0, plan.meta.yaw)
+				local bladeEdge = if math.abs(dx) > math.abs(dz)
+					then (if dx > 0 then "east" else "west")
+					else (if dz > 0 then "south" else "north")
+				local distances = edgeDistances(x, y, side)
+				assert(
+					bladeEdge ~= facade,
+					`{slabId}: the blade board hangs on the facade street ({facade})`
+				)
+				assert(
+					distances[bladeEdge] == 1,
+					`{slabId}: the blade board faces {bladeEdge}, which is not a street`
+				)
+			end
+		end
+		assert(corners == 4, `a 7x7 block has 4 corners, walked {corners}`)
+	end)
+
+	t:test("a layout without block positions keeps the +Z front instead of erroring", function()
+		-- A layout whose parseSlabId cannot answer: facadeYaw must degrade to 0, not throw.
+		local bare = {
+			SLABS_PER_SIDE = 7,
+			slabCenterWorld = function(): (number, number)
+				return 100, 200
+			end,
+			parseSlabId = function(): (number?, number?, number?, number?)
+				return nil, nil, nil, nil
+			end,
+		}
+		assert(BuildingKit.facadeYaw("whatever", bare) == 0, "an unparseable slab is not +Z")
+		assert(
+			not BuildingKit.isIntersectionSlab("whatever", bare),
+			"an unparseable slab is a corner"
+		)
+		local plan = BuildingKit.plan(archetype("Cafe"), "whatever", 2, bare)
+		assert(plan.meta.yaw == 0, `unparseable slab got yaw {plan.meta.yaw}`)
+		assert(not plan.meta.bladeSign, "unparseable slab got a blade board")
+	end)
+
+	-- Round 02: signage
+
+	t:test("every archetype hangs a named, readable fascia board over the shopfront", function()
+		local _, centerZ = CityLogic.slabCenterWorld(SLAB)
+		for _, id in allIds() do
+			local plan = planFor(id, SLAB, 2)
+			local board = partNamed(plan, "FasciaBoard")
+			assert(board ~= nil, `{id} has no fascia board`)
+			-- Readable from 15..25 studs: at least 2 x 1 studs of lettering board.
+			assert(
+				board.sx >= 2 and board.sy >= 1,
+				`{id} fascia board is {board.sx}x{board.sy} studs - too small to read`
+			)
+			local label = board.label
+			assert(label ~= nil, `{id} fascia board carries no label`)
+			local want = string.upper(archetype(id).name)
+			assert(label.text == want, `{id} fascia says "{label.text}", expected "{want}"`)
+			assert(
+				label.text == string.upper(label.text),
+				`{id} fascia text "{label.text}" is not upper case`
+			)
+			assert(label.face == "Back", `{id} fascia face is {tostring(label.face)}`)
+			assert(
+				label.ink ~= nil and isRgb(label.ink, 242, 232, 213),
+				`{id} fascia ink is not cream #F2E8D5`
+			)
+			assert(
+				near(board.color, PALETTE_BRICK, 12) or near(board.color, PALETTE_BRASS, 12),
+				`{id} fascia board is ({board.color.r}, {board.color.g}, {board.color.b}), not brick/brass`
+			)
+			-- Hung on the street face, over the shopfront head and under the Neon board.
+			assert(board.z > centerZ, `{id} fascia is not on the street face`)
+			assert(
+				board.y - board.sy / 2 > BuildingKit.SLAB_TOP_Y + 5.3,
+				`{id} fascia sits on the shopfront glass`
+			)
+			local sign = partNamed(plan, "Sign")
+			assert(sign ~= nil, `{id} has no Neon sign`)
+			assert(
+				sign.y - sign.sy / 2 >= board.y + board.sy / 2 - 0.001,
+				`{id} fascia collides with the Neon sign`
+			)
+			-- Nothing else covers it: not the awning, not a window.
+			for _, other in plan.parts do
+				if other ~= board and (hasTag(other, "Window") or other.name == "Awning1") then
+					assert(
+						not overlaps(board, other),
+						`{id}: the fascia board is covered by "{other.name}"`
+					)
+				end
+			end
+			assert(
+				partNamed(plan, "FasciaRailL") ~= nil and partNamed(plan, "FasciaRailR") ~= nil,
+				`{id} fascia has no brass rails`
+			)
+		end
+	end)
+
+	-- Round 02: facade depth + ground-floor variation
+
+	t:test("window and shopfront glass sit 0.3 studs behind their sill bars", function()
+		local plan = planFor("Hotel", SLAB, 3)
+		local window = partNamed(plan, "Window1_1")
+		local sill = partNamed(plan, "WindowSill1_1")
+		local lintel = partNamed(plan, "WindowLintel1")
+		assert(window ~= nil and sill ~= nil and lintel ~= nil, "the Hotel lost its window bars")
+		local glassFront = window.z + window.sz / 2
+		local barFront = sill.z + sill.sz / 2
+		assert(
+			math.abs(barFront - glassFront - 0.3) < 1e-6,
+			`upper window reveal is {barFront - glassFront} studs, expected 0.3`
+		)
+		assert(
+			math.abs(lintel.z + lintel.sz / 2 - barFront) < 1e-6,
+			"the window lintel is not in the same plane as the sill"
+		)
+		-- The side windows got the same treatment (offsets measured from the slab centre).
+		local centreX = select(1, CityLogic.slabCenterWorld(SLAB))
+		local sideWindow = partNamed(plan, "SideWindow1L")
+		local sideSill = partNamed(plan, "SideSill1L")
+		assert(sideWindow ~= nil and sideSill ~= nil, "the Hotel lost its side window bars")
+		local sideGlass = math.abs(sideWindow.x - centreX) + sideWindow.sx / 2
+		local sideBar = math.abs(sideSill.x - centreX) + sideSill.sx / 2
+		assert(
+			math.abs(sideBar - sideGlass - 0.3) < 1e-6,
+			`side window reveal is {sideBar - sideGlass} studs, expected 0.3`
+		)
+
+		-- Ground floor: the shopfront panes are recessed behind their sill bars too.
+		local cafe = planFor("Cafe", SLAB, 2)
+		local pane = partNamed(cafe, "ShopPaneL")
+		local shopSill = partNamed(cafe, "ShopSillL")
+		assert(pane ~= nil and shopSill ~= nil, "the Cafe lost its shopfront sill")
+		assert(
+			math.abs(shopSill.z + shopSill.sz / 2 - (pane.z + pane.sz / 2) - 0.3) < 1e-6,
+			"the shopfront glass is flush with its sill instead of recessed"
+		)
+	end)
+
+	t:test("seeded ground-floor arrangement varies the shopfront of one archetype", function()
+		local offsets: { [string]: boolean } = {}
+		local distinct = 0
+		for _, slabId in sampleSlabs() do
+			local plan = planFor("Bakery", slabId, 2)
+			local door = partNamed(plan, "Door")
+			assert(door ~= nil, `Bakery on {slabId} has no door`)
+			local centerX = select(1, CityLogic.slabCenterWorld(slabId))
+			local key = tostring(door.x - centerX)
+			if not offsets[key] then
+				offsets[key] = true
+				distinct += 1
+			end
+			assert(
+				plan.meta.doorOffset == door.x - centerX,
+				`Bakery on {slabId}: meta.doorOffset disagrees with the door`
+			)
+		end
+		assert(distinct >= 2, `every Bakery has its door in the same place ({distinct} offset)`)
+
+		-- And the kiosk ground style mirrors its counter instead of cloning it.
+		local sides: { [string]: boolean } = {}
+		local sideCount = 0
+		for _, slabId in sampleSlabs() do
+			local plan = planFor("Newsstand", slabId, 2)
+			local door = partNamed(plan, "Door")
+			assert(door ~= nil, `Newsstand on {slabId} has no door`)
+			local centerX = select(1, CityLogic.slabCenterWorld(slabId))
+			local key = if door.x - centerX > 0 then "right" else "left"
+			if not sides[key] then
+				sides[key] = true
+				sideCount += 1
+			end
+		end
+		assert(sideCount == 2, "every Newsstand kiosk faces the same way")
+	end)
+
+	t:test("fillerSpec is deterministic and inside the filler ranges", function()
+		local first = BuildingKit.fillerSpec(1234)
+		local again = BuildingKit.fillerSpec(1234)
+		assert(fillerSignature(first) == fillerSignature(again), "fillerSpec is not deterministic")
+		assert(first.heightStuds == again.heightStuds, "filler height is not deterministic")
+
+		local fillerShapes: { [string]: boolean } = {
+			flat = true,
+			parapet = true,
+			pitched = true,
+			mansard = true,
+		}
+		local shapesSeen: { [string]: boolean } = {}
+		local patternsSeen: { [string]: boolean } = {}
+		local heightsSeen: { [number]: boolean } = {}
+		local shapeCount = 0
+		local patternCount = 0
+		local heightCount = 0
+
+		for seed = 0, 199 do
+			local spec = BuildingKit.fillerSpec(seed)
+			assert(
+				spec.heightStuds >= 8 and spec.heightStuds <= 20,
+				`filler for seed {seed} is {spec.heightStuds} studs, expected 8..20`
+			)
+			assert(spec.heightStuds % 1 == 0, `filler for seed {seed} has a fractional height`)
+			assert(
+				fillerShapes[spec.roofShape] == true,
+				`filler roof "{spec.roofShape}" is unknown`
+			)
+			assert(
+				WINDOW_PATTERNS[spec.windowPattern] == true,
+				`filler window "{spec.windowPattern}" is unknown`
+			)
+			for _, channel in { spec.wallColor.r, spec.wallColor.g, spec.wallColor.b } do
+				assert(
+					channel >= 0 and channel <= 255,
+					`filler wall channel {channel} is not a colour`
+				)
+			end
+			assert(
+				near(spec.roofColor, PALETTE_SLATE, 14) or near(spec.roofColor, PALETTE_BRICK, 14),
+				`filler roof is ({spec.roofColor.r}, {spec.roofColor.g}, {spec.roofColor.b}), not slate/brick`
+			)
+
+			if not shapesSeen[spec.roofShape] then
+				shapesSeen[spec.roofShape] = true
+				shapeCount += 1
+			end
+			if not patternsSeen[spec.windowPattern] then
+				patternsSeen[spec.windowPattern] = true
+				patternCount += 1
+			end
+			if not heightsSeen[spec.heightStuds] then
+				heightsSeen[spec.heightStuds] = true
+				heightCount += 1
+			end
+		end
+
+		assert(shapeCount >= 3, `fillers only use {shapeCount} roof shapes`)
+		assert(patternCount == 3, `fillers only use {patternCount} window patterns`)
+		assert(heightCount >= 8, `fillers only use {heightCount} heights`)
+
+		-- Pinned EXACTLY: the V2 world builder consumes this across two subsystems, so a silent
+		-- re-tune of the filler formula is a cross-piece contract break, not a cosmetic change.
+		local pinned: { [number]: string } = {
+			[1234] = "16|250|242|226|181|72|47|pitched|band",
+			[7] = "10|227|216|195|74|85|104|flat|band",
+			[99999] = "9|181|72|47|74|85|104|flat|trio",
+		}
+		for pinnedSeed, want in pinned do
+			local got = fillerSignature(BuildingKit.fillerSpec(pinnedSeed))
+			assert(got == want, `fillerSpec({pinnedSeed}) is "{got}", pinned "{want}"`)
+		end
 	end)
 
 	t:test("hashId is a stable 0..99999 sum of bytes", function()
 		assert(BuildingKit.hashId("B12:S34") == BuildingKit.hashId("B12:S34"), "hash is unstable")
-		local hash = BuildingKit.hashId("")
-		assert(hash == 0, `hash("") is {hash}, expected 0`)
+		assert(BuildingKit.hashId("") == 0, 'hash("") is not 0')
 		-- "AB" -> (0*31+65) % 100000 = 65 -> (65*31+66) % 100000 = 2081.
 		assert(BuildingKit.hashId("AB") == 2081, `hash("AB") is {BuildingKit.hashId("AB")}`)
 		for _, id in { "B11:S11", "B12:S34", "B68:S77", "B45:S23" } do
 			local value = BuildingKit.hashId(id)
 			assert(value >= 0 and value < 100000, `hash("{id}") is {value}, outside 0..99999`)
 		end
-	end)
-
-	t:test("the plan is deterministic: two calls are identical", function()
-		local first = planFor("Hotel", SLAB, 5)
-		local again = planFor("Hotel", SLAB, 5)
-		assert(#again.parts == #first.parts, "part count differs between calls")
-		for index = 1, #first.parts do
-			assert(
-				signature(again.parts[index]) == signature(first.parts[index]),
-				`part {index} differs`
-			)
-		end
-		assert(again.meta.height == first.meta.height, "meta.height differs between calls")
-		assert(again.meta.footprint == first.meta.footprint, "meta.footprint differs between calls")
-	end)
-
-	t:test("different slabs keep the shape but shift the body hue", function()
-		local base = planFor("Bakery", SLAB, 2)
-		local baseBody = partNamed(base, "Body")
-		assert(baseBody ~= nil, "no Body part")
-		local variants = 0
-		for _, other in { "B11:S11", "B13:S21", "B24:S45", "B55:S12", "B67:S73" } do
-			local plan = planFor("Bakery", other, 2)
-			assert(#plan.parts == #base.parts, `{other} has {#plan.parts} parts, expected 6`)
-			local body = partNamed(plan, "Body")
-			assert(body ~= nil, `{other} has no Body part`)
-			assert(
-				body.sy == baseBody.sy and body.sx == baseBody.sx,
-				`{other} body size changed with the slab id`
-			)
-			if
-				body.color.r ~= baseBody.color.r
-				or body.color.g ~= baseBody.color.g
-				or body.color.b ~= baseBody.color.b
-			then
-				variants += 1
-			end
-			-- Same district palette: the jitter must stay a jitter, not a colour change.
-			assert(
-				math.abs(body.color.r - baseBody.color.r) <= 8,
-				`{other} body red moved by more than the +-3% jitter`
-			)
-		end
-		assert(variants > 0, "every slab produced the same body colour - no per-instance variation")
 	end)
 
 	t:test("plan without a bound layout is passed CityLogic explicitly", function()

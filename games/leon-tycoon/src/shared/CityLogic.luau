@@ -24,6 +24,46 @@ export type DistrictData = {
 	bandMix: BandMix,
 }
 
+-- A colour triple in 0..255. Engine-free on purpose: WorldGenPlan/WorldGen/the client convert it
+-- to Color3 themselves, so this module (and its spec) never touches a Roblox datatype.
+export type Rgb = {
+	r: number,
+	g: number,
+	b: number,
+}
+
+-- Who owns which slab. Ids are CityLogic slab ids, values are Roblox userIds.
+export type SlabOwners = { [string]: number }
+
+--- Per-district look (LTY-26, GAME_SPEC §7 / ADR-014). `slabColor`/`slabMaterial` are the
+--- paving of the block body, `edgeColor`/`edgeMaterial` the lot-line kerbs inside the block (the
+--- 8x8 slab grid that WorldGenPlan draws), and `outlineColor` the tint of the block's floating
+--- outline plate at aerial zoom. Material names are Roblox Enum.Material NAMES: the plan stays
+--- engine-free, the engine half (CitySystem) maps them.
+---
+--- Kept field-for-field stable on purpose: WorldGenPlan accepts this table through its own
+--- structural `CityLayout.districtTheme` hook, and luau-lsp wants that EXACT type. The street-level
+--- kerb band therefore lives beside the theme, in `DistrictKerb` below, not inside it.
+export type DistrictTheme = {
+	id: string,
+	slabMaterial: string,
+	slabColor: Rgb,
+	edgeMaterial: string,
+	edgeColor: Rgb,
+	outlineColor: Rgb,
+}
+
+--- The STREET-LEVEL kerb band of a district (LTY-26 / round-01 critic: street level had no district
+--- read). It is the block's perimeter slab ring — the 8 studs of paving a player actually stands on
+--- at the road edge — so it wears the district's identity colour: brick-red OldTown, cream Midtown,
+--- slate Uptown, canal-teal Docks, park-green Parkside. A district whose own paving IS that colour
+--- (OldTown, Midtown) wears a shade of it instead, or the band would vanish into the body; the
+--- visibility rule (kerb vs body >= 24 in L1) is asserted in tests/city_logic.spec.luau.
+export type DistrictKerb = {
+	color: Rgb,
+	material: string,
+}
+
 local BLOCKS_W = 8
 local BLOCKS_H = 6
 local SLABS_PER_SIDE = 7
@@ -44,6 +84,19 @@ local PARK_COL_MAX = 5
 
 -- District ids in prestige order; keyed tables have no order, every list view needs this.
 local DISTRICT_ORDER: { string } = { "Docks", "OldTown", "Midtown", "Uptown", "Parkside" }
+
+-- GAME_SPEC §7 / ADR-014 palette. Mirrors WorldGenPlan.PALETTE deliberately: CityLogic is the
+-- spec's data module and must answer "what colour is this district" without an engine, and both
+-- modules are checked against §7 by their own specs.
+local PALETTE = {
+	brick = { r = 181, g = 72, b = 47 }, -- #B5482F
+	cream = { r = 242, g = 232, b = 213 }, -- #F2E8D5
+	slate = { r = 74, g = 85, b = 104 }, -- #4A5568
+	canalTeal = { r = 46, g = 139, b = 139 }, -- #2E8B8B
+	parkGreen = { r = 90, g = 143, b = 76 }, -- #5A8F4C
+	brass = { r = 217, g = 164, b = 65 }, -- #D9A441
+	asphalt = { r = 58, g = 63, b = 70 }, -- #3A3F46
+}
 
 -- Mirrors the district rows of design/GAME_SPEC.md §3 (blocks, stars, slab price, band mix).
 local DISTRICTS: { [string]: DistrictData } = {
@@ -97,6 +150,7 @@ CityLogic.SLABS_PER_SIDE = SLABS_PER_SIDE
 CityLogic.SLAB_STUDS = SLAB_STUDS
 CityLogic.ROAD_STUDS = ROAD_STUDS
 CityLogic.EXPECTED_DISTRICT_COUNTS = EXPECTED_DISTRICT_COUNTS
+CityLogic.PALETTE = PALETTE
 
 --- True for the 2x2-block park at the city centre (rows 3-4, cols 4-5). The park blocks are
 --- Parkside district blocks; park-owned decoration is a world-build concern, not a layout one.
@@ -105,6 +159,34 @@ function CityLogic.isParkCenter(row: number, col: number): boolean
 		and row <= PARK_ROW_MAX
 		and col >= PARK_COL_MIN
 		and col <= PARK_COL_MAX
+end
+
+--- Refusal reason when the target block is protected park land. Prose, not a terse code, because it
+--- is the one refusal a player can trigger by standing in the middle of the map: the server shows it
+--- verbatim (CitySystem CityBuySlabReply, QACommands `Slab.grant`/`Business.place`).
+local PARK_PROTECTED_MESSAGE = "park blocks are protected"
+
+CityLogic.PARK_PROTECTED_MESSAGE = PARK_PROTECTED_MESSAGE
+
+--- True for a park block id ("B34" -> true), false for any other or malformed id.
+function CityLogic.isParkBlock(block: string): boolean
+	local row, col = CityLogic.parseBlockId(block)
+	if row == nil or col == nil then
+		return false
+	end
+	return CityLogic.isParkCenter(row, col)
+end
+
+--- True when the slab sits inside the protected 2x2 park ("B34:S11" -> true). Nothing may be built
+--- or owned there: the park is the map's shared landmark, not buildable land (round-01 critic found
+--- a business placed inside it). Malformed ids are false, not an error — callers use this as a guard
+--- next to other id checks.
+function CityLogic.isParkSlab(slab: string): boolean
+	local block = CityLogic.blockOfSlab(slab)
+	if block == nil then
+		return false
+	end
+	return CityLogic.isParkBlock(block)
 end
 
 --- District id of the block at (row, col). Authoritative city map, rows top-to-bottom:
@@ -149,6 +231,273 @@ end
 --- District ids in prestige order (cheapest first).
 function CityLogic.districtOrder(): { string }
 	return table.clone(DISTRICT_ORDER)
+end
+
+-- Block outline tint per district star rating: ★1 teal, ★2 brass, ★3 green, ★4 purple, ★5 brick.
+-- Mirrors WorldGenPlan's STAR_COLORS so the 3D plates and the 2D CityMap read the same legend.
+local STAR_OUTLINE_COLORS: { [number]: Rgb } = {
+	[1] = PALETTE.canalTeal,
+	[2] = PALETTE.brass,
+	[3] = PALETTE.parkGreen,
+	[4] = { r = 139, g = 75, b = 139 }, -- #8B4B8B
+	[5] = PALETTE.brick,
+}
+
+-- The 2x2 central park wears park green, not Parkside's ★5 brick red: a brick-red plate over
+-- grass read as bare dirt (V2 fix, mirrored here so a fresh paint pass cannot undo it).
+local PARK_OUTLINE_COLOR: Rgb = PALETTE.parkGreen
+
+-- LTY-26 district looks. Each district owns a material character from GAME_SPEC §7:
+--   * OldTown  brick-red paving + brick-red kerb band, slate lot lines (the district's slate roofs)
+--   * Midtown  cream plaster paving, cream kerb band, pale glass lot lines (the glass towers)
+--   * Uptown   cool slate paving, slate kerb band, colder glass lot lines
+--   * Docks    timber decking, canal-teal kerb band (the quay)
+--   * Parkside park-green kerb band around pale paving (the park ring)
+-- Every value is a §7 palette colour except the timber tone, which §7 only names as "timber", and
+-- the two shaded kerbs (OldTown, Midtown) whose district paving is the identity colour itself: a
+-- kerb in the exact same value as the 6 studs of paving behind it is not a kerb.
+local DISTRICT_THEMES: { [string]: DistrictTheme } = {
+	Docks = {
+		id = "Docks",
+		slabMaterial = "WoodPlanks",
+		slabColor = { r = 165, g = 132, b = 94 },
+		edgeMaterial = "Concrete",
+		edgeColor = PALETTE.canalTeal,
+		outlineColor = STAR_OUTLINE_COLORS[1],
+	},
+	OldTown = {
+		id = "OldTown",
+		slabMaterial = "Brick",
+		slabColor = PALETTE.brick,
+		edgeMaterial = "Slate",
+		edgeColor = PALETTE.slate,
+		outlineColor = STAR_OUTLINE_COLORS[2],
+	},
+	Midtown = {
+		id = "Midtown",
+		slabMaterial = "Concrete",
+		slabColor = PALETTE.cream,
+		edgeMaterial = "Glass",
+		edgeColor = { r = 206, g = 222, b = 228 },
+		outlineColor = STAR_OUTLINE_COLORS[3],
+	},
+	Uptown = {
+		id = "Uptown",
+		slabMaterial = "Slate",
+		slabColor = { r = 104, g = 117, b = 138 },
+		edgeMaterial = "Glass",
+		edgeColor = { r = 170, g = 196, b = 214 },
+		outlineColor = STAR_OUTLINE_COLORS[4],
+	},
+	Parkside = {
+		id = "Parkside",
+		slabMaterial = "Concrete",
+		slabColor = { r = 238, g = 232, b = 212 },
+		edgeMaterial = "Grass",
+		edgeColor = PALETTE.parkGreen,
+		outlineColor = STAR_OUTLINE_COLORS[5],
+	},
+}
+
+-- Street-level kerb bands (LTY-26 / round-01 critic "no district identity from the street"). One
+-- row per district, worn by the block's perimeter slab ring. Three districts wear their §7 identity
+-- colour exactly (Docks teal, Uptown slate, Parkside green) because their paving is neutral; OldTown
+-- and Midtown pave in the identity colour itself, so their kerb is one shade of it (#943A26 brick
+-- red, #D4C8B2 cream) — a band at the body's own value is not a kerb. Materials give the band a
+-- texture break on top of the colour (tests/city_logic.spec.luau asserts the L1 distance to the body
+-- paving stays >= 24).
+local DISTRICT_KERBS: { [string]: DistrictKerb } = {
+	Docks = { color = PALETTE.canalTeal, material = "Concrete" },
+	OldTown = { color = { r = 148, g = 58, b = 38 }, material = "Concrete" },
+	Midtown = { color = { r = 212, g = 200, b = 178 }, material = "Concrete" },
+	Uptown = { color = PALETTE.slate, material = "Slate" },
+	Parkside = { color = PALETTE.parkGreen, material = "Grass" },
+}
+
+-- The 8 ownership colours (LTY-26). Vivid and far apart in hue on purpose: an owned block
+-- outline has to be identifiable from the zoomed-out camera and in the 2D CityMap, next to
+-- muted district tints and the §7 palette.
+local OWNER_COLORS: { Rgb } = {
+	{ r = 227, g = 61, b = 40 }, -- #E33D28
+	{ r = 240, g = 138, b = 36 }, -- #F08A24
+	{ r = 245, g = 197, b = 24 }, -- #F5C518
+	{ r = 52, g = 168, b = 83 }, -- #34A853
+	{ r = 30, g = 143, b = 224 }, -- #1E8FE0
+	{ r = 123, g = 63, b = 228 }, -- #7B3FE4
+	{ r = 224, g = 53, b = 155 }, -- #E0359B
+	{ r = 18, g = 176, b = 176 }, -- #12B5B0
+}
+
+-- Hash moduli. Both are small enough that every intermediate product stays below 2^53, so the
+-- result is bit-identical on every server and in every Lune run (no integer overflow, no RNG).
+-- The 16-bit fold is a multiple of 8 on purpose: the palette index then steps by exactly one slot
+-- per consecutive userId, so a lobby of friends never shares a colour.
+local OWNER_HASH_MODULUS = 1000003
+local OWNER_HASH_SPACE = 65536
+
+--- District look for a district id, or nil for an unknown one.
+function CityLogic.districtTheme(id: string): DistrictTheme?
+	return DISTRICT_THEMES[id]
+end
+
+--- Roblox material NAME of a district's paving. Errors on an unknown district: a silent "Plastic"
+--- fallback would hide a typo'd id behind a wrong-looking city.
+function CityLogic.districtMaterial(id: string): string
+	local theme = DISTRICT_THEMES[id]
+	if theme == nil then
+		error(`CityLogic.districtMaterial: no theme for district "{id}"`, 2)
+	end
+	return theme.slabMaterial
+end
+
+--- Roblox material NAME of a district's street-level kerb band. Errors on an unknown district.
+function CityLogic.districtKerbMaterial(id: string): string
+	local kerb = DISTRICT_KERBS[id]
+	if kerb == nil then
+		error(`CityLogic.districtKerbMaterial: no kerb for district "{id}"`, 2)
+	end
+	return kerb.material
+end
+
+--- Kerb-band colour of a district: the identity colour a player reads at street level. Errors on an
+--- unknown district (never a silent fallback — a wrong kerb repaints 24 slabs per block).
+function CityLogic.districtKerbColor(id: string): Rgb
+	local kerb = DISTRICT_KERBS[id]
+	if kerb == nil then
+		error(`CityLogic.districtKerbColor: no kerb for district "{id}"`, 2)
+	end
+	return kerb.color
+end
+
+--- Star rating of a district id. Errors on an unknown district.
+function CityLogic.districtStars(id: string): number
+	local data = DISTRICTS[id]
+	if data == nil then
+		error(`CityLogic.districtStars: no district data for "{id}"`, 2)
+	end
+	return data.stars
+end
+
+--- Star rating of the block a block id names ("B34" -> Parkside -> 5). Errors on a bad id.
+function CityLogic.blockStars(block: string): number
+	local row, col = CityLogic.parseBlockId(block)
+	if row == nil or col == nil then
+		error(`CityLogic.blockStars: "{block}" is not a valid block id`, 2)
+	end
+	return CityLogic.districtStars(CityLogic.districtForBlock(row, col))
+end
+
+--- Outline plate tint of an un-owned block: the district's star colour, except the park blocks
+--- which stay park green.
+function CityLogic.blockOutlineColor(row: number, col: number): Rgb
+	if CityLogic.isParkCenter(row, col) then
+		return PARK_OUTLINE_COLOR
+	end
+	local theme = DISTRICT_THEMES[CityLogic.districtForBlock(row, col)]
+	if theme == nil then
+		error(`CityLogic.blockOutlineColor: no theme for block ({row}, {col})`, 2)
+	end
+	return theme.outlineColor
+end
+
+--- Outline plate tint of a district (the colour its free blocks wear).
+function CityLogic.districtOutlineColor(id: string): Rgb
+	local theme = DISTRICT_THEMES[id]
+	if theme == nil then
+		error(`CityLogic.districtOutlineColor: no theme for district "{id}"`, 2)
+	end
+	return theme.outlineColor
+end
+
+--- True for the perimeter ring of a block's 7x7 slab grid (24 slabs): the district-coloured kerb
+--- that makes a block read as one unit from above.
+function CityLogic.isBlockEdgeSlab(x: number, y: number): boolean
+	if x < 1 or x > SLABS_PER_SIDE or y < 1 or y > SLABS_PER_SIDE then
+		return false
+	end
+	return x == 1 or x == SLABS_PER_SIDE or y == 1 or y == SLABS_PER_SIDE
+end
+
+--- Index (1..#OWNER_COLORS) of a player's ownership colour. Deterministic in the userId alone:
+--- the same player is the same colour on every server, in every session, without storing it.
+function CityLogic.ownerColorIndex(userId: number): number
+	local id = math.abs(math.floor(userId))
+	-- Fold before multiplying so doubles stay exact (< 2^53) even for a 17-digit userId.
+	local mixed = (id % OWNER_HASH_MODULUS) * 7919 + 17
+	mixed = (mixed % OWNER_HASH_SPACE) * 31 + 7
+	mixed = mixed % OWNER_HASH_SPACE
+	return mixed % #OWNER_COLORS + 1
+end
+
+--- A player's ownership colour (block outlines on his blocks). Stable across servers/sessions.
+function CityLogic.ownerColor(userId: number): Rgb
+	return OWNER_COLORS[CityLogic.ownerColorIndex(userId)]
+end
+
+--- "#RRGGBB" of a player's ownership colour — for the map legend and diagnostics.
+function CityLogic.ownerColorHex(userId: number): string
+	local rgb = CityLogic.ownerColor(userId)
+	return string.format("#%02X%02X%02X", rgb.r, rgb.g, rgb.b)
+end
+
+--- Number of ownership colours in the palette (8).
+function CityLogic.ownerColorCount(): number
+	return #OWNER_COLORS
+end
+
+--- Block id of a slab id ("B11:S23" -> "B11"), or nil for a malformed id.
+function CityLogic.blockOfSlab(slab: string): string?
+	local row, col = CityLogic.parseSlabId(slab)
+	if row == nil or col == nil then
+		return nil
+	end
+	return CityLogic.blockId(row, col)
+end
+
+--- Dominant owner per block: the userId holding the MOST slabs of that block. Ties go to the
+--- lowest userId, so the tint never flickers between two equal owners. Blocks with no owned slab
+--- are absent (they wear their district tint). Pure: the caller supplies the ownership map.
+function CityLogic.blockOwners(owners: SlabOwners): { [string]: number }
+	local tallies: { [string]: { [number]: number } } = {}
+	for slabId, userId in owners do
+		local block = CityLogic.blockOfSlab(slabId)
+		if block ~= nil then
+			local tally = tallies[block]
+			if tally == nil then
+				tally = {}
+				tallies[block] = tally
+			end
+			tally[userId] = (tally[userId] or 0) + 1
+		end
+	end
+
+	local result: { [string]: number } = {}
+	for block, tally in tallies do
+		local bestId: number? = nil
+		local bestCount = 0
+		for userId, count in tally do
+			local incumbent = bestId
+			if
+				incumbent == nil
+				or count > bestCount
+				or (count == bestCount and userId < incumbent)
+			then
+				bestId = userId
+				bestCount = count
+			end
+		end
+		local winner = bestId
+		if winner ~= nil then
+			result[block] = winner
+		end
+	end
+	return result
+end
+
+--- userId owning the most slabs of one block, or nil while the block has no owned slab.
+function CityLogic.blockOwner(block: string, owners: SlabOwners): number?
+	local byBlock = CityLogic.blockOwners(owners)
+	return byBlock[block]
 end
 
 --- Block id: "B<row><col>", e.g. row 1 col 3 -> "B13".
@@ -295,6 +644,12 @@ local function validate(): ()
 		end
 		if DISTRICTS[id] == nil then
 			error(`CityLogic: district "{id}" has no data row`)
+		end
+		if DISTRICT_THEMES[id] == nil then
+			error(`CityLogic: district "{id}" has no theme row`)
+		end
+		if DISTRICT_KERBS[id] == nil then
+			error(`CityLogic: district "{id}" has no kerb row`)
 		end
 	end
 	for id in counts do

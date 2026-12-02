@@ -5,7 +5,8 @@
 --
 -- Every function takes `unixSeconds` as an argument and NEVER reads the clock itself: the caller
 -- supplies `os.time()` in production and a fixture in tests. That is what makes the daily
--- settlement, the offline catch-up replay and the trading windows deterministic and testable.
+-- settlement, the offline catch-up replay, the trading windows and the LTY-25 day/night cycle
+-- deterministic and testable.
 --
 -- Settlement grid: ANCHOR is one settlement instant, so every `ANCHOR + k * 86400` (integer k,
 -- negative included) is a settlement instant too. The grid is anchored on a fixed epoch second
@@ -25,11 +26,28 @@ local ANCHOR = 1796191200
 local DAY_WINDOW: { number } = { 9, 17 }
 local NIGHT_WINDOW: { number } = { 18, 24 }
 
+-- Sun anchors in UTC hours (LTY-25). The settlement clock and the sun deliberately share one
+-- clock: the city opens at 09:00, lights up at 18:00, and the sun stands highest at 12:00
+-- (that is why `sunClockTimeAt` is the identity mapping).
+local SUNRISE_HOUR = 6
+local NOON_HOUR = 12
+local SUNSET_HOUR = 18
+-- Where the low sun paints the streets gold: 08:00 on the way up and 17:00 on the way down.
+local MORNING_GOLDEN_HOUR = 8
+local MORNING_GOLDEN_SPAN = 2 -- warmth runs 06:00 -> 10:00
+local EVENING_GOLDEN_HOUR = 17
+local EVENING_GOLDEN_SPAN = 1.5 -- warmth runs 15:30 -> 18:30
+-- The sky starts losing the sun here; by SUNSET_HOUR it is fully dark.
+local DUSK_START_HOUR = 16
+
 ClockLogic.SETTLEMENT_HOUR = SETTLEMENT_HOUR
 ClockLogic.DAY_SECONDS = DAY_SECONDS
 ClockLogic.ANCHOR = ANCHOR
 ClockLogic.DAY_WINDOW = DAY_WINDOW
 ClockLogic.NIGHT_WINDOW = NIGHT_WINDOW
+ClockLogic.SUNRISE_HOUR = SUNRISE_HOUR
+ClockLogic.NOON_HOUR = NOON_HOUR
+ClockLogic.SUNSET_HOUR = SUNSET_HOUR
 
 --- Index of the game day `unixSeconds` falls in, counted from ANCHOR.
 --- Negative before ANCHOR (floor division, so it stays consistent either side of the anchor).
@@ -95,6 +113,86 @@ function ClockLogic.settlementsBetween(fromExclusive: number, toInclusive: numbe
 	-- floor(from) + 1 <= k <= floor(to): a plain difference of the two day indices.
 	local span = ClockLogic.dayIndexAt(toInclusive) - ClockLogic.dayIndexAt(fromExclusive)
 	return math.max(0, span)
+end
+
+-- ---------------------------------------------------------------------------------------------
+-- Sun / light mapping (LTY-25). LightingSystem turns these numbers into Roblox Lighting
+-- properties; keeping the math here is what makes the day/night cycle headless-testable.
+-- ---------------------------------------------------------------------------------------------
+
+--- Classic smoothstep: 0 at (or below) `edge0`, 1 at (or above) `edge1`, S-curved in between.
+local function smoothstep(edge0: number, edge1: number, x: number): number
+	if x <= edge0 then
+		return 0
+	end
+	if x >= edge1 then
+		return 1
+	end
+	local t = (x - edge0) / (edge1 - edge0)
+	return t * t * (3 - 2 * t)
+end
+
+--- 0 at both edges of the window, 1 exactly at `peak`, S-curved either side.
+local function goldenHump(hour: number, peak: number, span: number): number
+	local from = peak - span
+	local to = peak + span
+	if hour <= from or hour >= to then
+		return 0
+	end
+	if hour <= peak then
+		return smoothstep(from, peak, hour)
+	end
+	return 1 - smoothstep(peak, to, hour)
+end
+
+--- The Roblox `Lighting.ClockTime` that belongs to a settlement instant, in [0, 24).
+-- Identity with the UTC hour: ClockTime 12 is solar noon at 12:00 UTC, 6.0 sunrise, 18.0 sunset,
+-- so the money clock (opens 09:00, lights up 18:00) and the sun always agree. Continuous, so a
+-- client that reads it every frame never sees the sky pop.
+function ClockLogic.sunClockTimeAt(unixSeconds: number): number
+	return ClockLogic.utcHourAt(unixSeconds)
+end
+
+--- Coarse sky bucket at that instant, for HUD icons and signage decisions:
+-- "night" (18:00-06:00, city lit), "dawn" (06:00-09:00), "day" (09:00-17:00) and "golden"
+-- (17:00-18:00, the trading handover and the warmest light of the day).
+-- This is a SKY bucket, not a trading phase: `phaseAt` still reports "closed" for 17:00-18:00.
+function ClockLogic.lightBucketAt(unixSeconds: number): string
+	local hour = ClockLogic.utcHourAt(unixSeconds)
+	if hour >= SUNSET_HOUR or hour < SUNRISE_HOUR then
+		return "night"
+	elseif hour < DAY_WINDOW[1] then
+		return "dawn"
+	elseif hour < DAY_WINDOW[2] then
+		return "day"
+	end
+	return "golden"
+end
+
+--- How dark the sky is, 0 (full day) .. 1 (full night), continuous everywhere.
+-- Night is the WHOLE dark window 18:00-06:00, so lamps and window glow do not switch off at
+-- midnight just because the books say every business is closed.
+-- Dawn fades 1 -> 0 over 06:00-09:00, dusk rises 0 -> 1 over 16:00-18:00.
+function ClockLogic.darknessAt(unixSeconds: number): number
+	local hour = ClockLogic.utcHourAt(unixSeconds)
+	if hour < SUNRISE_HOUR or hour >= SUNSET_HOUR then
+		return 1
+	elseif hour < DAY_WINDOW[1] then
+		return 1 - smoothstep(SUNRISE_HOUR, DAY_WINDOW[1], hour)
+	elseif hour < DUSK_START_HOUR then
+		return 0
+	end
+	return smoothstep(DUSK_START_HOUR, SUNSET_HOUR, hour)
+end
+
+--- How "golden" the light is, 0 (neutral) .. 1 (peak amber), continuous everywhere.
+-- Peaks at 08:00 and 17:00 and decays to 0 by 10:00 / 18:30: this is the warm tint LightingSystem
+-- blends into Ambient / OutdoorAmbient / FogColor.
+function ClockLogic.warmthAt(unixSeconds: number): number
+	local hour = ClockLogic.utcHourAt(unixSeconds)
+	local morning = goldenHump(hour, MORNING_GOLDEN_HOUR, MORNING_GOLDEN_SPAN)
+	local evening = goldenHump(hour, EVENING_GOLDEN_HOUR, EVENING_GOLDEN_SPAN)
+	return math.max(morning, evening)
 end
 
 --- Countdown text in "Hh Mm" form ("2h 39m"); negative input clamps to "0h 0m".
