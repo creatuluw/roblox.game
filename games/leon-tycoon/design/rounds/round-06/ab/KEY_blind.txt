@@ -1,0 +1,4 @@
+pair1: X=ours Y=MTref (ours=after-aerial.jpg, ref=mt_12_nexusmods_full.png)
+pair2: X=MTref Y=ours (ours=after-street-avenue.jpg, ref=mt_05_epimg_1.jpg)
+pair3: X=MTref Y=ours (ours=after-night-22h-street.jpg, ref=mt_03_myabandonware_7.jpg)
+pair4: X=MTref Y=ours (ours=after-business-row.jpg, ref=mt_08_oldgames_7.jpg)

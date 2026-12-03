@@ -1,0 +1,128 @@
+ROUND-06 QA TRANSCRIPT (all drives live this playtest; QA via ReplicatedStorage.Remotes.QACommand:InvokeServer;
+real remotes fired from the client where noted; every result observed live)
+
+--- sync gate ---
+canary "[sync] code state round-07-2026-12-02" + handler coverage 32/32 (0 missing, 0 orphaned).
+Direct Source probe: LightingSystem GOLDEN_TINT_STRENGTH = 0 (round-06 rubric); WorldGenPlan contains
+CanalBoat (round-06-only). Worker push was 56/56 hash-verified (per handoff); spot-verified by critic.
+
+--- (a) LOSS-DAY CHAIN (regression, re-verified end to end) ---
+State.dump -> {permits 1, cash 500, businesses 0, day 0}
+Slab.grant B21 -> B21:S11 (Old Town); Cash.grant 60000; Business.place Grocer B21 -> cost 1000, cash 59000
+Settlement day 0 @ suggested $6 -> totalNet +72.761 (r-05: identical +72.761 — determinism holds;
+  fixture +77 at neutral quirks; charm 0.968/-3.2%, upkeep 0.973/-2.7%)
+Real BusinessConfigRequest("B21:S11","priceMult",1.5) -> price $9 max (reply ok=true)
+Days 4/5/6 at max price -> totalNet -38.068 EACH (fixture -38.5, -1.1% quirk; revenue 464.64 -> 130.68
+  units collapse live); day 6 report declining=1 (entered declining after 3 loss days)
+Digest lines: streakOk=false x3, streak stays 0 = reset (ADR-007)
+CHAIN REOPEN CHECK: Grocer had 4 profitable days (0-3) BEFORE the losses, so permit slot 2 had already
+  unlocked (streak 3/3 at day 2) — placing Bakery on B11 as business #2 is therefore LEGAL with
+  permits=2; the r-05 "chain" refusal fired only because permits was still 1 back then. NOT A REGRESSION.
+CHAIN CLOSED CHECK (the real gate): slot-3 placement after the streak reset -> Slab.grant B12 ok,
+  Business.place Bakery B12 -> REFUSED "placement refused: chain" (empire depth gate reads the reset). VERIFIED.
+Permits.set {value=4/5/6} -> QA override opens slots (bak2/bak3/bak4 placed after override — bypass disclosed).
+
+--- (b) BAKERY +100 FIXTURE (regression) ---
+Bakery B11:S11 placed (cost 800). Settlement day 7: Bakery net +111.47 (charm +2.8%, upkeep -2.3%),
+  Grocer declining -42.99. Same as r-05: the exact +100 holds only under neutral quirks (Lune spec pins it).
+
+--- (c) STREAK CHIPS (B8, the round-6 headline fix) — client HUD read after settlements + rejoin ---
+Chip1: Glyph='X' Text='Grocer' Detail='streak 0, last -$52.83'   (X only after REAL loss days)
+Chip2: Glyph='OK' Text='Bakery' Detail='streak 2, last +$111.47' (OK after >=1 profitable day)
+Chip3/4/5 (fresh bakeries): Glyph='-' Detail='not settled yet'   (streak-0 = NEUTRAL dash, not X)
+Payload: values match the server digest exactly (last -$52.83 = Grocer day-8 declining line;
+  +$111.47 = Bakery day-7 line) -> streaks arrive via CitySync (server truth), not client guesses.
+Later HUD read: 'Grocer · streak 0 · −$62.68', 'Bakery · streak 4 · +$146.64' (streak climbs with days),
+  three more bakery chips with their own nets, 'Bakery · not settled yet'. ASCII glyphs render as
+  letters — vision audit: "letter glyphs, no boxes/tofu".
+Manage panel capture line: "streak 0 -" (neutral dash in the manage header too).
+
+--- (d) Permits.walk guard (regression) ---
+-> ok=false: "Permits.walk wipes your profile - pass confirm=true (you own 4 slab(s), 2 business(es)
+  right now)" — exact guard text; live profile NOT wiped.
+
+--- (e) QA.hardening {} ---
+{validators 11 checked / 11 refused; burst 60 calls -> 6 allowed, sliding 60s window;
+ limiter 32/120 sliding window - 88 free; 6 remote guards, 0 failures / 0 suppressed} — VERIFIED.
+
+--- (f) Auctions (regression) ---
+Auction.start {B31, floor=1000} -> auction A1 opened force, list 3000; the 1000 floor correctly refused
+  ("bid 1000 is below the minimum next bid 3000") with the auction still opened.
+Auction.bid {A1, 3000} -> ESCROW: cashBefore 58445.32 -> cashAfter 55445.32, held=3000, single charge.
+Auction.settle {A1} -> B31 leased to creatuluw77 for 3000 (R8 rent flows to the landlord); sync updated.
+
+--- (g) Map.counts {} (the "1 business vs 2" header bug) ---
+[QA] Map.counts registry - 48 blocks, 4 owned (4 yours, 0 rivals), 40 for sale, 4 park, 2 businesses
+[QA] Map.counts header   - "48 blocks · 40 for sale · 4 yours · 2 businesses"
+[QA] Map.counts synced   - identical, match=true, drift={}
+NO 'MISMATCH' line. Header was rendered from the same CitySync payload (v14) as the registry.
+Map.open B11 -> capture-ready print; client map opens and prints its rendered header.
+
+--- (h) Manage.open {} + Input.fire ---
+Manage.open {B21:S11} -> ManageOpen fired (ProximityPrompt's own path); capture-ready:
+  card 560x780 px at (535,73), "Grocer" / "B21:S11 / trades day / streak 0 -", price x1.50 (+50%),
+  staff 3, quality 1, manager false, stock auto true.
+Input.fire {action=back} -> handled=true, panel closes (verified client-side: ManageScrim.Visible=false).
+
+--- (i) Offline.rejoin {hours=14} (fresh this round) ---
+"disconnects at day 7 (city day 7, 14h away)"; clock offset 604921s -> 655321s; catch-up replay
+with PER-DAY digest lines printed:
+  day 2: 1 line net 72 | day 3: net 72 | day 4: -39 | day 5: -39 | day 6: -39 |
+  day 7: 2 lines net 68 | day 8: 2 lines net 58
+digest total: 9 settlement line(s) over 7 day(s), net 158.435, cash 55503.957. Deterministic replay
+of the same arithmetic the live settlements produced (ADR-002).
+
+--- (j) Campaign.drive (fresh) ---
+Campaign on B11:S11 (2 stars): cost 200, demand x1.25, 86400s left (cash 55503.957 -> 55303.957).
+Second drive -> REFUSED "campaign refused: active" (guard printed by BusinessSystem). VERIFIED.
+
+--- (k) Upgrade.drive (fresh) ---
+Tier 1 (1000, x0.90) -> tier 2 (5000, x0.80) -> tier 3 (20000, x0.70); tier-3 cap probe ->
+  ok=false reason=cap, cash 29303.957 -> 29303.957 UNCHANGED on refusal. VERIFIED.
+
+--- (l) 3 bakeries identity (economics) ---
+Per-line digest (day 9/10 identical = deterministic):
+  B11:S11 Bakery net 146.642 charm 1.028 upkeep 0.977
+  B12:S11 Bakery net  96.220 charm 1.003 upkeep 1.027
+  B13:S11 Bakery net 117.250 charm 1.045 upkeep 0.970
+  B14:S11 Bakery net 104.180 charm 1.001 upkeep 0.977
+  (B11 at tier-3 supplier x0.70 costs; all four charm/upkeep pairs distinct — zero vanilla twins)
+
+--- (m) Crosswalk / road-paint probe (server truth) ---
+CollectionService RoadMarking: 626 parts. Colors: cream 242,232,213 x408, brass 217,164,65 x218.
+Violet count: 0. Crosswalk bug fix live in the tree.
+
+--- (n) Tint probes (server truth) ---
+Slab bodies keep district themes (brick 181,72,47 sat 0.74 — body is NOT the tint surface).
+OwnerCarpet: 192 parts. Unowned-family carpets measure sat 0.10-0.29 (<=0.35 held).
+Owner carpet maxSat 0.657 (198,68,146) vs raw 0.735 — CityLogic.ownerWorldTint(raw) blends
+  0.65*raw+0.35*pastel -> 201,74,143 (sat 0.632) for raw 226,60,150. Harmonized but NOT pastel-strong.
+
+--- (o) Motion proof (client actor sampling, 2.5s apart) ---
+peds 345/345 moved >0.5 studs (340 fast), cars 126/126 moved >2 studs. Life is real motion, not idle.
+
+--- (p) Night lamps (22:00) ---
+PlazaLamp tagged=10: 10/10 PointLights Enabled, 10/10 globes Neon at 22h. Window parts 2314,
+  Neon (emissive) windows: 21. Lamps flip ON; emissive-window layer thin.
+
+--- (q) FTUE walkthrough (M3 wave, bonus evidence) ---
+Boot: starter slab B23:S77 reserved free (119 studs from plaza spawn), steps greet -> walk -> place.
+Starter placement FIRST REFUSED "refused:chain" (the ADR-006 gate reads the reset streak even for the
+  free starter card — design conflict worth a decision note), accepted after Permits.set 6.
+"starter Bakery placed FREE on B23:S77, cash 27912 (+200 bonus)". Levers: server reads ITS OWN record —
+  price = priceMult == 1.0 exactly, staff = staff >= staffTarget(slots), stock = stockAuto == true.
+  Gotcha found: starter record staffs 0 (starterStaff), and "hire 2" refuses on partial slots, so the
+  lever only closes via hire 1 (+1 to 2/2) — the coach card gives no hint; ledger ack refused until then.
+  After 40s pacing floor + all three levers: "ledger acknowledged - flags.tutorialDone persisted".
+
+--- (r) Capture hygiene (critic confession) ---
+Pass 1 was POISONED: the map modal was open from Map.counts onward and the FTUE coach card was up in
+  4/5 street shots; also my prep script overwrote shots/after-aerial.jpg with an MT ref (caught by
+  md5 collision check). ALL 12 captures were re-taken (v3) with: map closed, manage closed,
+  coach/arrow hidden client-side AFTER the tutorial was legitimately completed via the real lever path.
+Final md5 sweep: no shot matches any reference file.
+
+--- (s) Console hygiene ---
+Zero OnClientEvent warnings over 60s+; zero CosmeticsPanel boot-crash lines (fix verified); zero script
+errors all session. Recurring noise: StudioAccessToApisNotAllowed 403 spam (CityStore flush, DataStore
+disabled in Studio — expected). One [perf] fps=6 dip during a restage; steady 52-61 otherwise.

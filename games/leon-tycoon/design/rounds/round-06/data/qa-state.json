@@ -1,0 +1,53 @@
+{
+  "round": "round-06",
+  "date": "2026-12-03",
+  "playtest": "fresh restart; sync verified via direct Source probe (GOLDEN_TINT_STRENGTH=0, CanalBoat present) + canary round-07-2026-12-02 + coverage 32/32",
+  "state_after_drives": {
+    "permits": 6,
+    "cash": 27912,
+    "businesses": 6,
+    "day": 11,
+    "owned_blocks": ["B11", "B12", "B13", "B14", "B21", "B31(leased)"],
+    "starter_slab": "B23:S77 (FTUE free Bakery)"
+  },
+  "loss_day_chain": {
+    "day0_suggested_net": 72.761,
+    "day0_fixture": 77,
+    "quirk_note": "charm 0.968/-3.2%, upkeep 0.973/-2.7% — identical values to round-05 (deterministic)",
+    "max_price_days": [-38.068, -38.068, -38.068],
+    "fixture": -38.5,
+    "declining_entered": "day 6 report declining=1",
+    "streak": "reset (streakOk=false x3, streak 0)",
+    "chain_gate": "slot-3 placement after reset -> 'placement refused: chain' VERIFIED; slot-2 was legal pre-reset (permits 2 unlocked at day 2)"
+  },
+  "bakery_fixture": { "B11_net": 111.47, "fixture_neutral_quirks": 100, "note": "quirk-shifted +11.5%, same as r-05" },
+  "streak_chips": {
+    "glyphs": "ASCII OK / X / - (PlayerGui Glyph fields; vision: letter rendering, no tofu)",
+    "payload": "CitySync streaks; chip values match server digest exactly",
+    "states": { "after_real_losses": "X Grocer streak 0 last -$52.83", "profitable": "OK Bakery streak 2 last +$111.47", "fresh": "- Bakery not settled yet" }
+  },
+  "hardening": { "validators": "11/11 refused", "burst": "60->6 allowed", "guards": "6 guards, 0 failures", "coverage": "32/32" },
+  "permits_walk_guard": "refused without confirm; exact text; profile intact",
+  "auctions": { "floor_refusal": "1000 < min 3000 correct", "escrow": "58445.32->55445.32 held 3000 single charge", "settle": "B31 leased, landlord=bidder, R8 rent" },
+  "map_counts": { "registry": "48 blocks, 4 owned, 40 for sale, 4 park, 2 businesses", "header": "48 blocks · 40 for sale · 4 yours · 2 businesses", "match": true, "drift": {}, "mismatch_lines": 0 },
+  "manage_open": { "capture_line": "card 560x780 at (535,73) 'Grocer' 'streak 0 -' price x1.50 staff 3", "back_closes": true },
+  "offline_rejoin_14h": { "per_day_digest": ["day2 net 72", "day3 net 72", "day4 net -39", "day5 net -39", "day6 net -39", "day7 net 68", "day8 net 58"], "total": "9 lines / 7 days / net 158.435", "cash_after": 55503.957 },
+  "campaign_drive": { "multiplier": 1.25, "cost": 200, "refuse_when_active": "campaign refused: active VERIFIED" },
+  "upgrade_drive": { "tiers_bought": 3, "tier3_cap_refusal": "reason=cap, cash unchanged 29303.957" },
+  "identity_economics": {
+    "bakeries": {
+      "B11:S11": { "net": 146.642, "charm": 1.028, "upkeep": 0.977 },
+      "B12:S11": { "net": 96.22, "charm": 1.003, "upkeep": 1.027 },
+      "B13:S11": { "net": 117.25, "charm": 1.045, "upkeep": 0.97 },
+      "B14:S11": { "net": 104.18, "charm": 1.001, "upkeep": 0.977 }
+    },
+    "note": "all distinct; B11 boosted by tier-3 supplier x0.70"
+  },
+  "roadpaint": { "tagged": 626, "cream_242_232_213": 408, "brass_217_164_65": 218, "violet": 0 },
+  "tints": { "unowned_carpets_sat_max": 0.29, "cap": 0.35, "owner_carpet_max_sat": 0.657, "raw_owner_sat": 0.735, "ownerWorldTint_probe": "226,60,150 -> 201,74,143 (sat 0.632)" },
+  "motion_proof": { "window_s": 2.5, "peds_moved": "345/345 (>0.5, 340 fast)", "cars_moved": "126/126 (>2)" },
+  "night": { "plaza_lamps_on": "10/10 PointLights + Neon globes at 22h", "window_parts": 2314, "neon_windows": 21 },
+  "console": { "onclientevent_warnings": 0, "cosmetics_panel_crash": 0, "script_errors": 0, "asset_error": "203785492 x3 STILL unnamed" },
+  "capture_hygiene": "12/12 re-captured (v3) with map/manage closed + FTUE coach hidden after real completion; md5 sweep: no shot equals any ref",
+  "ftue": { "walkthrough": "greet->walk->place->levers->ledger->done COMPLETED live", "found_bugs": ["starter placement gated by ADR-006 chain (design conflict)", "coach card has no lever hint; hire must be +1 exactly (partial-slot hire refuses)"] }
+}

@@ -1,0 +1,106 @@
+{
+  "round": "round-06",
+  "date": "2026-12-03",
+  "method": "1-10 vs features.json acceptance + overall quality; ACCEPT = >=9/10 AND >=90% fidelity where a ref applies; stingy bar. Rubric change honored: lighting judged as NORMAL MT-style daylight + normal Roblox night (golden-warmth demand RETIRED, not scored).",
+  "blind_ab": {
+    "pairs": [
+      { "pair": 1, "ours": "after-aerial.jpg", "ref": "mt_12_nexusmods_full.png", "ours_total": 31, "ref_total": 27, "winner": "OURS" },
+      { "pair": 2, "ours": "after-street-avenue.jpg", "ref": "mt_05_epimg_1.jpg", "ours_total": 31, "ref_total": 26, "winner": "OURS" },
+      { "pair": 3, "ours": "after-night-22h-street.jpg", "ref": "mt_03_myabandonware_7.jpg", "ours_total": 28, "ref_total": 32, "winner": "REF" },
+      { "pair": 4, "ours": "after-business-row.jpg", "ref": "mt_08_oldgames_7.jpg", "ours_total": 33, "ref_total": 26, "winner": "OURS" }
+    ],
+    "note": "refs are 640x480-800x600-era pixelated screenshots; wins there are necessary but not sufficient — the rubric scores also weigh against MT's craft, not just the blind totals",
+    "key": "ab/KEY_blind.txt"
+  },
+  "pieces": [
+    { "id": "A1", "piece": "worldgen aerial composition", "was_round05": 7, "score": 6, "verdict": "REJECT",
+      "gaps_ranked": [
+        "HORIZON RING STILL NOT VISIBLE (4th consecutive round): day AND night aerial show a dead-flat horizon at every frame edge. Root cause found: WorldGenPlan tuned the ring span for a 1366x728 capture (aspect 1.876, halfHFOV 52.72deg) but the actual viewport capture is 1690x1080 (aspect 1.565, halfHFOV ~45.7deg) — the 115..345deg span does not fit the real frustum. FIX: recompute the span for the real capture aspect (or force the capture resolution) and re-judge.",
+        "canal boats (3, 8 parts) and rail consist are IN THE TREE but invisible from the judged aerial pose — verify their world placement actually intersects the frustum at (636,420,508)->(336,0,208); move them into frame or scale up their silhouettes.",
+        "aerial life reads 0 (no cars/peds visible from height) — the ADR-009 aerial life story is only boats/train, and those are invisible, so the aerial looks dead."
+      ] },
+    { "id": "A2", "piece": "ambience kit facades/signage", "was_round05": 5, "score": 5, "verdict": "REJECT",
+      "evidence": "transcribable painted text per pose: avenue 1 (road CANAL STREET), business-row 0, bakery-corner 0, plaza 1 (PLAZA MAYOR), golden 1 (road paint). ZERO legible fascia text at the judged street poses. Awnings present (business-row ~5, bakery-corner ~2, plaza ~2, avenue 0-2). 2-band walls 1-4 per pose. Fascia 'Bakery' IS legible only on the close after-3bakeries pose.",
+      "gaps_ranked": [
+        "fascia text is sub-legible at 15-25 studs at 1690x1080 (BIGGER than the demanded 1366x728): the >=3-transcribable-signs-per-pose demand fails everywhere for the 2nd round on this exact demand. FIX: raise fascia ink to high-contrast cream-on-brick with a bolder font face, and/or grow the text plate height beyond 1.2 studs for street-facing signs; validate at 20 studs.",
+        "avenue pose shows 0-2 awnings (restored elsewhere) — the park-ring avenue block row lacks the awning layer.",
+        "2-band walls present but sparse (1-4/pose); most facades still read single-tone — feeds the user's monotony complaint."
+      ] },
+    { "id": "A3", "piece": "lighting (NEW RUBRIC: normal daylight + normal night)", "was_round05": 5, "score": 7, "verdict": "REJECT",
+      "evidence": "GOLDEN_TINT_STRENGTH=0 verified live. Noon reads clean bright Roblox daylight, no weird tinting; 17h reads as normal dusk (graded, pleasant); shadows standard. Night: 10/10 plaza lamps ON with glow pools, night street readable, no invalid daylight, clustering near lamps. Blind pair3 LOST to the MT ref (life=2, sparse).",
+      "gaps_ranked": [
+        "night window emission is starved: only 21 Neon windows among 2314 window parts globally (~5 buildings lit on the night street, ~15 from aerial). FIX: widen the emissive-window set (street-level commercial rows first) so a 22h street shows 10+ lit windows.",
+        "night aerial reads 'daytime with brightness turned down' — lit lamps do not aggregate into a city-wide glow from height. FIX: add the lamp/point-light clusters' effect at distance (e.g. emissive lamp globes visible from aerial + a low warm ambient floor at night).",
+        "golden-17h dusk grade costs legibility for nothing gained (traffic thins, fascias vanish) — consider dialing the 17h grade strength down."
+      ] },
+    { "id": "A4", "piece": "districts + ownership tints", "was_round05": 8, "score": 8, "verdict": "REJECT",
+      "evidence": "VIOLET CROSSWALK BUG DEAD (verified twice: 0 violet of 626 RoadMarking parts; cream/white reads in all 5 street poses). Unowned carpets sat 0.10-0.29 (<=0.35 held). Owner magenta harmonized 0.735 -> 0.657 max (ownerWorldTint 35% pastel blend live, probed). Map tiles colored per district; no garish strips flagged by the blind judges this round.",
+      "gaps_ranked": [
+        "owner harmony is mild: 0.735->0.657 still reads saturated where carpets meet cream kerbs; the 35% pastel target was 'harmonized', the pixels sit between. If the user still finds magenta loud, push the world blend to 0.5.",
+        "owned vs unowned distinction in world is carried almost entirely by the carpet color — the kerb band stays district-colored on owned blocks too, so ownership reads weakly at street level."
+      ] },
+    { "id": "A5", "piece": "city life restage + density", "was_round05": 6, "score": 7, "verdict": "REJECT",
+      "evidence": "MOTION PROVEN: 345/345 peds + 126/126 cars moved in a 2.5s window. Day street poses: avenue ~10p/5c, business-row 3-6p/4-5c, bakery-corner 1-3p/4-5c, plaza 5-8p/0-1c. Boot beats: business-row 8.1-9.2p, old-town 11.1-11.6p (>=6 target met server-side).",
+      "gaps_ranked": [
+        "NIGHT is near-deserted in pixels: night street 2-3 peds, 0-2 cars; clustering only anecdotal despite the server-side clustering ring — the night density beats (surviving ~30% crowd under lit windows) do not reach the judged pose. FIX: raise the night base on the two framed lit rings and sample the beats at the pose.",
+        "aerial life 0: with boats/train invisible (A1), the aerial has NO life story at all.",
+        "bakery-corner pose 1-3 peds is below the >=6 bar for a street pose."
+      ] },
+    { "id": "C18", "piece": "QA surface + coverage", "was_round05": 8, "score": 9, "verdict": "ACCEPT",
+      "evidence": "coverage 32/32 (0 missing/0 orphaned) live; all five new drives (Map.counts/Manage.open/Offline.rejoin/Campaign.drive/Upgrade.drive) ran and printed capture-ready/evidence lines; hardening 11/11 + burst + 6 guards 0 failures." },
+    { "id": "A7", "piece": "plaza", "was_round05": 7, "score": 8, "verdict": "REJECT",
+      "evidence": "plaza pose: 5-8 peds, 0-1 cars (fine for a plaza), brass 'PLAZA MAYOR' plate letter-legible (best built sign in the set), cream crosswalks, no garish tints.",
+      "gaps_ranked": [
+        "plaza ring facades still say nothing (fascia legibility, same A2 root cause).",
+        "pedestrian count thin for the city's showcase square (~5-8 vs the MT ref plazas' crowds)."
+      ] },
+    { "id": "B8", "piece": "streak chips (subsystem of HUD)", "was_round05": 7, "score": 9, "verdict": "ACCEPT",
+      "evidence": "glyphs ASCII OK/X/- render as letters (no tofu); payload from CitySync server truth (chip values == digest values exactly); three-state semantics correct: X only after real loss days, OK after >=1 profitable day, '-' neutral for fresh (streak-0). Streak climbs live (streak 4 after 4 profitable days)." },
+    { "id": "C17", "piece": "LifeView/HUD overall", "was_round05": 7, "score": 8, "verdict": "REJECT",
+      "evidence": "chips (B8) accepted; cash/timer legible; hud layout 1631x1042, touch 3/3 >=56px; LifeView drains 153 actors, motion proven; PerfGuard world-parts audit line present (19903/83376 vs budget 61152 — NOTE: world parts 19903 > budget 61152? no: 19903 parts vs budget 61152 instances — under); fps 52-61 with one fps=6 dip during a restage.",
+      "gaps_ranked": [
+        "Cosmetics panel + settings panel pixels unverified this round (boot ready only) — no capture.",
+        "the fps=6 single-tick dip during clock restage needs a look (one sample, not a trend)."
+      ] },
+    { "id": "B10", "piece": "manage panel", "was_round05": 5, "score": 7, "verdict": "REJECT",
+      "evidence": "Manage.open fires the real path; panel opens with correct contents (Grocer / streak 0 - / price x1.50 / staff 3); Input.fire back closes; capture-ready line prints card geometry.",
+      "gaps_ranked": [
+        "panel pixels not deeply audited (no clipping/overlap pass this round; the r-04 clipping fix remains unverified in pixels).",
+        "panel shows 'streak 0 -' with no lastNet — the chips carry the net but the manage header could show the same server truth."
+      ] },
+    { "id": "B9", "piece": "city map", "was_round05": 5, "score": 9, "verdict": "ACCEPT",
+      "evidence": "Map.counts match=true drift={} (registry==synced==header; no MISMATCH); map OPEN capture: header 'City Map', district-colored tiles (pink/yellow/green/purple/red/gray), detail card verbatim 'B11 - OldTown / 2 stars / $1,500 per slab / Owned by you / 1 business / 1/49 plots'; no clipping/overlap; touch 59/59 >=56px." },
+    { "id": "B11", "piece": "camera/input", "was_round05": 7, "score": 7, "verdict": "REJECT",
+      "evidence": "all camera poses reproduce; Input.fire paths work (map/manage/settings/back); keys printed; touch audits pass.",
+      "gaps_ranked": [
+        "CAPTURE-RESOLUTION CONTRACT BROKEN: worldgen ring math assumed 1366x728 (aspect 1.876) but screen_capture delivers 1690x1080 (aspect 1.565) — this is the A1 horizon failure's root. FIX: pin the capture resolution (Studio viewport capture at 1366x728) or parameterize the frustum math on the real aspect.",
+        "no QA hook for zoom/pitch caps (r-05 gap carried)."
+      ] },
+    { "id": "R9", "piece": "permits + chain", "was_round05": 9, "score": 9, "verdict": "ACCEPT",
+      "evidence": "walk guard exact text + profile intact; chain gate verified CLOSED after reset ('placement refused: chain'); permit slot unlock via 3 profitable days observed live (streak 3/3 at day 2); QA override disclosed." },
+    { "id": "R8", "piece": "rent/auctions", "was_round05": 9, "score": 9, "verdict": "ACCEPT",
+      "evidence": "escrow single-charge verified; floor refusal correct; settle -> lease + landlord rent; sync lines correct." },
+    { "id": "C14", "piece": "offline catch-up", "was_round05": 8, "score": 9, "verdict": "ACCEPT",
+      "evidence": "Offline.rejoin {hours=14}: disconnect-at-day-7 line, clock jump, per-day digest lines day2..8, totals/cash correct, deterministic replay of the same arithmetic." },
+    { "id": "C15", "piece": "campaigns/upgrades", "was_round05": 8, "score": 9, "verdict": "ACCEPT",
+      "evidence": "campaign x1.25 + cost 200 + refuse-when-active; upgrade ladder 3 tiers with cost factors + tier-3 cap refusal with cash UNCHANGED." },
+    { "id": "C16", "piece": "leaderboards", "was_round05": 6, "score": 7, "verdict": "REJECT",
+      "gaps_ranked": [
+        "STUDIO PREVIEW in-memory boards still not captured in pixels this round (no wall/panel shot) — the footer denominator + banner fixes remain unverified.",
+        "OrderedDataStore path can't be exercised in Studio; needs a cloud test or an accepted Studio-preview judgment pass."
+      ] },
+    { "id": "D20", "piece": "advisor", "was_round05": 9, "score": 9, "verdict": "ACCEPT",
+      "evidence": "no regression signals; r-05 live evidence stands (advisor logic unchanged this round)." },
+    { "id": "C18b", "piece": "hardening (LTY-22)", "was_round05": 9, "score": 9, "verdict": "ACCEPT",
+      "evidence": "re-ran live: 11/11 validators refused, burst 60->6, sliding window honest, 6 guards 0 failures/0 suppressed." },
+    { "id": "D19", "piece": "identity (archetype + per-instance)", "was_round05": 6, "score": 8, "verdict": "REJECT",
+      "evidence": "ECONOMICS: 4 bakeries fully distinct (charm/upkeep lattices, nets 146.64/96.22/117.25/104.18, zero twins, deterministic across days). VISUAL: fascia label 'Bakery' legible at close range (after-3bakeries) — the r-04 'archetype label as default' demand finally shows.",
+      "gaps_ranked": [
+        "VISUAL distinctness FAILS: the 3-bakery row reads as identical clones (same brown roof, white walls, yellow awning, yellow fascia) — per-instance identity (marker/hue/height variation) does not reach the pixels. FIX: apply the per-instance seed to at least awning hue + marker glyph + fascia ink so two same-archetype neighbors differ at a glance.",
+        "no across-archetype comparison captured this round (only bakeries placed)."
+      ] },
+    { "id": "E1", "piece": "economics (fixtures/elasticity/determinism)", "was_round05": 9, "score": 9, "verdict": "ACCEPT",
+      "evidence": "suggested +72.761 (fixture +77 at neutral quirks), max x3 -38.068 (fixture -38.5), units collapse live, declining decay live, streak reset live, deterministic replay identical to r-05 values." }
+  ],
+  "summary": { "accept": 9, "reject": 11, "avg": 7.85, "was_round05_avg": 7.15 }
+}

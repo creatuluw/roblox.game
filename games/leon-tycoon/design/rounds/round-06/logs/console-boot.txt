@@ -1,0 +1,30 @@
+ROUND-06 BOOT CONSOLE (fresh playtest, 2026-12-03 ~06:00 local, Studio visible; full session console had zero OnClientEvent warnings / zero CosmeticsPanel errors / zero script errors over the whole 60+ min run, re-checked at end over a 60s window)
+
+[QA] handler coverage 32/32 commands (0 missing, 0 orphaned)          <-- round-06 surface live (round-05 was 26/26)
+[CityLife] 96 citizens, 54 cars, 3 buses (phase closed, 1079 B/tick)
+[CityLife] density avenue 17.8p/2.1c, business-row 9.2p/3.9c, old-town-lane 11.6p/6.3c   <-- round-06 pose beats (r-05: 1.3p/1.6p)
+[FTUESystem] ready (FtueSync / FtueRequest, starter slab reservation + teal beacon, free starter card + 200 signing bonus, three-lever walkthrough, ledger explainer, flags.tutorialDone)
+[CosmeticsSystem] ready - 7 items                                     <-- NO boot crash (fix verified)
+[server] LeonTycoon boot complete
+[sync] code state round-07-2026-12-02                                  <-- canary (label ahead; content = round-06/M3, hash-verified push)
+[Juice] ready (SettlementToast / SalePop / build-up, juice=on)
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type  (x3 - STILL unnamed consumer)
+[map] header "48 blocks · 44 for sale · 0 yours" (caller's cache - no CitySync yet)
+[LifeView] CityLife consumer draining batches - 153 actors, phase closed, serverVisuals true
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[perf] world parts=19903 instances=83376 budget=61152                  <-- PerfGuard audit line
+The current thread cannot read 'StreamingTargetRadius' (lacking capability PluginOrOpenCloud)  <-- PerfGuard probe limitation (Studio-only)
+[hud] layout 1631x1042 phone=false short=false manage=200x64 clock=196x100
+[input] hud touch targets: 3/3 at least 56 px
+[asset-scan] rbxassetid://203785492: no consumer in DataModel (25888 instance(s) checked across 13 root(s), 20 content properties)
+[LightingSystem] rig ready: Atmosphere.Density=0.35, Bloom=0.30/24, stars=3000
+[LightingSystem] rig instances: CityHaze (Atmosphere), CityBloom (BloomEffect), CitySky (Sky)
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[PlazaSystem] plaza ready - 151 props
+[LeaderboardSystem] OrderedDataStore unavailable (502...) - boards stay IN MEMORY this session, STUDIO PREVIEW
+[AuctionSystem] ready - 0 active auctions (R9)
+[SettlementSystem] ready - next settlement (day 1) in ...
+SYNC PROBE (critic, direct Source read via execute_luau): LightingSystem.luau line 74 =
+  "GOLDEN_TINT_STRENGTH = 0 -- user decision 2026-12-02: NO custom golden-hour grade"   <-- round-06 rubric live
+SYNC PROBE: "CanalBoat" present in live WorldGenPlan (round-06-only symbol)  <-- tree = round-06, not round-05
