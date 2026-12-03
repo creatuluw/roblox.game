@@ -521,12 +521,40 @@ local COMMANDS: { CommandSpec } = {
 	{
 		name = "Camera.spec",
 		summary = "Move the game camera to a named capture pose (Scriptable CFrame) and print the "
-			.. "viewport + resulting CFrame — the deterministic-capture contract.",
+			.. "capture contract: the LIVE viewport, the session's canonical viewport, any drift vs it, "
+			.. "and a stable pose@WxH#hash stamp (round-10: live-as-canonical).",
 		args = {
 			id("cameraPose", "pose", "one of: " .. table.concat(CAMERA_POSES, " | ")),
 		},
 		aliases = {},
 		example = 'Camera.spec { pose = "aerial" }',
+	},
+	{
+		name = "Camera.session",
+		summary = "Re-establish the capture session's canonical viewport from the LIVE window - call "
+			.. "it after resizing the Studio window so later captures stop reporting drift "
+			.. "(round-10: the live viewport is canonical, the 1690x1080 is only context).",
+		args = {},
+		aliases = {},
+		example = "Camera.session {}",
+	},
+	-- ── round-10: the honest instance bound and the reduction pass (E2) ──────────────────────────
+	{
+		name = "Perf.bound",
+		summary = "Print the instance bound DERIVATION from the server's own part count "
+			.. "(ceil5k(serverParts x measured multiplier)), publish "
+			.. 'workspace:GetAttribute("ServerPartCount") and the §13 verdict.',
+		args = {},
+		aliases = {},
+		example = "Perf.bound {}",
+	},
+	{
+		name = "Perf.trim",
+		summary = "Run the client reduction pass (duplicate fascia name tags, sign faces buried in a "
+			.. "wall, surplus GUIs on one face, blank plates) and print the instances saved.",
+		args = {},
+		aliases = {},
+		example = "Perf.trim {}",
 	},
 	{
 		name = "Auction.start",
@@ -1132,6 +1160,167 @@ function QACommandSet.assetScanBootStamp(): string
 		.. `Boot walk stopped; Asset.scan still walks on demand`
 end
 
+-- ── capture contract, ROUND-10 (B11) ────────────────────────────────────────────────────────────
+-- ROUND-09 CRITIC: "the capture contract assumes 1690x1080; the live window is 1413x865." Demanding a
+-- size the Studio window cannot be moved to turned every honest capture into a WARNING line, which is
+-- worse than useless: a warning that is always on is a warning nobody reads.
+--
+-- ROUND-10 adopts LIVE-AS-CANONICAL, and makes it a contract instead of a hope:
+--   * the FIRST `Camera.spec` of a session records the live viewport as that session's canonical size;
+--   * every later capture is compared against THAT, so a mid-session window resize (the thing that
+--     silently makes two frames incomparable) is named with both deltas;
+--   * the cross-round 1690x1080 reference is still printed, as context, and never as a failure —
+--     whether the keeper sizes the window is the keeper's call, not a per-capture warning;
+--   * every capture carries a STABLE STAMP (`pose@WxH#hash`) derived from the pose, the viewport and
+--     the CFrame. Two captures of the same pose in one session print the same stamp: determinism you
+--     can read off the log instead of re-measuring five seconds apart.
+
+export type CaptureViewport = { width: number, height: number }
+
+export type CapturePoint = { x: number, y: number, z: number }
+
+export type CaptureContract = {
+	-- The live reading this call measured.
+	width: number,
+	height: number,
+	-- The session's canonical size (this call's reading on the first call of a session).
+	canonicalWidth: number,
+	canonicalHeight: number,
+	-- "session" (a live reading established it), "none" before the first capture.
+	canonicalSource: string,
+	-- True on the very call that established the session's canonical size.
+	first: boolean,
+	-- The live reading differs from the session's canonical size: this frame is NOT blind-comparable
+	-- with the session's earlier frames.
+	drifted: boolean,
+	dx: number,
+	dy: number,
+	-- True when the session canonical differs from the cross-round 1690x1080 reference.
+	referenceDiffers: boolean,
+	-- Stable `pose@WxH#hex` token; equal stamps mean equal framing inputs.
+	stamp: string,
+	line: string,
+}
+
+-- The one module-level piece of state in this file: the session's canonical capture size. Cleared by
+-- `resetCaptureSession` (a spec, or a session that wants to re-establish it).
+local sessionViewport: CaptureViewport? = nil
+
+--- Forget the session's canonical capture size (the next `Camera.spec` establishes it again).
+function QACommandSet.resetCaptureSession(): ()
+	sessionViewport = nil
+end
+
+--- The session's canonical capture size, or nil before the first capture.
+function QACommandSet.captureSessionViewport(): CaptureViewport?
+	local current = sessionViewport
+	if current == nil then
+		return nil
+	end
+	return { width = current.width, height = current.height }
+end
+
+--- FNV-1a over the framing inputs, 32-bit, 8 lowercase hex digits. Pure, deterministic across
+--- machines, and short enough for one log line: the same pose, viewport and CFrame always produce the
+--- same token, and any of the three changing produces a different one.
+function QACommandSet.captureFingerprint(
+	pose: string,
+	width: number,
+	height: number,
+	position: CapturePoint?,
+	look: CapturePoint?
+): string
+	local function coord(value: number?): string
+		local n = if value ~= nil and value == value then value :: number else 0
+		return string.format("%.3f", n)
+	end
+	local source = `{pose}|{math.floor(width + 0.5)}x{math.floor(height + 0.5)}`
+	if position ~= nil then
+		source ..= `|{coord(position.x)},{coord(position.y)},{coord(position.z)}`
+	end
+	if look ~= nil then
+		source ..= `|{coord(look.x)},{coord(look.y)},{coord(look.z)}`
+	end
+	local hash = 2166136261
+	for index = 1, #source do
+		hash = bit32.bxor(hash, string.byte(source, index))
+		hash = bit32.band(hash * 16777619, 0xFFFFFFFF)
+	end
+	return string.format("%08x", hash)
+end
+
+--- The capture contract for one `Camera.spec` call: record (or compare against) the session's live
+--- viewport, name any drift with both deltas, and return the stable stamp plus the line to print.
+--- Pure apart from the session slot, so `tests/qa_commands.spec.luau` drives every branch.
+function QACommandSet.captureContract(
+	pose: string,
+	width: number,
+	height: number,
+	position: CapturePoint?,
+	look: CapturePoint?
+): CaptureContract
+	local w = math.floor(finiteNumber(width, 0) + 0.5)
+	local h = math.floor(finiteNumber(height, 0) + 0.5)
+	local readable = w > 0 and h > 0
+	local first = false
+	local canonical = sessionViewport
+	if canonical == nil and readable then
+		canonical = { width = w, height = h }
+		sessionViewport = canonical
+		first = true
+	end
+	local canonicalW = if canonical ~= nil then canonical.width else 0
+	local canonicalH = if canonical ~= nil then canonical.height else 0
+	local stamp = QACommandSet.captureFingerprint(pose, w, h, position, look)
+	local source = if canonical ~= nil then "session" else "none"
+	local referenceDiffers = canonicalW ~= CAPTURE_VIEWPORT.x or canonicalH ~= CAPTURE_VIEWPORT.y
+	if not readable then
+		return {
+			width = w,
+			height = h,
+			canonicalWidth = canonicalW,
+			canonicalHeight = canonicalH,
+			canonicalSource = source,
+			first = false,
+			drifted = true,
+			dx = 0,
+			dy = 0,
+			referenceDiffers = referenceDiffers,
+			stamp = stamp,
+			line = `viewport=unknown canonical={canonicalW}x{canonicalH} (session)`
+				.. ` WARNING cannot prove the capture size stamp={stamp}`,
+		}
+	end
+	local drifted = w ~= canonicalW or h ~= canonicalH
+	local dx = w - canonicalW
+	local dy = h - canonicalH
+	local context = if referenceDiffers
+		then ` reference={CAPTURE_VIEWPORT.x}x{CAPTURE_VIEWPORT.y} (the session window is canonical since round-10)`
+		else ""
+	local head = `viewport={w}x{h} canonical={canonicalW}x{canonicalH} (session{if first
+		then ", first call"
+		else ""})`
+	local line = if drifted
+		then head
+			.. ` DRIFT dx={dx} dy={dy} - WARNING this frame cannot be blind-compared with this`
+			.. ` session's earlier frames stamp={stamp}{context}`
+		else head .. ` match stamp={stamp}{context}`
+	return {
+		width = w,
+		height = h,
+		canonicalWidth = canonicalW,
+		canonicalHeight = canonicalH,
+		canonicalSource = source,
+		first = first,
+		drifted = drifted,
+		dx = dx,
+		dy = dy,
+		referenceDiffers = referenceDiffers,
+		stamp = stamp,
+		line = line,
+	}
+end
+
 -- ── deterministic capture (round-08) ──────────────────────────────────────────────────────────
 -- ROUND-07 CRITIC: "Camera.spec prints the viewport but nothing says whether it is the RIGHT one".
 -- The predicate AND the wording live here (pure), so the client branch, the help text, a spec and a
@@ -1164,6 +1353,42 @@ function QACommandSet.captureViewportStamp(width: number, height: number): strin
 	end
 	return `viewport={w}x{h} DRIFT dx={w - CAPTURE_VIEWPORT.x} dy={h - CAPTURE_VIEWPORT.y} `
 		.. `expected={expected} - WARNING this frame cannot be blind-compared with an earlier round`
+end
+
+export type CaptureSession = {
+	-- The canonical size now in force (0/0 when the live reading was unreadable and nothing changed).
+	width: number,
+	height: number,
+	line: string,
+}
+
+--- Adopt the LIVE viewport as the session's canonical capture size (round-10). The keeper sizes the
+--- Studio window; without a way to re-baseline, a resized window would report drift for the rest of
+--- the session even though every later frame agrees with every other later frame.
+--- An unreadable reading (a dead camera) does NOT clear a good baseline: a failed read must cost a
+--- measurement, never the contract.
+function QACommandSet.rebaselineCaptureSession(width: number, height: number): CaptureSession
+	local w = math.floor(finiteNumber(width, 0) + 0.5)
+	local h = math.floor(finiteNumber(height, 0) + 0.5)
+	if w <= 0 or h <= 0 then
+		local kept = sessionViewport
+		local shownW = if kept ~= nil then kept.width else 0
+		local shownH = if kept ~= nil then kept.height else 0
+		return {
+			width = shownW,
+			height = shownH,
+			line = `canonical={shownW}x{shownH} (unchanged) WARNING the live viewport is unreadable`,
+		}
+	end
+	sessionViewport = { width = w, height = h }
+	local context = if w == CAPTURE_VIEWPORT.x and h == CAPTURE_VIEWPORT.y
+		then ""
+		else ` reference={CAPTURE_VIEWPORT.x}x{CAPTURE_VIEWPORT.y} (the session window is canonical since round-10)`
+	return {
+		width = w,
+		height = h,
+		line = `canonical={w}x{h} (session, re-baselined from the live window){context}`,
+	}
 end
 
 --- How long a capture pose is re-asserted before the camera is handed back (CameraRig.hold).

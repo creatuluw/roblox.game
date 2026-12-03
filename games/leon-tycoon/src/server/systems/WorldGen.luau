@@ -12,21 +12,23 @@
 -- holds anything else (a stale or partial build from an older plan) it and Workspace.Horizon are
 -- destroyed and rebuilt, so a layout change self-heals on boot instead of leaving half a city.
 --
--- Workspace.City holds the city; Workspace.Horizon (round-03, extended in round-04) holds both
--- distant rings — the 1,200-1,600-stud far horizon and the near aerial ridge the critic's aerial
--- pose actually sees — in a Model marked ModelStreamingMode.Persistent, because they are past the
--- streaming radius and a horizon that streams out is a horizon nobody ever sees. ROUND-05 moved
--- that near ridge in to 480-620 studs and 60-120 studs tall: still well past the streaming radius,
--- still Persistent, and now 33..78 px tall in the critic's own frame instead of 21.
--- The ground apron, the field patches, the city-edge promenades, the canal quays, the moored boats
--- and the train stay in the city folder: they are the city's own ground and its own life.
+-- Workspace.City holds the city; Workspace.Horizon (round-03, extended in round-04 and again in
+-- round-10) holds everything the aerial composition puts BEYOND the city — the 1,200-1,600-stud far
+-- horizon, the near aerial ridge and the five altitude-scale skyline towers — in a Model marked
+-- ModelStreamingMode.Persistent, because they are past the streaming radius and a horizon that
+-- streams out is a horizon nobody ever sees. ROUND-05 moved that near ridge in to 480-620 studs and
+-- 60-120 studs tall; ROUND-10 grew it to 80-140 and raised five 120-150-stud towers outside the
+-- city on the far field (skyline towers, test: WorldGenPlan.SKYLINE).
+-- The ground apron, the field patches, the harbour water ring, the cloud shadows, the city-edge
+-- promenades, the canal quays, the moored boats, the dock cranes and the train stay in the city
+-- folder: they are the island's own ground, water and life.
 --
 -- Cost (round-04 two-band walls + street-first ambience + the aerial composition pass, on top of
 -- the round-03 aerial pass, design/DECISIONS.md 2026-12-01b): the city's cost depends on which rung
 -- of the kit ladder answers. The CEILING is 20,000 parts (tests/world_gen_plan.spec.luau asserts it,
 -- planCapacity in WorldGenPlan sizes for it). It was raised 18,000 -> 20,000 in round-04 with the
 -- accounting below.
---   * box fallback (no BuildingKit, or every kit call failed): 8,104 anchored parts — 2,352 slabs
+--   * box fallback (no BuildingKit, or every kit call failed): 8,264 anchored parts — 2,352 slabs
 --     + 16 roads + canal/bridges/plaza + 626 street-paint parts (218 lane dashes + 408 zebra bars)
 --     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 14 canal shoreline rims +
 --     192 ownership carpet strips + 528 lot-line kerbs + 1,913 for-sale plates + 2,074 ambience
@@ -34,9 +36,11 @@
 --     bands, 238 roof caps and 1,046 cluster parts — round-04 grew every cluster to 3-5 parts of at
 --     least 1.5 studs so a parapet/AC/chimney survives aerial zoom) + 55 landmark parts (4 x
 --     44..48-stud towers + the 39-part clock tower) + 48 sunk block outlines + 32 far horizon
---     masses + 108 round-05 context parts (40 near aerial-ridge masses at 480-620 studs, the
+--     masses + 146 round-04..10 context parts (40 near aerial-ridge masses at 480-620 studs, the
 --     3,400-stud ground apron and 10 field patches, 3 city-edge promenades, 4 canal quays, 24 boat
---     parts [3 x 8], 10 train parts [2 cars x 5], 4 bridge landings, 4 parapets, 8 bridge quays).
+--     parts [3 x 8], 10 train parts [2 cars x 5], 4 bridge landings, 4 parapets, 8 bridge quays, and
+--     round-10's 4 harbour water bands, 5 cloud shadows, 20 skyline parts [5 towers x 4] and 9
+--     crane parts [3 x 3], plus the 10 round-10 night glow sheets [2 plates x 5 nested layers]).
 --   * kit buildings (the live game — BuildingKit.planFor when it exists, else BuildingKit.plan):
 --     18,870 parts. Same city, but each of the 238 ambience slabs carries a real shopfront (~48
 --     parts each) whose flat Body this draw's plan replaces with the same three-part §7 elevation,
@@ -69,12 +73,18 @@ local CITY_FOLDER_NAME = "City"
 -- The one plan part that must be a SpawnLocation rather than a plain Part.
 local SPAWN_PART_NAME = "SpawnLocation"
 -- Round-03 horizon ring: distant hills and tree-lines, 1,200-1,600 studs out. They live in their
--- own Model, marked Persistent so StreamingEnabled never culls them (see buildCity). ROUND-04 adds
--- the NEAR aerial ridge (700-900 studs, inside the critic's aerial frustum) to the same model — same
--- reason: both rings are past the streaming radius, and a horizon that streams out is a horizon
--- nobody ever sees.
+-- own Model, marked Persistent so StreamingEnabled never culls them (see buildCity). ROUND-04/05
+-- added the NEAR aerial ridge (480-620 studs, inside the critic's aerial frustum) and ROUND-10 the
+-- five altitude-scale skyline towers outside the city to the same model — same reason: they are
+-- the composition's distance, and a horizon that streams out is a horizon nobody ever sees.
 local HORIZON_FOLDER_NAME = "Horizon"
-local HORIZON_TAGS: { [string]: boolean } = { Horizon = true, AerialRidge = true }
+--- True when a spec carries one of the horizon tags (the far ring, round-04's near aerial ridge or
+--- round-10's altitude-scale skyline).
+local HORIZON_TAGS: { [string]: boolean } = {
+	Horizon = true,
+	AerialRidge = true,
+	SkylineTower = true,
+}
 
 -- Plan material names (strings — the plan stays engine-free) mapped to real materials.
 -- Anything unknown falls back to Plastic rather than failing the whole build.
@@ -328,6 +338,13 @@ local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	local transparency = spec.transparency or 0
 	part.Name = spec.name
 	part.Anchored = true
+	-- ROUND-10: every built thing casts, except the night glow sheets (WorldGenPlan.NIGHT_GLOW) -
+	-- a 700-stud unlit Neon sheet hovering over the city would otherwise shadow the city it lights.
+	-- It is keyed off the plan TAG rather than a spec field, so the plan's PartSpec stays exactly the
+	-- shared contract the data half builds against (a new field there would fork the two PartSpecs).
+	if carriesTag(spec.tags, WorldGenPlan.NIGHT_GLOW.tag) then
+		part.CastShadow = false
+	end
 	part.Size = Vector3.new(spec.sx, spec.sy, spec.sz)
 	-- Rotation is degrees, in the plan's XYZ order: ry faces street plates and roofs their street,
 	-- and round-03's clock hands add rx / rz to lie in the plane of the tower face they hang on.
@@ -400,11 +417,11 @@ local function isHorizonSpec(spec: WorldGenPlan.PartSpec): boolean
 end
 
 --- The city folder holding one part per plan spec, parented last so clients never stream in
---- a half-built city. Both horizon rings (the far 1,200-1,600-stud ring and round-04's near
---- 700-900-stud aerial ridge) are split out into Workspace.Horizon, a Model marked
---- ModelStreamingMode.Persistent: they stand well past the streaming radius, and a persistent model
---- is the only way Roblox keeps them loaded — a horizon that streams out is a horizon the player
---- never sees.
+--- a half-built city. The distant context (the far 1,200-1,600-stud ring, round-04/05's near
+--- 480-620-stud aerial ridge and round-10's skyline towers) is split out into Workspace.Horizon, a
+--- Model marked ModelStreamingMode.Persistent: they stand well past the streaming radius, and a
+--- persistent model is the only way Roblox keeps them loaded — a horizon that streams out is a
+--- horizon the player never sees.
 local function buildCity(plan: WorldGenPlan.Plan): Folder
 	local city = Instance.new("Folder")
 	city.Name = CITY_FOLDER_NAME
@@ -678,9 +695,20 @@ function WorldGen.init(): ()
 			.. `night pass = {WorldGenPlan.STREET_LAMP.nightMaterial} globe + PointLight(range {WorldGenPlan.STREET_LAMP.lightRange}, brightness {WorldGenPlan.STREET_LAMP.lightBrightness})`
 	)
 
-	-- Both horizon rings are not under Workspace.City (see buildCity), so the city folder holds
+	-- ROUND-10 NIGHT AERIAL GLOW evidence (A3): the layer a critic (or a log reader) can count without
+	-- a tag dump, next to the numbers LightingSystem will apply to it.
+	local glow = WorldGenPlan.NIGHT_GLOW
+	print(
+		`[WorldGen] night glow: {plan.meta.cityGlowCount} plates / {plan.meta.cityGlowPartCount} Neon sheets `
+			.. `(tag {glow.tag}, y {glow.bottomY}..{glow.bottomY + glow.thickness}, `
+			.. `night transparency {string.format("%.4f", glow.layerTransparency)} x {glow.layers} = {glow.coreTransparency})`
+	)
+
+	-- Every distant piece is not under Workspace.City (see buildCity), so the city folder holds
 	-- plan.meta.total minus every horizon part.
-	local horizonPartsExpected = plan.meta.horizonCount + plan.meta.aerialRidgeCount
+	local horizonPartsExpected = plan.meta.horizonCount
+		+ plan.meta.aerialRidgeCount
+		+ plan.meta.skylinePartCount
 	local expectedCityParts = plan.meta.total - horizonPartsExpected
 	local existing = workspace:FindFirstChild(CITY_FOLDER_NAME)
 	if existing ~= nil then

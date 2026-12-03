@@ -20,8 +20,14 @@
 --   * business         -> owner fill + brass ring + brass dot
 --   * park             -> park green, protected, never for sale
 --   * tap a block      -> the detail card: name, ★, slab price, owner, for-sale state
---   * key (bottom)     -> 6 district bands with their ★ and slab price, the 3 tile states, and the
---                         owner-colour strip
+--   * key (bottom)     -> 6 district bands with their ★ and slab price, the 3 tile states, the
+--                         owner-colour strip, and the owner caption in a band OF ITS OWN (round-10 #5:
+--                         it used to be a label inside the 56 px title tap row, whose rectangle ran
+--                         through the first band's $500 slab price - the C16 collision)
+--
+-- ROUND-10 #5 also removed the 48 "undersized cell" entries from the §8 touch audit: the cells state
+-- their accepted deviation in ONE boot line and carry Selectable=false, so the audit measures the
+-- 56 px Prev/Next path instead of counting a 40 px cell 48 times.
 --
 -- WHERE THE BOARD'S STATE COMES FROM (round-06):
 --   * The map listens to CitySync ITSELF and renders from that payload: `slabs` (this player's land),
@@ -55,6 +61,10 @@ local MapViewModel = require(Game:WaitForChild("MapViewModel"))
 -- `Map.counts` line in the server log are produced by the same words.
 local Net = require(Game:WaitForChild("Net"))
 local QACommandSet = require(Game:WaitForChild("QACommandSet"))
+-- ROUND-10 #5 (C16): the key's band arithmetic is pure and lives in src/shared/MapKeyLayout.luau,
+-- where tests/map_key_layout.spec.luau asserts that no two bands share a pixel row. This file only
+-- applies the numbers, so "the caption collides with the $500 row" cannot come back as a typo.
+local MapKeyLayout = require(Game:WaitForChild("MapKeyLayout"))
 local LeaderboardPanel = require(script.Parent.LeaderboardPanel)
 local Theme = require(script.Parent.Theme)
 
@@ -77,13 +87,22 @@ local FONT_NUMBER = fonts.mono(Enum.FontWeight.SemiBold)
 
 local HEADER_H = 76
 local DETAIL_H = 176
-local LEGEND_H = 160
+-- ROUND-10 #5 (C16): the key's height is DERIVED from its bands, not a hand-tuned 160 px the caption
+-- could be squeezed into. Title tap row (56) + six district bands (132) + the caption's own band (20)
+-- + pad = 214 px, and `[map] key bands: ...` prints every rect at boot.
+-- Counts come from the model (the same pure functions the painter uses), so adding a district or a
+-- tile state cannot leave a band without its rectangle.
+local KEY_BANDS =
+	MapKeyLayout.bands(#MapViewModel.districtLegend(CityLogic), #MapViewModel.kindLegend())
+local LEGEND_H = KEY_BANDS.height
 local GAP = 8
 local PAD = 12
 -- LTY-30: the key collapses to its 56 px title row when the card is too short to give the BOARD a
 -- readable height. A phone in landscape (390 px tall) used to get a 560 px card whose key ate the
 -- last 160 px of it; the collapsed key gives those pixels back to the board and one tap restores it.
-local LEGEND_TOGGLE_H = 56
+-- (Since round-10 #5 the expanded key is 214 px, so the collapse threshold moves with it - the key
+-- collapsed state now starts at a card height of ~682 px instead of ~628 px.)
+local LEGEND_TOGGLE_H = MapKeyLayout.TITLE_H
 -- How much board the key may not steal: 8 blocks of ~38 px cells need ~240 px to stay legible.
 local MIN_BOARD_H = 240
 -- Right edge of the key's title row: the "SHOW KEY"/"HIDE KEY" word (colour is never the only cue).
@@ -99,12 +118,12 @@ local CARD_MAX_W = 660
 local CARD_MAX_H = 820
 
 local BOARDS_CHIP_W = 84
-local KEY_TITLE_H = 22
-local KEY_ROW_H = 22
-local KEY_SWATCH = 14
+-- The key's inner metrics come from the band module (one source for the drawing and the test).
+local KEY_ROW_H = MapKeyLayout.ROW_H
+local KEY_SWATCH = MapKeyLayout.OWNER_SWATCH
+local KEY_RIGHT_W = MapKeyLayout.RIGHT_W
 local KEY_PRICE_W = 66
-local KEY_RIGHT_W = 100
-local KEY_OWNER_W = KEY_SWATCH * 4 + 4 * 3
+local KEY_OWNER_W = MapKeyLayout.OWNER_SWATCH * 4 + MapKeyLayout.OWNER_GAP * 3
 
 -- ── Types ───────────────────────────────────────────────────────────────────────────────────
 
@@ -581,6 +600,8 @@ function CityMap.build(deps: Deps): MapApi
 
 	-- The last header the paint wrote, so the evidence line prints on CHANGE only (60 fps would spam).
 	local lastHeaderText: string? = nil
+	-- ROUND-10 #5: the last owner caption whose key rects were printed (the [map] key bands line).
+	local lastKeyCaption: string? = nil
 
 	--- Fold one CitySync payload into `live`. False when the payload is unusable or older than the one
 	--- already folded (a replay must never repaint a newer city over an older one).
@@ -790,15 +811,61 @@ function CityMap.build(deps: Deps): MapApi
 	end
 
 	local tiles: { [string]: Tile } = {}
+	local tileCount = 0
 	for _, model in MapViewModel.blocks(CityLogic, readState()) do
 		local tile = buildTile(mapArea, model.id, model.row, model.col, 25)
-		-- LTY-30 (§8 touch audit): on a phone the grid cells are ~48 px hit boxes — eight blocks across
-		-- 390 px is physics, not a bug — so they are tap surfaces but NOT selectable controls. The 56 px
-		-- SELECTABLE path on a phone is the detail card's Prev/Next pair (and on a desktop the cells are
-		-- 100+ px, so they stay keyboard/gamepad selectable there).
-		tile.tap.Selectable = not layout.phone
 		tiles[model.id] = tile
+		tileCount += 1
 	end
+
+	-- ── ROUND-10 #5: the cell tap audit, printed ONCE ────────────────────────────────────
+	-- Round-09 read "11/59 touch targets >= 56 px" off the §8 audit and 48 undersized entries off the
+	-- same walk. The cells are 38-48 px because eight blocks across a 390 px phone IS that; the fix is
+	-- to stop pretending they are controls and to state the accepted deviation exactly once, with the
+	-- number that makes it true. Selectable=false is what removes them from the §8 walk (the audit
+	-- counts SELECTABLE controls), so the 56 px path it then measures is the detail card's Prev/Next.
+	local function cellTapPixels(): number
+		-- Same arithmetic the painters use: the board is aspect-locked and width-dominant, inside the
+		-- map slot's padding, inside the card. The hit box is one full cell (tile + half a street).
+		local areaW = cardSize.width - PAD * 2
+		local slotH = cardSize.height - (HEADER_H + detailHeight + LEGEND_H + GAP + PAD * 2)
+		local areaH = slotH - GAP * 2
+		local aspect = MapViewModel.gridAspect(CityLogic)
+		local boardW = math.min(areaW, areaH * aspect)
+		local boardH = boardW / aspect
+		local hitW = tileW * (1 + MapViewModel.CELL_GAP)
+		local hitH = tileH * (1 + MapViewModel.CELL_GAP)
+		return math.floor(math.min(boardW * hitW, boardH * hitH))
+	end
+
+	local cellsAreTargets = false
+	local cellPxReported = 0
+	local function applyCellTargets(cellPx: number, measured: boolean): ()
+		local targets = cellPx + 0.5 >= TAP
+		for _, tile in tiles do
+			tile.tap.Selectable = targets
+		end
+		cellsAreTargets = targets
+		cellPxReported = cellPx
+		local source = if measured
+			then "measured on screen"
+			else "computed from the card layout, re-measured on the first open"
+		if targets then
+			print(
+				`[map] cell taps: {cellPx}px >= {TAP}px floor ({source}) - all {tileCount} cells are `
+					.. "selectable controls (keyboard/gamepad reachable)"
+			)
+			return
+		end
+		print(
+			`[map] cell taps: {cellPx}px < {TAP}px floor ({source}) - ACCEPTED DEVIATION, stated once `
+				.. `instead of once per cell: the {tileCount} cells carry Selectable=false, so the §8 audit `
+				.. "does not count them, and the 56 px SELECTABLE path to every block is the detail "
+				.. `card's Prev/Next pair. 8 blocks across {math.floor(cardSize.width)} px is geometry.`
+		)
+	end
+
+	applyCellTargets(cellTapPixels(), false)
 
 	-- ── Detail card ──────────────────────────────────────────────────────────────────────
 
@@ -882,9 +949,9 @@ function CityMap.build(deps: Deps): MapApi
 	legend.BackgroundColor3 = colours.cream:Lerp(colours.slate, 0.08)
 	outline(legend, colours.slate, 1)
 
-	-- LTY-30: the key's title row IS a 56 px button (§8) that collapses/expands the key. It is
-	-- transparent and sits above the first two rows on purpose: tapping anywhere on the key header
-	-- hides the key, which is the same single-tap contract every other control on this screen keeps.
+	-- LTY-30: the key's title row IS a 56 px button (§8) that collapses/expands the key. Since
+	-- round-10 #5 it is a band of its own - the district rows start BELOW it (y 56), so a tap in this
+	-- rectangle can only mean "collapse the key" and no label is drawn under it.
 	local keyToggle = button(legend, "KeyToggle", "", colours.cream, 0)
 	keyToggle.BackgroundTransparency = 1
 	keyToggle.AutoButtonColor = false
@@ -898,13 +965,17 @@ function CityMap.build(deps: Deps): MapApi
 	keyTitle.ZIndex = 29
 	keyTitle.TextYAlignment = Enum.TextYAlignment.Center
 
-	local keyCaption = label(keyToggle, "Caption", "", text.chip, colours.slate)
+	-- ROUND-10 #5 (C16): the owner caption used to live HERE, right-aligned in the 56 px toggle, and
+	-- its rectangle ran straight through the first district band's slab price ("$500"). It now gets
+	-- its own full-width band under both columns - see KEY_BANDS.caption and the `[map] key bands`
+	-- line, which prints both rects so the separation is readable from the log, not inferred.
+	local keyCaption = label(legend, "OwnerCaption", "", text.chip, colours.slate)
 	keyCaption.FontFace = FONT_NUMBER
-	keyCaption.Position = UDim2.fromOffset(space.md + 40, 0)
-	keyCaption.Size = UDim2.new(1, -(space.md * 2 + 40 + KEY_CHEVRON_W), 0, LEGEND_TOGGLE_H - 2)
-	keyCaption.TextXAlignment = Enum.TextXAlignment.Right
+	keyCaption.Position = UDim2.fromOffset(space.md, KEY_BANDS.caption.y)
+	keyCaption.Size = UDim2.new(1, -(space.md * 2), 0, KEY_BANDS.caption.h)
+	keyCaption.TextXAlignment = Enum.TextXAlignment.Left
 	keyCaption.TextTruncate = Enum.TextTruncate.AtEnd
-	keyCaption.ZIndex = 29
+	keyCaption.ZIndex = 25
 
 	-- "HIDE KEY" / "SHOW KEY": the word is the cue, not the state of a colour (§8 accessibility).
 	local keyChevron = label(keyToggle, "Chevron", "HIDE KEY", text.chip, colours.brass)
@@ -919,12 +990,13 @@ function CityMap.build(deps: Deps): MapApi
 	local keyRows: { KeyRow } = {}
 	local districtLegend = MapViewModel.districtLegend(CityLogic)
 	for index = 1, #districtLegend do
+		local band = KEY_BANDS.rows[index]
 		local row = Instance.new("Frame")
 		row.Name = `District{index}`
 		row.BackgroundTransparency = 1
 		row.BorderSizePixel = 0
-		row.Position = UDim2.fromOffset(space.md, KEY_TITLE_H + (index - 1) * KEY_ROW_H)
-		row.Size = UDim2.new(0.64, -space.md, 0, KEY_ROW_H)
+		row.Position = UDim2.fromOffset(space.md, band.y)
+		row.Size = UDim2.new(KEY_BANDS.columns.left, -space.md, 0, band.h)
 		row.ZIndex = 25
 		row.Parent = legend
 
@@ -966,13 +1038,14 @@ function CityMap.build(deps: Deps): MapApi
 	local kindSamples: { KindSample } = {}
 	local kindLegend = MapViewModel.kindLegend()
 	for index, kind in kindLegend do
+		local band = KEY_BANDS.kinds[index]
 		local entry = Instance.new("Frame")
 		entry.Name = `Kind_{kind.id}`
 		entry.BackgroundTransparency = 1
 		entry.BorderSizePixel = 0
 		entry.AnchorPoint = Vector2.new(1, 0)
-		entry.Position = UDim2.new(1, -space.md, 0, KEY_TITLE_H + (index - 1) * KEY_ROW_H)
-		entry.Size = UDim2.fromOffset(KEY_RIGHT_W, KEY_ROW_H)
+		entry.Position = UDim2.new(1, -space.md, 0, band.y)
+		entry.Size = UDim2.fromOffset(KEY_RIGHT_W, band.h)
 		entry.ZIndex = 25
 		entry.Parent = legend
 
@@ -1021,8 +1094,8 @@ function CityMap.build(deps: Deps): MapApi
 	ownerRow.BackgroundTransparency = 1
 	ownerRow.BorderSizePixel = 0
 	ownerRow.AnchorPoint = Vector2.new(1, 0)
-	ownerRow.Position = UDim2.new(1, -space.md, 0, KEY_TITLE_H + #kindLegend * KEY_ROW_H + 6)
-	ownerRow.Size = UDim2.fromOffset(KEY_OWNER_W, KEY_SWATCH * 2 + 4)
+	ownerRow.Position = UDim2.new(1, -space.md, 0, KEY_BANDS.owners.y)
+	ownerRow.Size = UDim2.fromOffset(KEY_OWNER_W, KEY_BANDS.owners.h)
 	ownerRow.ZIndex = 25
 	ownerRow.Parent = legend
 
@@ -1058,6 +1131,7 @@ function CityMap.build(deps: Deps): MapApi
 			sample.entry.Visible = not keyCollapsed
 		end
 		ownerRow.Visible = not keyCollapsed
+		keyCaption.Visible = not keyCollapsed
 		detail.Position = UDim2.new(0, PAD, 1, -(PAD + keyHeight + GAP))
 		mapSlot.Size = UDim2.new(1, 0, 1, -(HEADER_H + detailHeight + keyHeight + GAP + PAD * 2))
 	end
@@ -1140,6 +1214,12 @@ function CityMap.build(deps: Deps): MapApi
 
 		local owners = MapViewModel.ownerLegend(CityLogic, models, readLocalUserId())
 		keyCaption.Text = owners.caption
+		-- ROUND-10 #5 (C16): the rects AND the text that used to collide. Printed when the caption
+		-- changes, so one line per distinct key state instead of a per-frame repaint.
+		if owners.caption ~= lastKeyCaption then
+			lastKeyCaption = owners.caption
+			print(`[map] {MapKeyLayout.describe(KEY_BANDS, owners.caption)}`)
+		end
 		for index, chip in ownerSwatches do
 			local entry = owners.swatches[index]
 			if entry == nil then
@@ -1276,6 +1356,24 @@ function CityMap.build(deps: Deps): MapApi
 			end
 		end
 		scrim.Visible = true
+		-- ROUND-10 #5: the cells' Selectable flag is decided from the LAYOUT at build time (the map is
+		-- built before it is ever shown, so no GuiObject has an AbsoluteSize yet). One real measurement
+		-- on the first open settles it: if the card came out a different size than the layout promised
+		-- and the verdict flips, ONE line says so - never one per cell, which is the round-09 wart.
+		task.defer(function()
+			if not scrim.Visible then
+				return
+			end
+			local _, sample = next(tiles)
+			if sample == nil then
+				return
+			end
+			local measuredSize = sample.tap.AbsoluteSize
+			local measured = math.floor(math.min(measuredSize.X, measuredSize.Y) + 0.5)
+			if measured > 0 and (measured >= TAP) ~= cellsAreTargets then
+				applyCellTargets(measured, true)
+			end
+		end)
 		-- ROUND-06 capture aid: the screen a critic is told to photograph, named with the geometry and the
 		-- two labels it is actually showing. The round-05 critic had no shot of the map open and no way to
 		-- tell whether a relay had opened it, so "it is open" is now a printed line, not an inference.
@@ -1288,7 +1386,16 @@ function CityMap.build(deps: Deps): MapApi
 			print(
 				`[map] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px at `
 					.. `({math.floor(position.X)},{math.floor(position.Y)}), header "{subtitle.Text}", `
-					.. `detail "{detailTitle.Text}"`
+					.. `detail "{detailTitle.Text}", `
+					.. `{MapKeyLayout.summary(KEY_BANDS)}, caption "{keyCaption.Text}", `
+					.. `cells {cellPxReported}px `
+					.. `{if cellsAreTargets
+						then ("(>= " .. TAP .. "px, selectable controls)")
+						else (
+							"(< "
+							.. TAP
+							.. "px, accepted deviation: Prev/Next is the 56 px path)"
+						)}`
 			)
 		end)
 	end

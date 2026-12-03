@@ -252,6 +252,22 @@ export type Pose = {
 	nearStuds: number,
 	farStuds: number,
 	halfFovDegrees: number,
+	-- ROUND-10: camera height, in studs above the ground plane. Only the occlusion test needs it
+	-- (a sight line that clears a 48-stud tower is not blocked by it), so it is optional and falls
+	-- back to POSE_EYE_STUDS. The judged cameras' heights are in design/rounds/*/logs/camera-pose-log.txt
+	-- (avenue 14, business-row 11, bakery-corner 11; the old-town lane has no recorded height and
+	-- uses the 12-stud default).
+	eyeStuds: number?,
+}
+
+--- One thing that can hide an actor from a pose: a standing cylinder (a landmark tower, or the
+--- built core of a city block) with a centre, a radius and a top.
+export type Occluder = {
+	name: string,
+	x: number,
+	z: number,
+	radius: number,
+	heightStuds: number,
 }
 
 --- A pose reduced to the axes the in-frame test needs (precomputed once per test).
@@ -289,6 +305,11 @@ export type PoseOptions = {
 	-- Crowd weights to place by (default: LifePlan.placementWeights for the phase, which is what
 	-- CityLife builds its pool from). Pose estimates use this so they cannot drift from placement.
 	weights: { number }?,
+	-- ROUND-10: true measures the PRE-round-10 frustum only (no occlusion), which is what every
+	-- number before round-10 meant. Default false: the pose is measured against what the camera can
+	-- actually see (LifePlan.cityOccluders). Kept as a flag so the spec can A/B the two models and
+	-- so a QA probe can reproduce an old log line.
+	frustumOnly: boolean?,
 }
 
 --- One canonical pose's guaranteed exposure (round-08): the actor floors the judged camera must
@@ -493,6 +514,14 @@ local POSE_HALF_FOV_DEGREES = 35
 -- Sampling step of the in-frame length integral: 0.5 studs on a 216-264 stud loop keeps the
 -- share accurate to a quarter of a percent, which is far tighter than the density thresholds.
 local POSE_STEP_STUDS = 0.5
+-- Camera height used when a pose does not record one (the old-town lane): the low end of the
+-- recorded judged cameras (14 / 11 / 11 studs), which makes the occlusion test slightly
+-- pessimistic — a low camera is hidden by more, and under-promising is the safe direction.
+local POSE_EYE_STUDS = 12
+-- Height an actor's body occupies for that test: the citizen's torso centre (CityLife PED_PIVOT_Y
+-- territory, rounded). Only the height of the sight line at the occluder matters, so a rough 2.5
+-- studs is exact enough.
+local POSE_ACTOR_STUDS = 2.5
 -- Street-level visibility profile. A ground-plane frustum that widens with distance counts the
 -- parallel street one block over and the far side of every block — actors behind the front
 -- buildings that no camera can see. The judged frames are all "look down this street", where the
@@ -939,6 +968,126 @@ end
 LifePlan.AVENUE_SPEED = AVENUE_SPEED
 LifePlan.AVENUE_SHARE = AVENUE_SHARE
 
+-- ── ROUND-10 #3: the plaza wall crowd ────────────────────────────────────────────────────────
+-- The round-09 critic: the plaza's two leaderboard walls (PlazaSystem, a 16 x 8.5-stud brick board
+-- on legs at (centre +/- 25, -/+ 25)) stand over an empty lawn — a noticeboard nobody is reading is
+-- set dressing, not a place. So the walls get an AUDIENCE: one closed ring that circulates the
+-- boards, with a floor of six walkers in EVERY phase (a crowd that evaporates at 22:00 would hide
+-- the boards exactly when the Neon headers light up).
+--
+-- Geometry, all copied from the two systems that own it (this module stays require-free; the spec
+-- pins the arithmetic):
+--   * the wall pair stands +-25 studs on both axes from the plaza centre (280, 208) — PlazaSystem
+--     WALL_SPOT — which is 35.36 studs out on the diagonal, and the boards face the crossing;
+--   * the plaza pad's apothem is 22 studs, so an audience ring at 30 sits ON THE GRASS in front of
+--     the boards, outside the paving and inside the boards they are watching.
+-- The ring crosses the two plaza roads where it meets their centrelines (x = 280, z = 208). That is
+-- intentional: it is a plaza, the crossings are 16 studs wide, and a ring that stopped at every
+-- kerb would be four disconnected arcs.
+local WALL_SPOT_STUDS = 25
+local WALL_RING_RADIUS = 30
+local WALL_RING_SEGMENTS = 16
+local WALL_CROWD_DAY = 8
+local WALL_CROWD_NIGHT = 6
+
+LifePlan.WALL_CROWD = {
+	-- Distance of each board from the plaza centre on both axes (PlazaSystem WALL_SPOT).
+	spotOffset = WALL_SPOT_STUDS,
+	ringRadius = WALL_RING_RADIUS,
+	segments = WALL_RING_SEGMENTS,
+	day = WALL_CROWD_DAY,
+	night = WALL_CROWD_NIGHT,
+} :: {
+	spotOffset: number,
+	ringRadius: number,
+	segments: number,
+	day: number,
+	night: number,
+}
+
+local wallRouteCache: Route? = nil
+
+--- A private copy of a route, waypoints included (a shallow clone would still share the point
+--- records with the memoised original).
+local function copyRoute(route: Route): Route
+	local points: { Waypoint } = table.create(#route.points)
+	for index, point in route.points do
+		points[index] = { x = point.x, z = point.z }
+	end
+	return { name = route.name, tag = route.tag, points = points, length = route.length }
+end
+
+--- The audience ring around the two plaza leaderboard walls: a 16-sided loop on the park grass,
+--- centred on the plaza, 30 studs out. Its length is the sum of its 16 edges (a 16-gon of radius 30,
+--- so 187.29 studs). Memoised and returned as a deep copy.
+function LifePlan.wallRoute(): Route
+	local cached = wallRouteCache
+	if cached ~= nil then
+		return copyRoute(cached)
+	end
+	local points: { Waypoint } = table.create(WALL_RING_SEGMENTS)
+	for index = 0, WALL_RING_SEGMENTS - 1 do
+		local angle = TAU * index / WALL_RING_SEGMENTS
+		table.insert(points, {
+			x = CENTER_X + math.cos(angle) * WALL_RING_RADIUS,
+			z = CENTER_Z + math.sin(angle) * WALL_RING_RADIUS,
+		})
+	end
+	local route: Route = {
+		name = "Ped_PlazaWalls",
+		-- The audience walks the lawn, but it is pedestrian ground like the curb, so it carries the
+		-- sidewalk tag (a client renders every pedestrian route the same way).
+		tag = SIDEWALK_TAG,
+		points = points,
+		length = loopLength(points),
+	}
+	wallRouteCache = route
+	return copyRoute(route)
+end
+
+--- How many walkers the wall ring carries in `phase`: WALL_CROWD.day by day, WALL_CROWD.night after
+--- dark. The night floor is the point of the ring — the boards are lit at night — so no phase ever
+--- drops below the 6 the round-09 gap asks for.
+function LifePlan.wallCrowd(phase: string?): number
+	if phase == "night" or phase == "closed" then
+		return WALL_CROWD_NIGHT
+	end
+	return WALL_CROWD_DAY
+end
+
+--- One wall watcher: where on the ring it starts, how fast it strolls and which way round.
+export type WallWalker = {
+	startT: number,
+	speedStudsPerSec: number,
+	reverse: boolean,
+	tintSeed: number,
+}
+
+--- The wall crowd's places on the ring, deterministic in (phase, count, seed): evenly spaced slots
+--- with a seeded jitter, half of them walking the ring the other way so the audience faces both
+--- boards. `count` defaults to LifePlan.wallCrowd(phase); `tintSeed` starts at 900 so a watcher's
+--- shirt never repeats a block walker's by accident.
+function LifePlan.wallWalkers(phase: string?, count: number?, seed: number?): { WallWalker }
+	local wanted = math.max(0, math.floor(count or LifePlan.wallCrowd(phase)))
+	local walkers: { WallWalker } = table.create(wanted)
+	if wanted == 0 then
+		return walkers
+	end
+	local rng = LifePlan.mulberry32((seed or SEED) + 7919)
+	local slotSize = 1 / wanted
+	for slot = 1, wanted do
+		local jitter = (rng() - 0.5) * slotSize * 0.6
+		table.insert(walkers, {
+			startT = ((slot - 1) * slotSize + slotSize / 2 + jitter) % 1,
+			speedStudsPerSec = PED_SPEED_MIN + rng() * (PED_SPEED_MAX - PED_SPEED_MIN),
+			-- Alternating, so the ring has watchers walking both ways (and neither half is empty).
+			reverse = slot % 2 == 0,
+			tintSeed = 900 + slot,
+		})
+	end
+	return walkers
+end
+
 -- ── canonical street poses ──────────────────────────────────────────────────────────────────
 -- The three street cameras the visual critic judges every round (design/rounds/*/logs/
 -- camera-pose-log.txt). They live here, as data, so "is the street alive?" is a number instead of
@@ -948,21 +1097,23 @@ LifePlan.AVENUE_SHARE = AVENUE_SHARE
 local POSES: { Pose } = {
 	{
 		name = "avenue",
-		-- round-02/03 p1: park-ring avenue, east side.
+		-- round-02/03 p1: park-ring avenue, east side (camera log: eye height 14).
 		eye = { x = 352, z = 140 },
 		target = { x = 300, z = 208 },
 		nearStuds = POSE_NEAR_STUDS,
 		farStuds = POSE_FAR_STUDS,
 		halfFovDegrees = POSE_HALF_FOV_DEGREES,
+		eyeStuds = 14,
 	},
 	{
 		name = "business-row",
-		-- round-02/03 p2: Bakery B11 / Grocer B22 / Cinema B33.
+		-- round-02/03 p2: Bakery B11 / Grocer B22 / Cinema B33 (camera log: eye height 11).
 		eye = { x = 66, z = 130 },
 		target = { x = 220, z = 220 },
 		nearStuds = POSE_NEAR_STUDS,
 		farStuds = POSE_FAR_STUDS,
 		halfFovDegrees = POSE_HALF_FOV_DEGREES,
+		eyeStuds = 11,
 	},
 	{
 		name = "old-town-lane",
@@ -1048,14 +1199,202 @@ function LifePlan.onStreet(x: number, z: number, corridorStuds: number?): boolea
 	return LifePlan.studsToRoad(x, z) <= (corridorStuds or STREET_VISIBLE_STUDS)
 end
 
+-- ── ROUND-10 #3: occlusion — what the frame can actually SEE, not just what it points at ─────
+-- The round-09 critic scored five canonical frames: only avenue-a kept the people/car promise its
+-- boot line printed. The reason was geometric: the wedge test counted a walker on the FAR curb of a
+-- block, or one standing behind a landmark tower, as "in frame" — those positions are inside the
+-- frustum and behind a building. A promise a frame cannot keep is worse than no promise, so the
+-- estimate is now measured against what the camera can see.
+--
+-- The model is deliberately a bounding-cylinder approximation (the critic's own suggestion): every
+-- occluder is a standing cylinder, and a sight line is blocked when it passes within the radius
+-- AND the line's height at that point is under the top. Both halves exist in the city:
+--   * the five LANDMARKS — four 48-stud quadrant towers and the OldTown clock tower (65.6 studs).
+--     Their geometry mirrors WorldGenPlan's LANDMARK table (block + in-block slab), which the
+--     spec pins against the grid so the two cannot drift.
+--   * the BUILT CORE of every non-park block — a 22-stud-radius, 16-stud-tall cylinder at the block
+--     centre. That is what makes a street-level camera see the near curb of a block and not the far
+--     one, and it is the effect the round-09 critic measured as "reserved ring behind a landmark".
+--     Park blocks (rows 3-4, cols 4-5) carry no buildings — the plaza and its trees only — so they
+--     contribute no core; that is a fact of the world plan, not a tuning knob.
+-- Distant context (the horizon ring, the skyline towers, the aerial ridge) is outside every judged
+-- frame's 130-stud reach, so it is not modelled.
+local LANDMARK_RADIUS = 5.5
+local LANDMARK_HEIGHT = 48
+local CLOCK_RADIUS = 3.4
+local CLOCK_HEIGHT = 65.6
+-- A block's built core: the slabs behind the frontage. The walking ring sits 27 studs off the block
+-- centre (block half 28 less the 1-stud strip inside the road), so a 22-stud core leaves the curb
+-- itself outside the cylinder and only hides the far side of the block.
+local BLOCK_CORE_RADIUS = 22
+local BLOCK_CORE_HEIGHT = 16
+
+local function blockCenter(row: number, col: number): (number, number)
+	return (col - 1) * BLOCK_PITCH + 28, (row - 1) * BLOCK_PITCH + 28
+end
+
+--- True for the central 2x2 park (CityLogic.isParkCenter, mirrored: rows 3-4, cols 4-5).
+local function isParkBlock(row: number, col: number): boolean
+	return row >= 3 and row <= 4 and col >= 4 and col <= 5
+end
+
+local occluderCache: { Occluder }? = nil
+
+--- A private copy of one occluder record (a shallow table.clone would keep sharing the records,
+--- which is how a caller could rewrite the model through the "copy" it was handed).
+local function copyOccluder(occluder: Occluder): Occluder
+	return {
+		name = occluder.name,
+		x = occluder.x,
+		z = occluder.z,
+		radius = occluder.radius,
+		heightStuds = occluder.heightStuds,
+	}
+end
+
+local function copyOccluders(list: { Occluder }): { Occluder }
+	local out: { Occluder } = table.create(#list)
+	for index, occluder in list do
+		out[index] = copyOccluder(occluder)
+	end
+	return out
+end
+
+--- Every standing cylinder that can hide an actor from a judged camera: the five landmarks, then
+--- the built core of every non-park block (44 of the 48). Memoised (the grid is a constant) and
+--- returned as a deep copy, so a caller cannot corrupt the model.
+function LifePlan.cityOccluders(): { Occluder }
+	local cached = occluderCache
+	if cached ~= nil then
+		return copyOccluders(cached)
+	end
+	local occluders: { Occluder } = {}
+	-- Landmarks: WorldGenPlan.LANDMARKS (4 Hotels on in-block slab 4,4) + the clock tower on
+	-- B42:S11. Block centres are (col-1)*72 + 28, and slab (4,4) sits on the block centre.
+	for _, at in
+		{ { row = 2, col = 2 }, { row = 2, col = 7 }, { row = 5, col = 2 }, { row = 5, col = 7 } }
+	do
+		local x, z = blockCenter(at.row, at.col)
+		table.insert(occluders, {
+			name = `Landmark_B{at.row}{at.col}`,
+			x = x,
+			z = z,
+			radius = LANDMARK_RADIUS,
+			heightStuds = LANDMARK_HEIGHT,
+		})
+	end
+	table.insert(occluders, {
+		name = "Landmark_ClockTower",
+		-- Block (4,2), in-block slab (1,1): the block origin plus half a slab.
+		x = (2 - 1) * BLOCK_PITCH + 4,
+		z = (4 - 1) * BLOCK_PITCH + 4,
+		radius = CLOCK_RADIUS,
+		heightStuds = CLOCK_HEIGHT,
+	})
+	-- Block cores: every sellable block is built on; the four park blocks are not.
+	for row = 1, BLOCKS_H do
+		for col = 1, BLOCKS_W do
+			if not isParkBlock(row, col) then
+				local x, z = blockCenter(row, col)
+				table.insert(occluders, {
+					name = `BlockCore_B{row}{col}`,
+					x = x,
+					z = z,
+					radius = BLOCK_CORE_RADIUS,
+					heightStuds = BLOCK_CORE_HEIGHT,
+				})
+			end
+		end
+	end
+	occluderCache = occluders
+	return copyOccluders(occluders)
+end
+
+LifePlan.OCCLUSION = {
+	landmarkRadius = LANDMARK_RADIUS,
+	landmarkHeight = LANDMARK_HEIGHT,
+	clockRadius = CLOCK_RADIUS,
+	clockHeight = CLOCK_HEIGHT,
+	blockCoreRadius = BLOCK_CORE_RADIUS,
+	blockCoreHeight = BLOCK_CORE_HEIGHT,
+	actorStuds = POSE_ACTOR_STUDS,
+	defaultEyeStuds = POSE_EYE_STUDS,
+}
+
+--- Height of a pose's camera in studs (POSE_EYE_STUDS when the pose does not record one).
+function LifePlan.poseEyeStuds(pose: Pose): number
+	local value = pose.eyeStuds
+	if value == nil or value ~= value or value <= 0 then
+		return POSE_EYE_STUDS
+	end
+	return value
+end
+
+--- True when standing at (x, z) on the ground is hidden from a camera at (eyeX, eyeStuds, eyeZ) by
+--- `occluder`: the sight line passes inside the cylinder's footprint AND is under its top there.
+--- The closest-approach point is the test because it is where the line is deepest inside the
+--- cylinder — a sight line that clears the top there clears the whole body.
+function LifePlan.isOccluded(
+	eyeX: number,
+	eyeZ: number,
+	eyeStuds: number,
+	x: number,
+	z: number,
+	occluder: Occluder
+): boolean
+	local dx = x - eyeX
+	local dz = z - eyeZ
+	local lengthSquared = dx * dx + dz * dz
+	if lengthSquared <= 1e-9 then
+		return false
+	end
+	-- Where along the sight line the ray is nearest the occluder axis, as a fraction of the way to
+	-- the actor. Beyond the actor (t > 1) or behind the camera (t <= 0) the cylinder is not between
+	-- the two, so it hides nothing. t == 1 is kept on purpose: that is an actor standing INSIDE the
+	-- footprint (a walker against a wall is the ordinary case of it), and the point of this test is
+	-- that the frame cannot promise a person it cannot see.
+	local t = ((occluder.x - eyeX) * dx + (occluder.z - eyeZ) * dz) / lengthSquared
+	if t <= 0 or t > 1 then
+		return false
+	end
+	local nearX = eyeX + dx * t - occluder.x
+	local nearZ = eyeZ + dz * t - occluder.z
+	if nearX * nearX + nearZ * nearZ > occluder.radius * occluder.radius then
+		return false
+	end
+	-- The line's height there: a camera above the occluder's top (an aerial or a raised pose)
+	-- looks over it.
+	local sightStuds = eyeStuds + (POSE_ACTOR_STUDS - eyeStuds) * t
+	return sightStuds <= occluder.heightStuds
+end
+
+--- True when nothing in `occluders` hides the ground point (x, z) from the pose's camera.
+function LifePlan.isVisibleFrom(pose: Pose, x: number, z: number, occluders: { Occluder }?): boolean
+	local list = occluders
+	if list == nil then
+		return true
+	end
+	local eyeStuds = LifePlan.poseEyeStuds(pose)
+	for _, occluder in list do
+		if LifePlan.isOccluded(pose.eye.x, pose.eye.z, eyeStuds, x, z, occluder) then
+			return false
+		end
+	end
+	return true
+end
+
 --- The fraction of `route` that a pose can see. A looping actor is inside the frame for exactly
 --- that fraction of its lap, so this is its time-average visibility. Two tests: the camera frame
 --- (wedge + street corridor profile) and street level (`corridorStuds`, 0 disables the second).
+
+--- `occluders` (ROUND-10) narrows every in-frame sample to one the camera can actually SEE: pass
+--- LifePlan.cityOccluders() for the occlusion-true share, nil/empty for the pure frustum share.
 function LifePlan.routeFrameShare(
 	route: Route,
 	pose: Pose,
 	stepStuds: number?,
-	corridorStuds: number?
+	corridorStuds: number?,
+	occluders: { Occluder }?
 ): number
 	local step = math.max(0.05, stepStuds or POSE_STEP_STUDS)
 	local corridor = if corridorStuds == nil then STREET_VISIBLE_STUDS else corridorStuds
@@ -1064,6 +1403,31 @@ function LifePlan.routeFrameShare(
 	local count = #points
 	if count == 0 then
 		return 0
+	end
+	-- Round-10: pre-filter the occluders to the ones this frame could possibly reach, so the inner
+	-- loop runs over a handful instead of all 49 (the landmark towers and the block cores the wedge
+	-- actually spans). A cylinder further than the far plane + its own radius can never be between
+	-- the camera and an in-frame actor.
+	local blockers: { Occluder } = {}
+	if occluders ~= nil then
+		for _, occluder in occluders do
+			local dx = occluder.x - pose.eye.x
+			local dz = occluder.z - pose.eye.z
+			local reach = math.sqrt(dx * dx + dz * dz) - occluder.radius
+			if reach <= frame.farStuds then
+				table.insert(blockers, occluder)
+			end
+		end
+	end
+	local eyeStuds = LifePlan.poseEyeStuds(pose)
+
+	local function hidden(x: number, z: number): boolean
+		for _, occluder in blockers do
+			if LifePlan.isOccluded(pose.eye.x, pose.eye.z, eyeStuds, x, z, occluder) then
+				return true
+			end
+		end
+		return false
 	end
 
 	local total = 0
@@ -1085,6 +1449,7 @@ function LifePlan.routeFrameShare(
 				if
 					LifePlan.inFrameOf(frame, x, z)
 					and (corridor <= 0 or LifePlan.studsToRoad(x, z) <= corridor)
+					and (#blockers == 0 or not hidden(x, z))
 				then
 					inside += slice
 				end
@@ -1187,6 +1552,9 @@ local function copiedPose(sourceName: string, asName: string): Pose
 				nearStuds = pose.nearStuds,
 				farStuds = pose.farStuds,
 				halfFovDegrees = pose.halfFovDegrees,
+				-- ROUND-10: the height the occlusion test needs travels with the copy, so a copied
+				-- pose cannot silently fall back to the default and hide more than it should.
+				eyeStuds = pose.eyeStuds,
 			}
 		end
 	end
@@ -1225,6 +1593,7 @@ local POSE_BEATS: { PoseBeat } = {
 			nearStuds = POSE_NEAR_STUDS,
 			farStuds = POSE_FAR_STUDS,
 			halfFovDegrees = POSE_HALF_FOV_DEGREES,
+			eyeStuds = 11,
 		},
 	},
 	{
@@ -1371,7 +1740,8 @@ end
 --- crowd the plan would build for `opts` (phase, demand facts, pools), then sum every actor's
 --- in-frame share. Cars are measured on their lane rings (insetRing), buses on their fixed loops.
 --- The traffic spread is always the DAY spread: the phase scales how much traffic exists, not
---- where it drives.
+--- where it drives. ROUND-10: "in-frame" means VISIBLE — the wedge, the street corridor AND the
+--- sight lines (LifePlan.cityOccluders); `opts.frustumOnly` restores the pre-round-10 number.
 function LifePlan.poseOccupancy(pose: Pose, opts: PoseOptions?): PoseOccupancy
 	local options: PoseOptions = opts or {}
 	local seed = options.seed or SEED
@@ -1383,12 +1753,15 @@ function LifePlan.poseOccupancy(pose: Pose, opts: PoseOptions?): PoseOccupancy
 
 	-- Cache the per-route share: 48 rings + 48 circuits + lanes repeat across poses and actors.
 	local shareCache: { [string]: number } = {}
+	local occluders: { Occluder }? = if options.frustumOnly == true
+		then nil
+		else LifePlan.cityOccluders()
 	local function share(route: Route): number
 		local cached = shareCache[route.name]
 		if cached ~= nil then
 			return cached
 		end
-		local value = LifePlan.routeFrameShare(route, pose, step, options.corridorStuds)
+		local value = LifePlan.routeFrameShare(route, pose, step, options.corridorStuds, occluders)
 		shareCache[route.name] = value
 		return value
 	end
@@ -1668,37 +2041,60 @@ type PoseShares = {
 	avenueLanes: { [number]: number },
 }
 
+-- `occluded` is the ROUND-10 default (what the frame can actually see — LifePlan.cityOccluders),
+-- `frustum` is the pre-round-10 pure wedge (kept for regression reads and for the spec's A/B of the
+-- two models). Keyed `{poseName}|{model}` so a spec can ask for either without touching the other.
 local poseShareCache: { [string]: PoseShares } = {}
 
-local function poseShares(pose: Pose): PoseShares
-	local cached = poseShareCache[pose.name]
+local function poseSharesFor(pose: Pose, occluded: boolean): PoseShares
+	local cacheKey = `{pose.name}|{if occluded then "occluded" else "frustum"}`
+	local cached = poseShareCache[cacheKey]
 	if cached ~= nil then
 		return cached
 	end
+	local occluders: { Occluder }? = if occluded then LifePlan.cityOccluders() else nil
 	local rings: { [number]: number } = {}
 	local ringLanes: { [number]: number } = {}
 	local avenueLanes: { [number]: number } = {}
 	for index, route in LifePlan.pedRoutes() do
-		local share = LifePlan.routeFrameShare(route, pose)
+		local share = LifePlan.routeFrameShare(route, pose, nil, nil, occluders)
 		if share > 0 then
 			rings[index] = share
 		end
 	end
 	for index, route in LifePlan.carRoutes() do
-		local share = LifePlan.routeFrameShare(LifePlan.insetRing(route, CAR_LANE_OFFSET), pose)
+		local share = LifePlan.routeFrameShare(
+			LifePlan.insetRing(route, CAR_LANE_OFFSET),
+			pose,
+			nil,
+			nil,
+			occluders
+		)
 		if share > 0 then
 			ringLanes[index] = share
 		end
 	end
 	for index, route in LifePlan.avenueCarRoutes() do
-		local share = LifePlan.routeFrameShare(LifePlan.insetRing(route, CAR_LANE_OFFSET), pose)
+		local share = LifePlan.routeFrameShare(
+			LifePlan.insetRing(route, CAR_LANE_OFFSET),
+			pose,
+			nil,
+			nil,
+			occluders
+		)
 		if share > 0 then
 			avenueLanes[index] = share
 		end
 	end
 	local built: PoseShares = { rings = rings, ringLanes = ringLanes, avenueLanes = avenueLanes }
-	poseShareCache[pose.name] = built
+	poseShareCache[cacheKey] = built
 	return built
+end
+
+--- Shares of one pose frame, occlusion-true (the round-10 default): the wedge AND the sight lines,
+--- so a walker behind a block or a landmark tower does not count as exposure.
+local function poseShares(pose: Pose): PoseShares
+	return poseSharesFor(pose, true)
 end
 
 local reservationCache: PoseReservations? = nil

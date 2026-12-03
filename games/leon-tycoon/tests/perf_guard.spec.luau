@@ -318,6 +318,8 @@ return function(t, m)
 			instances = 41022,
 			over = false,
 			classes = { Part = 12096, Script = 40 },
+			-- ROUND-10 (E2): the bound's denominator is the SERVER's count, published as an attribute.
+			serverParts = 20234,
 		}
 		-- Legacy shape (no budget injected): the world line still comes out, and the radius line is
 		-- the `unknown` one instead of a number nobody measured.
@@ -344,22 +346,62 @@ return function(t, m)
 		-- With a budget injected, the §13 lines print in order; a failed read replaces ONLY the
 		-- streaming line, and the budget's own streamingLine is never called to invent a verdict.
 		local streamingCalls = 0
+		local auditCalls: { [number]: number } = {}
 		local stubBudget = {
 			WORLD_PARTS = 61152,
-			INSTANCE_MULTIPLIER = 3,
+			INSTANCE_MULTIPLIER = 4.24,
 			TOP_CLASSES = 8,
-			auditLine = function(parts: number, instances: number, budget: number?)
+			BOUND_STEP = 5000,
+			SERVER_PART_ATTRIBUTE = "ServerPartCount",
+			REDUCTION_COST = { billboardLayer = 2, labelFace = 2, mergedFace = 1, blankGui = 2 },
+			SIGN_LAYERS = { fascia = "NameTag", roof = "RoofNameTag" },
+			SIGN_MAX_DISTANCE = { fascia = 120, roof = 150 },
+			auditLine = function(
+				serverParts: number,
+				instances: number,
+				budget: number?,
+				clientParts: number?
+			)
+				table.insert(auditCalls, serverParts)
 				return {
-					parts = parts,
+					serverParts = serverParts,
+					clientParts = if clientParts ~= nil then clientParts else 0,
+					multiplier = 4.24,
+					rawBound = serverParts * 4.24,
 					instances = instances,
 					budget = if budget ~= nil then budget else 61152,
-					limit = 183456,
-					surplus = 0,
+					limit = 90000,
+					surplus = instances - 90000,
 					overParts = false,
 					overInstances = false,
 					pass = true,
-					line = `[perf] instances={instances} parts={parts} budget=61152 verdict=ok`,
+					line = `[perf] instances={instances} serverParts={serverParts} bound=90000 verdict=ok`,
+					derivation = `ceil5000({serverParts}x4.24=85792)`,
 				}
+			end,
+			unboundedLine = function(instances: number, clientParts: number?): string
+				local context = if clientParts ~= nil
+					then ` (server did not publish ServerPartCount; client-visible parts={clientParts} are NOT a denominator)`
+					else " (server did not publish ServerPartCount)"
+				return `[perf] world instances={instances} serverParts=unknown bound=unknown verdict=unknown{context}`
+			end,
+			newReduction = function()
+				return { fasciaTags = 0, buriedFaces = 0, mergedFaces = 0, blankGuis = 0 }
+			end,
+			redundantFasciaTag = function(): boolean
+				return false
+			end,
+			blankLabel = function(text: string): boolean
+				return #text == 0
+			end,
+			signMaxDistance = function(): number
+				return 120
+			end,
+			reductionTotal = function(): number
+				return 0
+			end,
+			reductionLine = function(): string
+				return "[perf] reduce: nothing"
 			end,
 			topLine = function(): string
 				return "[perf] top classes: Part=12096 Script=40"
@@ -383,6 +425,9 @@ return function(t, m)
 			string.find(budgetUnknown.lines[4], "[perf] streaming=unknown", 1, true) == 1,
 			budgetUnknown.lines[4]
 		)
+		-- ROUND-10: the §13 verdict now takes the SERVER count as its denominator, with the client's
+		-- streamed count carried as context only.
+		assert(#auditCalls == 1 and auditCalls[1] == 20234, "the audit is given the server count")
 
 		local budgetKnown =
 			PerfGuard.auditReport(world, stubBudget, PerfGuard.streamingState(true, 1024, 64), 412)
@@ -426,5 +471,120 @@ return function(t, m)
 		local line = PerfGuard.describe(copy)
 		assert(string.find(line, "level=3", 1, true) ~= nil, line)
 		assert(string.find(line, "world=12096/", 1, true) ~= nil, line)
+	end)
+
+	-- ── round-10 (E2): the honest bound and the reduction pass ──────────────────────────────────
+	t:test(
+		"round-10: a missing server part count prints a refusal, never a client-shaped bound",
+		function()
+			local world = {
+				parts = 20175,
+				instances = 85670,
+				over = false,
+				classes = { Part = 20175, TextLabel = 1696 },
+				serverParts = nil,
+			}
+			local budgetCalls = 0
+			local stub = {
+				WORLD_PARTS = 61152,
+				INSTANCE_MULTIPLIER = 4.24,
+				TOP_CLASSES = 8,
+				BOUND_STEP = 5000,
+				SERVER_PART_ATTRIBUTE = "ServerPartCount",
+				REDUCTION_COST = { billboardLayer = 2, labelFace = 2, mergedFace = 1, blankGui = 2 },
+				SIGN_LAYERS = { fascia = "NameTag", roof = "RoofNameTag" },
+				SIGN_MAX_DISTANCE = { fascia = 120, roof = 150 },
+				auditLine = function(
+					serverParts: number,
+					instances: number,
+					budget: number?,
+					clientParts: number?
+				): PerfGuard.BudgetAudit
+					budgetCalls += 1
+					error(
+						`auditLine must not be called without a server count ({serverParts}/{instances}/{budget}/{clientParts})`
+					)
+				end,
+				topLine = function(): string
+					return "[perf] instances top8: Part=20175"
+				end,
+				bucketLine = function(): string
+					return "[perf] instances by kind: part=20175 (100%)"
+				end,
+				streamingLine = function(): string
+					return "[perf] streaming=on radius=1000 target=1000 verdict=ok"
+				end,
+				targetsLine = function(): string
+					return "[perf] targets desktop>=55 fps"
+				end,
+				unboundedLine = function(instances: number, clientParts: number?): string
+					return `[perf] world instances={instances} serverParts=unknown bound=unknown verdict=unknown (server did not publish ServerPartCount; client-visible parts={clientParts} are NOT a denominator)`
+				end,
+				newReduction = function()
+					return { fasciaTags = 0, buriedFaces = 0, mergedFaces = 0, blankGuis = 0 }
+				end,
+				redundantFasciaTag = function(): boolean
+					return false
+				end,
+				blankLabel = function(): boolean
+					return false
+				end,
+				signMaxDistance = function(): number
+					return 120
+				end,
+				reductionTotal = function(): number
+					return 0
+				end,
+				reductionLine = function(): string
+					return "[perf] reduce: nothing"
+				end,
+			}
+			local report = PerfGuard.auditReport(
+				world,
+				stub :: PerfGuard.BudgetApi,
+				PerfGuard.streamingState(true, 1000, 64),
+				2489
+			)
+			assert(budgetCalls == 0, "no server count means no bound is computed at all")
+			assert(#report.lines == 5, `the five §13 lines still print (got {#report.lines})`)
+			assert(
+				string.find(report.lines[1], "bound=unknown", 1, true) ~= nil,
+				`the first line is the refusal: {report.lines[1]}`
+			)
+			assert(
+				string.find(report.lines[1], "client-visible parts=20175", 1, true) ~= nil,
+				"the client count is named as context, not used"
+			)
+			assert(#report.warns == 1, `one warning, got {#report.warns}`)
+			assert(
+				string.find(report.warns[1], "ServerPartCount", 1, true) ~= nil,
+				`the warning names the missing attribute: {report.warns[1]}`
+			)
+			assert(
+				string.find(report.warns[1], "not the denominator", 1, true) ~= nil,
+				report.warns[1]
+			)
+		end
+	)
+
+	t:test(
+		"round-10: the trim is a no-op without an injected budget (nothing to price it by)",
+		function()
+			-- `PerfGuard.trim` must be callable before start() (a QA relay could fire early) and must not
+			-- touch the DataModel when it has no cost table: guessing a deletion's worth is worse than
+			-- deleting nothing.
+			local tally = PerfGuard.trim()
+			assert(tally.fasciaTags == 0, "no fascia tags without a budget")
+			assert(tally.buriedFaces == 0 and tally.mergedFaces == 0, "no faces touched")
+			assert(tally.blankGuis == 0, "no plates touched")
+		end
+	)
+
+	t:test("round-10: the guard exposes the reduction entry point the QA relay calls", function()
+		assert(type(PerfGuard.trim) == "function", "Perf.trim needs PerfGuard.trim")
+		assert(
+			PerfGuard.SERVER_PART_ATTRIBUTE == "ServerPartCount",
+			"the guard reads the attribute PerfBudget names"
+		)
 	end)
 end

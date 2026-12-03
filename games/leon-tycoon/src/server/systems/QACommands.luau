@@ -50,6 +50,13 @@
 --   Offline.rejoin {hours}              full rejoin: catch-up replay + every digest line, printed
 --   Campaign.drive {slabId?}            start a campaign, print the market's demand multiplier
 --   Upgrade.drive {slabId?,tier?}       buy the supplier ladder, then prove the tier-3 cap refuses
+--   Camera.session {}                   re-baseline the capture session's canonical viewport from the
+--                                       live window (round-10: live-as-canonical)
+--   Perf.bound {}                       the honest instance bound: server part count x measured
+--                                       multiplier, ceil-5k, printed as a derivation + published as
+--                                       workspace:GetAttribute("ServerPartCount") (round-10, E2)
+--   Perf.trim {}                        the client reduction pass (duplicate name tags, buried sign
+--                                       faces, surplus GUIs, blank plates) + instances saved
 --
 -- CLIENT RELAY (round-04): Input.fire, Map.select, Asset.scan, Auction.start and Auction.bid run on
 -- the CLIENT (this file creates the Studio-only RemoteEvent `QAClientCommand`; init.client.luau
@@ -99,6 +106,7 @@ local ClockLogic = require(Game:WaitForChild("ClockLogic"))
 -- a rejoin prints (SettlementLogic). Both are engine-free shared modules, so this file only borrows
 -- their TYPES and their pure rules - the mutations still go through BusinessSystem / SettlementSystem.
 local MarketLogic = require(Game:WaitForChild("MarketLogic"))
+local PerfBudget = require(Game:WaitForChild("PerfBudget"))
 local SettlementLogic = require(Game:WaitForChild("SettlementLogic"))
 
 local DataSystem = require(script.Parent.DataSystem)
@@ -1103,7 +1111,9 @@ end
 
 --- Move the game camera to a named capture pose (Scriptable CFrame) and print the viewport +
 --- resulting CFrame from the client — the deterministic-capture contract (round-07). The pose
---- table lives in init.client's relay branch; this side validates + dispatches.
+--- table lives in init.client's relay branch; this side validates + dispatches. Round-10: the CLIENT
+--- prints the whole contract (live viewport, session canonical, drift, stable stamp) because only the
+--- client can read `workspace.CurrentCamera.ViewportSize` — this side only reports the dispatch.
 local function cameraSpec(player: Player, parsed: ParsedArgs): Response
 	local pose = parsed.pose :: string
 	if not dispatchToClient(player, "Camera.spec", { pose = pose }) then
@@ -1111,6 +1121,107 @@ local function cameraSpec(player: Player, parsed: ParsedArgs): Response
 	end
 	print(`[QA] Camera.spec {pose} - dispatched to {player.Name}'s client (capture pose)`)
 	return ok({ pose = pose, dispatched = true })
+end
+
+--- `Camera.session {}` — re-baseline the capture session's canonical viewport (round-10, B11). The
+--- CLIENT owns `workspace.CurrentCamera.ViewportSize`, so the line is printed there.
+local function cameraSession(player: Player, _parsed: ParsedArgs): Response
+	if not dispatchToClient(player, "Camera.session", {}) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(`[QA] Camera.session - dispatched to {player.Name}'s client (re-baseline the viewport)`)
+	return ok({ dispatched = true })
+end
+
+-- ── round-10: the honest instance bound and the reduction pass (E2) ───────────────────────────
+-- The client's `[perf] world …` line used to divide by whatever the camera had streamed in, so the
+-- "bound" moved with the camera (79,612 / 64,792 / 80,700 for one city) and round-09's surplus swung
+-- 4,970 -> 16,189 without an instance being added. The SERVER is the only side that holds the whole
+-- city, so the server measures it: one walk over WorldGen's two folders, published as a workspace
+-- attribute the client audit reads. Streaming-independent, deterministic, and cheap enough to do once
+-- at boot (anchored parts, one GetDescendants per folder).
+
+export type ServerPartCount = {
+	parts: number,
+	-- Per-folder breakdown, so a critic can see which folder grew (City vs the distant Horizon ring).
+	folders: { [string]: number },
+}
+
+--- Count the BaseParts the SERVER holds under WorldGen's folders. Read-only.
+local function countServerParts(): ServerPartCount
+	local folders: { [string]: number } = {}
+	local total = 0
+	for _, name in PerfBudget.SERVER_PART_FOLDERS do
+		local folder = workspace:FindFirstChild(name)
+		local count = 0
+		if folder ~= nil then
+			for _, descendant in folder:GetDescendants() do
+				if descendant:IsA("BasePart") then
+					count += 1
+				end
+			end
+		end
+		folders[name] = count
+		total += count
+	end
+	return { parts = total, folders = folders }
+end
+
+--- Publish the server's part count to every client (`workspace:GetAttribute`). Returns the count and
+--- the verdict line, so the boot call and `Perf.bound {}` print the SAME evidence.
+local function publishServerParts(): ServerPartCount
+	local counted = countServerParts()
+	if counted.parts <= 0 then
+		-- WorldGen has not built the city yet (or it was destroyed): publishing 0 would hand the client
+		-- a zero denominator, which its audit reads as "not measured" instead of as a bound.
+		warn(
+			`[perf] server part count is 0 - Workspace.City/Horizon are empty, so the instance bound stays unknown`
+		)
+		return counted
+	end
+	workspace:SetAttribute(PerfBudget.SERVER_PART_ATTRIBUTE, counted.parts)
+	local budget = PerfBudget.auditLine(counted.parts, 0, PerfBudget.WORLD_PARTS)
+	local breakdown: { string } = {}
+	for _, name in PerfBudget.SERVER_PART_FOLDERS do
+		table.insert(breakdown, `{name}={counted.folders[name]}`)
+	end
+	print(
+		`[perf] server parts={counted.parts} ({table.concat(breakdown, " ")})`
+			.. ` -> workspace:{PerfBudget.SERVER_PART_ATTRIBUTE}={counted.parts}`
+			.. ` ${if budget.overParts then "parts=over" else "parts=ok"}`
+			.. ` budget={PerfBudget.WORLD_PARTS} multiplier={PerfBudget.INSTANCE_MULTIPLIER}`
+			.. ` bound={PerfBudget.instanceBound(counted.parts)}`
+			.. ` derivation={budget.derivation}`
+	)
+	return counted
+end
+
+--- `Perf.bound {}` — re-measure + re-publish on demand and print the derivation next to the §13
+--- verdict, so a critic can check the bound without a reboot (and after WorldGen rebuilt the city).
+local function perfBound(_player: Player, _parsed: ParsedArgs): Response
+	local counted = publishServerParts()
+	local bound = PerfBudget.instanceBound(counted.parts)
+	local limit = PerfBudget.auditLine(counted.parts, 0, PerfBudget.WORLD_PARTS)
+	print(
+		`[QA] Perf.bound serverParts={counted.parts}`
+			.. ` x{PerfBudget.INSTANCE_MULTIPLIER} = {math.floor(limit.rawBound + 0.5)}`
+			.. ` -> bound={bound} (ceil {PerfBudget.BOUND_STEP})`
+			.. ` parts={if limit.overParts then "over" else "ok"}`
+			.. ` budget={PerfBudget.WORLD_PARTS}`
+			.. ` - the CLIENT prints the instance verdict against this bound`
+	)
+	return ok({ serverParts = counted.parts, bound = bound, derivation = limit.derivation })
+end
+
+--- `Perf.trim {}` — the client owns the instances being trimmed (Stats.InstanceCount is a client
+--- metric and every rule reads a `BillboardGui`/`SurfaceGui` the client holds), so the pass runs there
+--- and prints its own tally.
+local function perfTrim(player: Player, _parsed: ParsedArgs): Response
+	if not dispatchToClient(player, "Perf.trim", {}) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(`[QA] Perf.trim - dispatched to {player.Name}'s client (reduction pass)`)
+	return ok({ dispatched = true })
 end
 
 --- Select a block in CityMap and print the rendered detail card text. The client owns the render,
@@ -1880,6 +1991,10 @@ local handlers: { [string]: Handler } = {
 	["Auction.settle"] = auctionSettle,
 	["Input.fire"] = inputFire,
 	["Camera.spec"] = cameraSpec,
+	["Camera.session"] = cameraSession,
+	-- Round-10 (E2): the honest bound and the reduction pass.
+	["Perf.bound"] = perfBound,
+	["Perf.trim"] = perfTrim,
 	["Map.select"] = mapSelect,
 	["Permits.walk"] = permitsWalk,
 	["QA.hardening"] = hardeningCommand,
@@ -1938,6 +2053,26 @@ local function init()
 		return
 	end
 	inited = true
+	-- ROUND-10 (E2): publish the SERVER's part count as soon as WorldGen has produced the city, on
+	-- EVERY server (this is a measurement, not a QA hook — the QA remote below stays Studio-only).
+	-- WorldGen runs later in init.server's ORDER, so this waits for the folder instead of racing it;
+	-- the client's 3 s audit then has the attribute before it needs a denominator.
+	task.spawn(function(): ()
+		for _ = 1, 120 do
+			if workspace:FindFirstChild("City") ~= nil then
+				local published, failure = pcall(publishServerParts)
+				if not published then
+					warn(`[perf] server part publish failed ({failure})`)
+				end
+				return
+			end
+			task.wait(0.25)
+		end
+		warn(
+			`[perf] WorldGen never produced Workspace.City - `
+				.. `{PerfBudget.SERVER_PART_ATTRIBUTE} stays unpublished (the client bound will read unknown)`
+		)
+	end)
 	if not RunService:IsStudio() then
 		return
 	end
@@ -2007,6 +2142,11 @@ local QACommands = {
 	hardening = hardeningReport,
 	-- The QA surface's own sliding window (used/budget), so a reviewer can watch it free up.
 	callWindow = callWindow,
+	-- ROUND-10 (E2): the authoritative part count and its publication. Exposed because the client's
+	-- instance bound is only as honest as this measurement, and a critic should be able to run it
+	-- without knowing which local closed over it.
+	countServerParts = countServerParts,
+	publishServerParts = publishServerParts,
 }
 
 return QACommands

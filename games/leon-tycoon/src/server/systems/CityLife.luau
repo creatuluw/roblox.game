@@ -65,6 +65,17 @@
 -- stats().poseEstimates carries the same rows so a critic asserts numbers instead of counting
 -- pixels. The night crowd additionally skews 3x onto the lamp-lit rings (LifePlan.litRings).
 --
+-- ROUND-10 #3 (round-09 critic: "only avenue-a kept its promise"):
+--   * The estimates are OCCLUSION-TRUE. LifePlan.cityOccluders models every landmark tower and the
+--     built core of every non-park block as a standing cylinder, and a walker behind one no longer
+--     counts as exposure. The reserves are sized on the same visible shares, so the promise and the
+--     frame are measured with one ruler: business-row's visible curb drops 282 -> 133 studs and the
+--     reserved crowd moves accordingly.
+--   * The plaza's two leaderboard walls get an AUDIENCE: LifePlan.wallWalkers places >= 6 walkers on
+--     the ring around the boards (LifePlan.wallRoute, a 16-gon of radius 30 on the park grass) in
+--     EVERY phase, counted out of the same pool (never on top of the ADR-009 cap). The log prints
+--     `[CityLife] plaza wall crowd 8 (...)` and stats().wallCrowd carries the number.
+--
 -- NETWORK CONTRACT (why there is a remote here at all)
 -- 500 moving parts can never be a per-part CFrame replication stream, so every actor is published
 -- as ONE packed tick through ONE RemoteEvent, ReplicatedStorage.Remotes.CityLife, at 10 Hz:
@@ -258,8 +269,14 @@ export type LifeStats = {
 	density: { LifePlan.PoseOccupancy },
 	-- ROUND-08: the canonical poses' guaranteed exposure, computed from the allocation this pool was
 	-- built with (reserved places + demand spread). `peds`/`cars` are what each judged frame should
-	-- read; `pass` is the floor test; `litPeds` is the night-cluster bar.
+	-- read; `pass` is the floor test; `litPeds` is the night-cluster bar. ROUND-10: the numbers are
+	-- occlusion-true (LifePlan.cityOccluders), so they are what the camera can see, not what the
+	-- wedge contains.
 	poseEstimates: { LifePlan.PoseEstimate },
+	-- ROUND-10: how many of the walkers are the plaza leaderboard walls' audience (LifePlan.
+	-- wallWalkers, a fixed ring of >= 6 in every phase), and that ring's length in studs.
+	wallCrowd: number,
+	wallRingStuds: number,
 }
 
 export type CityLifeModule = {
@@ -362,6 +379,9 @@ local lastRebuildAt = 0
 local lastDensity: { LifePlan.PoseOccupancy } = {}
 -- The canonical poses' computed exposure for the pool above (round-08, LifePlan.poseEstimates).
 local lastPoseEstimates: { LifePlan.PoseEstimate } = {}
+-- ROUND-10: the plaza wall audience (LifePlan.wallWalkers) — counted out of the same pool, so the
+-- ADR-009 caps still hold and `stats().wallCrowd` plus `stats().npcs` always add up.
+local wallCount = 0
 
 --- One log line of street-level density: `avenue 12.4p/5.1c, business-row 9.0p/6.2c, ...`.
 local function densityLine(): string
@@ -372,11 +392,13 @@ local function densityLine(): string
 	if #parts == 0 then
 		return "not measured"
 	end
-	return table.concat(parts, ", ")
+	return `(occlusion-true) {table.concat(parts, ", ")}`
 end
 
 --- One log line of pose beats: `avenue-a 12.4p/5.3c (beat 8/5) PASS, ...`. The number the critic
---- can hold against a screenshot, and the floor it is held to, on the same line.
+--- can hold against a screenshot, and the floor it is held to, on the same line. ROUND-10: the
+--- numbers are occlusion-true (LifePlan.cityOccluders), and the line says so, because a promise the
+--- frame cannot keep is the round-09 defect.
 local function poseLine(): string
 	local parts: { string } = {}
 	for _, row in lastPoseEstimates do
@@ -949,8 +971,30 @@ local function rebuildPool(demand: Demand): ()
 	local nextId = 1
 
 	local pedRoutes = LifePlan.pedRoutes()
+
+	-- ROUND-10: the plaza leaderboard walls' audience comes out of the SAME pool (never on top of
+	-- it, so the ADR-009 cap still binds) and is placed on its own ring, in every phase: >= 6 people
+	-- in front of the boards day and night, which is the round-09 gap.
+	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase)
+	local wallWanted = math.min(LifePlan.wallCrowd(demand.phase), people)
+	local wallRoute = LifePlan.wallRoute()
+	local wallSpots = LifePlan.wallWalkers(demand.phase, wallWanted)
+	for _, spot in wallSpots do
+		local actor = newActor(nextId, "ped", wallRoute)
+		nextId += 1
+		actor.speed = spot.speedStudsPerSec
+		actor.dir = if spot.reverse then -1 else 1
+		actor.t = spot.startT
+		actor.baseY = PED_PIVOT_Y
+		actor.variant = LifePlan.variantOf(spot.tintSeed)
+		actor.walked = spot.startT * 23
+		addActor(actor)
+		pedCount += 1
+	end
+	wallCount = #wallSpots
+
 	local pedSpots = LifePlan.npcSpawns(pedRoutes, LifePlan.SEED, {
-		people = demand.peakPeople,
+		people = people - wallCount,
 		phase = demand.phase,
 		weights = demand.pedWeights,
 	})
@@ -1063,6 +1107,7 @@ local function supervise(): ()
 	end
 	print(`[CityLife] density {densityLine()}`)
 	print(`[CityLife] pose beats {poseLine()}`)
+	print(`[CityLife] plaza wall crowd {wallCount} ({LifePlan.wallRoute().name}, phase {phase})`)
 end
 
 --- Workspace.City when WorldGen has run, otherwise Workspace itself (a life layer without a
@@ -1127,6 +1172,10 @@ function CityLife.init(): ()
 	)
 	print(`[CityLife] density {densityLine()}`)
 	print(`[CityLife] pose beats {poseLine()}`)
+	print(
+		`[CityLife] plaza wall crowd {wallCount} ({LifePlan.wallRoute().name}, `
+			.. `{string.format("%.0f", LifePlan.wallRoute().length)} studs, phase {phase})`
+	)
 
 	sendRoster(nil)
 	startLoop()
@@ -1142,6 +1191,8 @@ function CityLife.stats(): LifeStats
 		serverVisuals = serverVisuals,
 		density = lastDensity,
 		poseEstimates = lastPoseEstimates,
+		wallCrowd = wallCount,
+		wallRingStuds = LifePlan.wallRoute().length,
 	}
 end
 

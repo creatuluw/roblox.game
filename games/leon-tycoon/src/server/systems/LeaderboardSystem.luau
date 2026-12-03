@@ -34,11 +34,18 @@
 -- A settlement, profile load or board read can never be lost to a disabled DataStore.
 --
 -- READABLE SURFACE (round-04 decision, round-03b C16 gap 3): the 3D plaza walls carry the HEADER and
--- a six-row read, and the client panel (src/client/ui/LeaderboardPanel.luau) is declared the
--- readable surface for row text: 18 px rows on a cream card inside the CityMap screen, versus a
--- SurfaceGui read from 20+ studs. The wall row font is deliberately NOT inflated - six rows at
--- ~0.58 studs of glyph height is what a 16x6 wall can carry, and a bigger font would cut the row
--- budget the wall depends on (`LeaderboardLogic.WALL_ROWS`).
+-- a five-row read, and the client panel (src/client/ui/LeaderboardPanel.luau) is declared the readable
+-- surface for row text: 18 px rows on a cream card inside the CityMap screen, versus a SurfaceGui read
+-- from 20+ studs.
+--
+-- ROUND-10 #5 (round-09 wart 6: "wall text illegible at plaza distance"): the wall row font is now
+-- sized by arithmetic instead of inherited from a 6-row budget. src/shared/WallText.luau owns the
+-- contract - an 8.5-stud face buys 5 rows in its 0.72-fraction well, i.e. a 1.224-stud band and a
+-- ~0.88-stud cap height against a 0.80-stud floor - and src/server/systems/PlazaSystem.luau applies
+-- it and prints the derivation at boot. The two rows that went to legibility are not lost content:
+-- the wall's footer names the board and `TOP 25 DESC`, and the map panel scrolls the full top 25.
+-- tests/wall_text.spec.luau asserts the floor for every wall height, so a shorter wall cannot quietly
+-- regress to 0.58-stud glyphs.
 --
 -- READ PATH: `Net.remote("LeaderboardSync")` fires one snapshot per player on join and on every
 -- write (top-25 rows x2, the viewer's rank even when he is outside the cut). No per-frame traffic:

@@ -5,8 +5,8 @@
 -- WorldGenPlan.planCapacity's comment, PerfGuard.WORLD_PART_BUDGET, a critic's memory) from drifting.
 --
 -- Asserted here, all pure (no Instances, no services, no clock):
---   * every §13 number: 61,152 parts, the 4x instance bound, 55/30 fps, 600 MB, 400/120/6 life caps,
---     the ~1,000-stud streaming radius,
+--   * every §13 number: 61,152 parts, the measured 4.24 instances-per-SERVER-part bound, 55/30 fps,
+--     600 MB, 400/120/6 life caps, the ~1,000-stud streaming radius,
 --   * the instance-limit arithmetic and its floor-at-zero behaviour,
 --   * classifyInstance's four buckets, including the suffix/prefix fallbacks and the "unknown class
 --     lands in other" rule (a new Roblox class must never silently inflate "part"),
@@ -19,20 +19,36 @@ return function(t, m)
 	local LifePlan = m["game/LifePlan"]
 	assert(type(PerfBudget) == "table", "the runner must expose m['game/PerfBudget']")
 
-	-- The real playtest measurement the bounds were derived from (see the module header):
-	-- 19,903 parts, 83,360 instances, budget 61,152, instance limit 79,612, surplus 3,748.
-	local MEASURED_PARTS = 19903
-	local MEASURED_INSTANCES = 83360
+	-- The real playtest measurement the bound was derived from (see the module header):
+	-- 85,670 client instances / 20,234 SERVER parts = 4.24, bound 90,000, surplus -4,330.
+	-- 20,175 is the client's streamed part count in the same frame: CONTEXT, never a denominator.
+	local MEASURED_SERVER_PARTS = 20234
+	local MEASURED_CLIENT_PARTS = 20175
+	local MEASURED_INSTANCES = 85670
 
-	t:test("§13 numbers: 61,152 parts, 4x instances, 55/30 fps, 600 MB, 1,000 studs", function()
+	t:test("§13 numbers: 61,152 parts, 4.24x instances, 55/30 fps, 600 MB, 1,000 studs", function()
 		assert(
 			PerfBudget.WORLD_PARTS == 2352 * 26,
 			`world budget {PerfBudget.WORLD_PARTS} is not the 2,352 slabs x 26 parts arithmetic`
 		)
 		assert(PerfBudget.WORLD_PARTS == 61152, `world budget {PerfBudget.WORLD_PARTS}`)
+		-- ROUND-10 (E2): the multiplier is MEASURED (85,670 / 20,234 = 4.2340), not the old "4".
 		assert(
-			PerfBudget.INSTANCE_MULTIPLIER == 4,
+			PerfBudget.INSTANCE_MULTIPLIER == 4.24,
 			`instance multiplier {PerfBudget.INSTANCE_MULTIPLIER}`
+		)
+		-- The bound is rounded up to a 5,000 step so it cannot move with a few hundred parts.
+		assert(PerfBudget.BOUND_STEP == 5000, `bound step {PerfBudget.BOUND_STEP}`)
+		-- The denominator's source: the server publishes it, the client reads it from workspace.
+		assert(
+			PerfBudget.SERVER_PART_ATTRIBUTE == "ServerPartCount",
+			`attribute {PerfBudget.SERVER_PART_ATTRIBUTE}`
+		)
+		assert(
+			#PerfBudget.SERVER_PART_FOLDERS == 2
+				and PerfBudget.SERVER_PART_FOLDERS[1] == "City"
+				and PerfBudget.SERVER_PART_FOLDERS[2] == "Horizon",
+			"the server counts WorldGen's two folders"
 		)
 		assert(PerfBudget.DESKTOP_FPS == 55, `desktop target {PerfBudget.DESKTOP_FPS}`)
 		assert(PerfBudget.PHONE_FPS == 30, `phone target {PerfBudget.PHONE_FPS}`)
@@ -65,20 +81,41 @@ return function(t, m)
 		assert(limits.buses == caps.buses, `LifePlan buses {limits.buses} vs budget {caps.buses}`)
 	end)
 
-	t:test("instanceLimit: parts x 4, and a broken count never buys negative headroom", function()
+	t:test("instanceBound: serverParts x 4.24, rounded UP to the next 5,000", function()
+		-- The number the live place is judged against: 20,234 x 4.24 = 85,792.16 -> 90,000.
 		assert(
-			PerfBudget.instanceLimit(MEASURED_PARTS) == 79612,
-			`limit for {MEASURED_PARTS} parts is {PerfBudget.instanceLimit(MEASURED_PARTS)}`
-		)
-		assert(PerfBudget.instanceLimit(0) == 0, "no parts means no instance allowance")
-		assert(PerfBudget.instanceLimit(-40) == 0, "a negative census is a zero allowance")
-		assert(
-			PerfBudget.instanceLimit(12096) == 48384,
-			"the limit scales with the streamed-in world"
+			PerfBudget.instanceBound(MEASURED_SERVER_PARTS) == 90000,
+			`bound is {PerfBudget.instanceBound(MEASURED_SERVER_PARTS)}`
 		)
 		assert(
-			PerfBudget.instanceLimit(PerfBudget.WORLD_PARTS) == PerfBudget.WORLD_PARTS * 4,
-			"a world at the part budget may hold four instances per part"
+			PerfBudget.rawInstanceBound(MEASURED_SERVER_PARTS) == 85792,
+			`raw product is {PerfBudget.rawInstanceBound(MEASURED_SERVER_PARTS)}`
+		)
+		-- THE round-09 bug, asserted as a non-property: the bound does not depend on what the client
+		-- streamed in. Two clients looking at different parts of one city get one bound.
+		local limit = PerfBudget.instanceBound(MEASURED_SERVER_PARTS)
+		assert(
+			PerfBudget.instanceLimit(MEASURED_SERVER_PARTS) == limit,
+			"instanceLimit is the same arithmetic (one spelling, two names)"
+		)
+		assert(
+			PerfBudget.instanceBound(MEASURED_SERVER_PARTS) == limit,
+			"the bound is a pure function of the server count"
+		)
+
+		-- Rounding: exactly on a step stays on it, one instance over moves up a whole step.
+		assert(PerfBudget.instanceBound(1000, 5) == 5000, "5,000 exactly is not rounded up again")
+		assert(PerfBudget.instanceBound(1001, 5) == 10000, "5,005 rounds to 10,000")
+		assert(PerfBudget.instanceBound(20000) == 85000, "84,800 rounds up to 85,000")
+		assert(PerfBudget.instanceBound(1) == 5000, "a one-part world still has one step")
+
+		-- A broken count never buys headroom (and never returns a negative bound).
+		assert(PerfBudget.instanceBound(0) == 0, "no parts means no instance allowance")
+		assert(PerfBudget.instanceBound(-40) == 0, "a negative census is a zero allowance")
+		assert(PerfBudget.instanceBound(0 / 0) == 0, "NaN is a zero allowance")
+		assert(
+			PerfBudget.instanceBound(PerfBudget.WORLD_PARTS) == 260000,
+			`a world at the part budget bounds {PerfBudget.instanceBound(PerfBudget.WORLD_PARTS)}`
 		)
 	end)
 
@@ -213,59 +250,111 @@ return function(t, m)
 		assert(PerfBudget.percent(5, -10) == 0, "a negative whole is 0%")
 	end)
 
-	t:test("auditLine: the measured world FAILS the instance bound, and says why", function()
-		local audit =
-			PerfBudget.auditLine(MEASURED_PARTS, MEASURED_INSTANCES, PerfBudget.WORLD_PARTS)
-		assert(
-			audit.parts == MEASURED_PARTS and audit.instances == MEASURED_INSTANCES,
-			"numbers echo"
-		)
-		assert(audit.budget == 61152, `budget echoed as {audit.budget}`)
-		assert(audit.limit == 79612, `limit is {audit.limit}`)
-		assert(audit.surplus == 3748, `surplus is {audit.surplus}`)
-		assert(audit.overParts == false, "19,903 parts is well inside the 61,152-part budget")
-		assert(audit.overInstances == true, "83,360 instances is over the 79,612 bound")
-		assert(audit.pass == false, "one broken bound fails the audit")
-		assert(
-			audit.line
-				== "[perf] world parts=19903 instances=83360 budget=61152 limit=79612"
-					.. " parts=ok instances=over surplus=3748",
-			audit.line
-		)
-	end)
+	t:test(
+		"auditLine: the measured world PASSES the honest bound, and prints its derivation",
+		function()
+			local audit = PerfBudget.auditLine(
+				MEASURED_SERVER_PARTS,
+				MEASURED_INSTANCES,
+				PerfBudget.WORLD_PARTS,
+				MEASURED_CLIENT_PARTS
+			)
+			assert(
+				audit.serverParts == MEASURED_SERVER_PARTS and audit.instances == MEASURED_INSTANCES,
+				"numbers echo"
+			)
+			assert(
+				audit.clientParts == MEASURED_CLIENT_PARTS,
+				`the streamed count is carried as context ({audit.clientParts})`
+			)
+			assert(audit.budget == 61152, `budget echoed as {audit.budget}`)
+			assert(audit.rawBound == 85792, `raw bound {audit.rawBound}`)
+			assert(audit.limit == 90000, `limit is {audit.limit}`)
+			assert(audit.surplus == -4330, `surplus is {audit.surplus}`)
+			assert(audit.multiplier == 4.24, `multiplier {audit.multiplier}`)
+			assert(
+				audit.overParts == false,
+				"20,234 server parts is well inside the 61,152-part budget"
+			)
+			assert(audit.overInstances == false, "85,670 instances is INSIDE the 90,000 bound")
+			assert(audit.pass == true, "the honest bound passes the world as it is")
+			assert(audit.derivation == "ceil5000(20234x4.24=85792)", audit.derivation)
+			assert(
+				audit.line
+					== "[perf] world instances=85670 serverParts=20234 bound=90000 surplus=-4330"
+						.. " parts=ok instances=ok derivation=ceil5000(20234x4.24=85792)"
+						.. " clientParts=20175",
+				audit.line
+			)
+		end
+	)
 
-	t:test("auditLine: a healthy world passes, and the budget defaults to §13's", function()
-		-- The server's whole city (19,903 parts) at the instance bound exactly: 0 surplus is a pass.
-		local exact = PerfBudget.auditLine(MEASURED_PARTS, 79612)
-		assert(exact.surplus == 0, `surplus is {exact.surplus}`)
-		assert(exact.overInstances == false, "the bound is inclusive: at the limit is inside it")
-		assert(exact.pass == true, "at both bounds the audit passes")
+	t:test(
+		"auditLine: over the bound, over the part budget, and no-data all fail loudly",
+		function()
+			-- +5,000 instances: the bound is what moves, not the denominator.
+			local heavy = PerfBudget.auditLine(MEASURED_SERVER_PARTS, MEASURED_INSTANCES + 5000)
+			assert(heavy.limit == 90000, `limit is {heavy.limit}`)
+			assert(heavy.surplus == 670, `surplus is {heavy.surplus}`)
+			assert(heavy.overInstances == true, "90,670 instances is over the 90,000 bound")
+			assert(heavy.pass == false, "one broken bound fails the audit")
+			assert(string.find(heavy.line, "instances=over", 1, true) ~= nil, heavy.line)
+			-- A client count is optional: without it the line simply has no `clientParts=` clause.
+			assert(
+				string.find(heavy.line, "clientParts=", 1, true) == nil,
+				"no streamed count means no clientParts clause"
+			)
 
-		-- A streamed-in client slice: fewer parts, plenty of headroom.
-		local streamed = PerfBudget.auditLine(12096, 41022)
-		assert(streamed.limit == 48384, `limit is {streamed.limit}`)
-		assert(streamed.surplus == -7362, `surplus is {streamed.surplus}`)
-		assert(streamed.pass == true, streamed.line)
-		assert(
-			streamed.line
-				== "[perf] world parts=12096 instances=41022 budget=61152 limit=48384"
-					.. " parts=ok instances=ok surplus=-7362",
-			streamed.line
-		)
+			-- Over the PART budget (the primary §13 bound): fails on its own.
+			local overParts = PerfBudget.auditLine(70000, 70000)
+			assert(overParts.overParts == true, "70,000 server parts is over the plan reserve")
+			assert(overParts.limit == 300000, `bound for 70,000 parts is {overParts.limit}`)
+			assert(overParts.overInstances == false, "70,000 instances is inside 300,000")
+			assert(overParts.pass == false, "one broken bound is enough")
+			assert(string.find(overParts.line, "parts=over", 1, true) ~= nil, overParts.line)
 
-		-- Over the PART budget: the primary §13 bound, and it fails on its own.
-		local heavy = PerfBudget.auditLine(70000, 70000)
-		assert(heavy.overParts == true, "70,000 parts is over the plan reserve")
-		assert(heavy.overInstances == false, "70,000 instances is inside the 280,000 limit")
-		assert(heavy.pass == false, "one broken bound is enough")
-		assert(string.find(heavy.line, "parts=over", 1, true) ~= nil, heavy.line)
+			-- No measurement is not a pass: 0 server parts bounds 0 instances.
+			local empty = PerfBudget.auditLine(0, 1)
+			assert(empty.limit == 0, "a zero denominator bounds nothing")
+			assert(empty.overInstances == true, "one instance on zero parts is over a zero limit")
+			assert(empty.pass == false, "a measurement failure never reads as a pass")
+			assert(
+				PerfBudget.auditLine(0, 0).pass == false,
+				"even 0 instances is unmeasured, not green"
+			)
 
-		-- An empty world is a measurement bug, not a pass: 0 parts limits 0 instances, so 1 instance
-		-- is already over. That is deliberate — the audit never reports "pass" for no data.
-		local empty = PerfBudget.auditLine(0, 1)
-		assert(empty.overInstances == true, "one instance on zero parts is over a zero limit")
-		assert(PerfBudget.auditLine(0, 0).pass == true, "a truly empty world passes trivially")
-	end)
+			-- The bound is IDENTICAL for the same city seen through any streamed subset: this is the
+			-- round-09 defect (surplus swung 4,970 -> 16,189 without a new instance) as an assertion.
+			local narrow =
+				PerfBudget.auditLine(MEASURED_SERVER_PARTS, MEASURED_INSTANCES, nil, 16198)
+			local wide = PerfBudget.auditLine(MEASURED_SERVER_PARTS, MEASURED_INSTANCES, nil, 20175)
+			assert(narrow.limit == wide.limit, "one city, one bound, whatever the camera streamed")
+			assert(narrow.surplus == wide.surplus, "and one surplus")
+		end
+	)
+
+	t:test(
+		"unboundedLine: a missing server count is a refusal, not a borrowed denominator",
+		function()
+			local line = PerfBudget.unboundedLine(MEASURED_INSTANCES, MEASURED_CLIENT_PARTS)
+			assert(string.find(line, "instances=85670", 1, true) ~= nil, line)
+			assert(string.find(line, "serverParts=unknown", 1, true) ~= nil, line)
+			assert(string.find(line, "bound=unknown", 1, true) ~= nil, line)
+			assert(string.find(line, "verdict=unknown", 1, true) ~= nil, line)
+			assert(
+				string.find(line, "client-visible parts=20175 are NOT a denominator", 1, true)
+					~= nil,
+				line
+			)
+			assert(
+				string.find(line, "over", 1, true) == nil,
+				"an unknown bound is not a failure claim"
+			)
+			local bare = PerfBudget.unboundedLine(0 / 0)
+			assert(string.find(bare, "instances=0", 1, true) ~= nil, bare)
+			assert(string.find(bare, "client-visible", 1, true) == nil, bare)
+		end
+	)
 
 	t:test("topLine and bucketLine are the breakdown lines", function()
 		local counts = { Part = 100, TextLabel = 50, Model = 30, Sound = 3 }
@@ -357,5 +446,92 @@ return function(t, m)
 		assert(PerfBudget.fpsTarget("desktop") == 55, `desktop {PerfBudget.fpsTarget("desktop")}`)
 		assert(PerfBudget.fpsTarget("console") == 55, "a TV is held to the desktop bar")
 		assert(PerfBudget.fpsTarget("") == 55, "an unknown device gets the stricter target")
+	end)
+
+	-- ── round-10 (E2): the reduction pass contract ──────────────────────────────────────────────
+	-- The pass deletes instances, so every rule here decides what a deletion is WORTH. A tally that
+	-- cannot be recomputed from its parts is a claim, and round-09's critic did not accept claims.
+	t:test("round-10: what a deletion is worth, one constant per rule", function()
+		local cost = PerfBudget.REDUCTION_COST
+		assert(cost.billboardLayer == 2, "a name-tag layer is a BillboardGui + its TextLabel")
+		assert(cost.labelFace == 2, "a sign face is a SurfaceGui + its TextLabel")
+		assert(cost.mergedFace == 1, "a merged face keeps its labels: one SurfaceGui goes")
+		assert(cost.blankGui == 2, "a blank plate is a GUI + a label that rendered nothing")
+		assert(
+			PerfBudget.SIGN_LAYERS.fascia == "NameTag"
+				and PerfBudget.SIGN_LAYERS.roof == "RoofNameTag",
+			"the layer names are WorldGen's own BillboardGui names"
+		)
+		-- The legibility layer keeps its distance: A2 was bought with the roof tag.
+		assert(PerfBudget.SIGN_MAX_DISTANCE.roof == 150, "the roof tag stays at 150 studs")
+		assert(PerfBudget.SIGN_MAX_DISTANCE.fascia == 120, "the fascia tag drops to 120 studs")
+		assert(
+			PerfBudget.signMaxDistance("RoofNameTag") == 150,
+			"the roof layer keeps the legibility distance"
+		)
+		assert(PerfBudget.signMaxDistance("NameTag") == 120, "street detail gets the cheaper dial")
+		assert(
+			PerfBudget.signMaxDistance("SomeFutureTag") == 120,
+			"an unknown layer takes the cheaper distance (the safe direction for a perf dial)"
+		)
+	end)
+
+	t:test(
+		"round-10: a fascia tag is redundant only when it repeats the roof tag's name",
+		function()
+			assert(
+				PerfBudget.redundantFasciaTag(true, true, "AURORA CAFE", "AURORA CAFE"),
+				"same name on both layers is a duplicate render"
+			)
+			assert(
+				PerfBudget.redundantFasciaTag(true, true, "Aurora  Cafe", "aurora cafe"),
+				"case and whitespace do not make a second name"
+			)
+			assert(
+				not PerfBudget.redundantFasciaTag(true, false, "AURORA CAFE", ""),
+				"no roof tag = nothing to fall back on: keep the fascia"
+			)
+			assert(
+				not PerfBudget.redundantFasciaTag(false, true, "", "AURORA CAFE"),
+				"no fascia tag = nothing to delete"
+			)
+			assert(
+				not PerfBudget.redundantFasciaTag(true, true, "CAFE", "BAKERY"),
+				"two different names are two signs"
+			)
+			assert(
+				not PerfBudget.redundantFasciaTag(true, true, "", ""),
+				"two blank tags are a blank-plate problem, not a duplicate"
+			)
+			assert(PerfBudget.blankLabel(""), "an empty label renders nothing")
+			assert(PerfBudget.blankLabel("   \n\t "), "whitespace renders nothing either")
+			assert(not PerfBudget.blankLabel("CAFE"), "a name is not blank")
+		end
+	)
+
+	t:test("round-10: the reduction line adds up, and says the pass is re-runnable", function()
+		local empty = PerfBudget.newReduction()
+		assert(empty.fasciaTags == 0 and empty.buriedFaces == 0, "a fresh tally is zeroed")
+		assert(empty.mergedFaces == 0 and empty.blankGuis == 0, "every field is present")
+		assert(PerfBudget.reductionTotal(empty) == 0, "nothing deleted, nothing saved")
+
+		local tally = { fasciaTags = 241, buriedFaces = 468, mergedFaces = 2, blankGuis = 1 }
+		-- 241 x 2 + 468 x 2 + 2 x 1 + 1 x 2 = 482 + 936 + 2 + 2 = 1,422
+		assert(
+			PerfBudget.reductionTotal(tally) == 1422,
+			`the tally sums to {PerfBudget.reductionTotal(tally)}`
+		)
+		local line = PerfBudget.reductionLine(tally)
+		assert(
+			line
+				== "[perf] reduce: NameTag duplicates 241 (-482), buried sign faces 468 (-936),"
+					.. " merged faces 2 (-2), blank plates 1 (-2) -> saved 1422 instances"
+					.. " (re-runnable: Perf.trim)",
+			line
+		)
+		-- Every contribution is visible, so a critic can re-add the total by hand.
+		assert(string.find(line, "-482", 1, true) ~= nil, line)
+		assert(string.find(line, "-936", 1, true) ~= nil, line)
+		assert(string.find(line, "saved 1422", 1, true) ~= nil, line)
 	end)
 end

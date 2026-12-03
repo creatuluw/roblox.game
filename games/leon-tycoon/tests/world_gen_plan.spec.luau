@@ -22,6 +22,15 @@
 --     critic's OWN frame — the ground band the 70 deg frustum can actually see (solved from
 --     aerialView), the projected pixel height of every mass (28+ px, was 21), the merged horizontal
 --     span reaching both frame edges with no gap, and the dark desaturated blue-green palette;
+--   * round-10 AERIAL COMPOSITION (round-09 critic: A1 5/10, 48% blind fidelity — "the plate is
+--     well-drawn but staged in a void ... a stamp on a postcard"; mt_12 is FULL-BLEED): the
+--     canonical pose moves in to (520,300,430) -> (336,0,208) and the capture is measured at its
+--     real 1690 x 1080, so the spec can now assert the FILL — aerialGroundFill() >= 60% of the
+--     frame for the composed plate at BOTH 300 and 420 studs of altitude, and a city core 2.2x the
+--     round-09 read; a 120-stud harbour water ring whose colour is a different hue family from the
+--     plate; five static cloud shadows; five 120-150-stud skyline towers outside the city and three
+--     jib cranes on the pier heads, all asserted in pixels at both altitudes; and the near ridge
+--     grown to 80-140 studs (90+ px tall on the capture, was 33 px);
 --   * round-05 AERIAL LIFE + BRIDGE CONTINUITY: three 8-part boats moored in the canal, a two-car
 --     train on the station's track pair, and the landings / parapets / quays that make a bridge
 --     read as a bridge from a shallow camera;
@@ -124,6 +133,16 @@ type PlanMeta = {
 	cityEdgeCount: number,
 	canalQuayCount: number,
 	roofCopperCount: number,
+	-- Round-10 aerial surround (see WorldGenPlan.PlanMeta).
+	harbourWaterCount: number,
+	cloudShadowCount: number,
+	skylineTowerCount: number,
+	skylinePartCount: number,
+	dockCraneCount: number,
+	dockCranePartCount: number,
+	-- Round-10 night aerial glow (A3): 2 plates x NIGHT_GLOW.layers nested Neon sheets.
+	cityGlowCount: number,
+	cityGlowPartCount: number,
 	-- Round-05 aerial life + bridge continuity.
 	canalBoatCount: number,
 	railTrainCount: number,
@@ -296,6 +315,14 @@ return function(t, m)
 	end
 
 	local SLAB_LIMIT = 72 -- skyline ceiling: a 48-stud Hotel + crown, or the 65.6-stud clock tower
+	-- ROUND-10: the five altitude-scale towers outside the city are deliberately taller than any
+	-- building — a 150-stud shaft is the point of them (they are landscape, not city). They have
+	-- their own ceiling and their own tag, so this stays a real check on the city.
+	local SKYLINE_LIMIT = 160
+	-- ROUND-10 night aerial glow: the glow sheets HOVER above the city on purpose (bottomY 72, so the
+	-- 65.6-stud clock tower cannot poke through them). Own ceiling, own tag - and the glow spec below
+	-- asserts the sheets clear every city part, so this exemption is checked, not a hole in the rule.
+	local GLOW_LIMIT = 100
 
 	t:test("census: 8128 parts, 1910 plots, 241 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
@@ -380,6 +407,33 @@ return function(t, m)
 				== plan.meta.ambienceCount,
 			"the four roof families do not add up to the ambience shops"
 		)
+		-- Round-10 aerial surround: a closed 4-band water ring, five cloud shadows, five towers of four
+		-- parts each and three cranes of three. Counted here and tag-checked below, so no builder can
+		-- add a piece of the composition without its counter following.
+		assert(
+			plan.meta.harbourWaterCount == 4,
+			`harbourWaterCount is {plan.meta.harbourWaterCount}, expected a closed 4-band ring`
+		)
+		assert(
+			plan.meta.cloudShadowCount >= 4 and plan.meta.cloudShadowCount <= 6,
+			`cloudShadowCount is {plan.meta.cloudShadowCount}, expected 4..6`
+		)
+		assert(
+			plan.meta.skylineTowerCount == 5,
+			`skylineTowerCount is {plan.meta.skylineTowerCount}, expected 5`
+		)
+		assert(
+			plan.meta.skylinePartCount == plan.meta.skylineTowerCount * 4,
+			"each skyline tower is a base, two shaft stages and a crown"
+		)
+		assert(
+			plan.meta.dockCraneCount == 3,
+			`dockCraneCount is {plan.meta.dockCraneCount}, expected one per pier`
+		)
+		assert(
+			plan.meta.dockCranePartCount == plan.meta.dockCraneCount * 3,
+			"each crane is a post, a jib and a lamp"
+		)
 		assert(
 			plan.meta.shorelineCount == 14,
 			`shorelineCount is {plan.meta.shorelineCount}, expected 14`
@@ -399,12 +453,18 @@ return function(t, m)
 		-- Round-08 NIGHT PASS: 44 brass street lamps at 2 parts each (post + globe) = +88 parts, so
 		-- 8,128 -> 8,216. They are the first parts the plan has ever put on a ROAD besides paint and the
 		-- ownership carpet, and LightingSystem flips their globes at night (see the lamp specs below).
+		-- Round-10 aerial surround: +38 parts = 8,254 — four harbour water bands, five cloud shadows,
+		-- twenty skyline parts (5 towers x [pad, shaft, shaft top, crown]) and nine crane parts (3 x
+		-- [post, jib, lamp]). None of them is inside the city.
 		assert(plan.meta.lampCount == 44, `lampCount is {plan.meta.lampCount}, expected 44`)
 		assert(
 			plan.meta.streetLampPoseCount >= 8,
 			`only {plan.meta.streetLampPoseCount} street lamps inside the canonical street pose`
 		)
-		assert(plan.meta.total == 8216, `total is {plan.meta.total}, expected 8216`)
+		-- Round-10 night aerial glow (A3): +10 parts = 8,264 - the two CityGlow plates, each built as
+		-- five nested Neon sheets (WorldGenPlan.NIGHT_GLOW.layers), so the falloff has no hard edge.
+		-- They are the first parts the plan has ever put ABOVE the city (y 72..92).
+		assert(plan.meta.total == 8264, `total is {plan.meta.total}, expected 8264`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
 
 		-- The filler carpet is gone: no part may be tagged Filler any more.
@@ -498,9 +558,31 @@ return function(t, m)
 					+ plan.meta.bridgeQuayCount,
 			"bridgePartCount is not landings + parapets + quays"
 		)
+		-- Round-10 aerial surround: every tag agrees with its own counter.
+		assert(
+			#tagged("HarbourWater") == plan.meta.harbourWaterCount,
+			"HarbourWater-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("CloudShadow") == plan.meta.cloudShadowCount,
+			"CloudShadow-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("SkylineTower") == plan.meta.skylinePartCount,
+			"SkylineTower-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("DockCrane") == plan.meta.dockCranePartCount,
+			"DockCrane-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged(WorldGenPlan.NIGHT_GLOW.tag) == plan.meta.cityGlowPartCount,
+			"CityGlow-tagged parts disagree with meta"
+		)
 
-		-- The plot city (8,038 parts) is still far below the 20,000 ceiling in WorldGen.luau's header,
-		-- even with the round-04 two-band walls, the roof dressing, both horizon rings and the ground.
+		-- The plot city (8,264 parts) is still far below the 20,000 ceiling in WorldGen.luau's header,
+		-- even with the round-04 two-band walls, the roof dressing, both horizon rings, the ground and
+		-- the round-10 surround.
 		assert(#parts <= 8500, `the plot city costs {#parts} parts, over the 8500-part ceiling`)
 	end)
 
@@ -2274,73 +2356,164 @@ return function(t, m)
 		assert((materials["Ground"] or 0) >= 4, "the shoreline has too few wet clay rims")
 	end)
 
-	t:test("aerial frame: the round-03b critic pose and its 70 deg frustum, re-derived", function()
-		-- design/rounds/round-03b/ROUND.md: the aerial is captured from (636,420,508) looking at
-		-- (336,0,208). This test re-derives the frustum from the exported pose before the ridge test
-		-- leans on it — a broken aerialView would "prove" anything.
-		local eye = WorldGenPlan.AERIAL_EYE
+	t:test(
+		"aerial frame: the round-10 pose, the 1690x1080 capture and its frustum, re-derived",
+		function()
+			-- ROUND-10 (round-09 critic, A1 5/10): the round-04..09 aerial was shot from (636,420,508) and
+			-- framed the city as "a stamp on a postcard". The canonical pose is now (520,300,430) looking at
+			-- (336,0,208) — the same bearing, 179 studs closer in and 120 studs lower — and the capture is
+			-- measured at its real 1690 x 1080 (design/rounds/round-09/ROUND.md gap 6) instead of the
+			-- 1366 x 728 viewport one critic happened to use. This test re-derives the frustum from the
+			-- exported pose before every other aerial test leans on it — a broken aerialView would
+			-- "prove" anything.
+			local eye = WorldGenPlan.AERIAL_EYE
+			local target = WorldGenPlan.AERIAL_TARGET
+			assert(eye ~= nil and target ~= nil, "the aerial pose is not exported")
+			assert(
+				eye.x == 520 and eye.y == 300 and eye.z == 430,
+				"the aerial eye is not the round-10 pose"
+			)
+			assert(target.x == 336 and target.y == 0 and target.z == 208, "the aerial target moved")
+			assert(
+				WorldGenPlan.AERIAL_FOV_DEGREES == 70,
+				"the aerial FOV is not Roblox's default 70-degree vertical field of view"
+			)
+			assert(
+				WorldGenPlan.AERIAL_VIEWPORT_WIDTH == 1690
+					and WorldGenPlan.AERIAL_VIEWPORT_HEIGHT == 1080,
+				"the aerial capture is not the 1690x1080 contract"
+			)
+
+			local atTarget = WorldGenPlan.aerialView(target.x, target.y, target.z)
+			assert(atTarget.inFrame, "the aerial target is not in its own frame")
+			assert(
+				math.abs(atTarget.horizontal) < 1e-6,
+				"the target is off the camera axis sideways"
+			)
+			assert(
+				math.abs(atTarget.vertical) < 1e-6,
+				"the target is off the camera axis vertically"
+			)
+			local range =
+				math.sqrt((target.x - eye.x) ^ 2 + (target.y - eye.y) ^ 2 + (target.z - eye.z) ^ 2)
+			assert(range > 410 and range < 425, `the eye-to-target range re-derives as {range}`)
+
+			-- The axis is 46.1 deg below horizontal and the half-FOV is 35, so the frame's TOP edge is
+			-- still 11.1 deg below the horizon: every pixel of the frame is ground (or the terrain/hills
+			-- standing on it), never sky.
+			local axisDegrees = math.deg(math.asin(300 / 416.1))
+			assert(
+				math.abs(axisDegrees - 46.1) < 0.2,
+				`the camera axis is {axisDegrees} deg below horizontal, expected ~46.1`
+			)
+			assert(
+				axisDegrees - 35 > 0,
+				"the aerial frame would catch the horizon — the frustum maths is wrong"
+			)
+
+			-- Behind the camera, straight up, and well to the side are all out of frame.
+			assert(
+				not WorldGenPlan.aerialView(eye.x + 60, eye.y + 84, eye.z + 60).inFrame,
+				"a point behind the camera reports as in frame"
+			)
+			assert(
+				WorldGenPlan.aerialView(eye.x + 60, eye.y + 84, eye.z + 60).along < 0,
+				"a point behind the camera has a positive depth"
+			)
+			assert(
+				not WorldGenPlan.aerialView(eye.x, eye.y + 500, eye.z).inFrame,
+				"a point straight above the camera reports as in frame"
+			)
+			assert(not WorldGenPlan.aerialView(560, 0, 700).inFrame, "a side point is in frame")
+
+			-- The basis has to be HANDED the way the docs say: a point above the axis is +up and a point
+			-- to the camera's right is +right. A mirrored basis would pass every inFrame assertion above
+			-- (the frustum is symmetric) while lying about where things sit in the shot.
+			local above = WorldGenPlan.aerialView(target.x, target.y + 200, target.z)
+			assert(above.vertical > 1, `a point above the axis reads {above.vertical} deg up`)
+			-- forward x worldUp for this pose is (0.7699, 0, -0.6381): the camera's right.
+			local rightPoint =
+				WorldGenPlan.aerialView(target.x + 0.7699 * 120, target.y, target.z - 0.6381 * 120)
+			assert(
+				rightPoint.horizontal > 1,
+				`the camera's right reads {rightPoint.horizontal} deg`
+			)
+
+			-- The city centre and the OldTown clock tower are both in the frame: the aerial is a shot of
+			-- THIS city, and the clock has to be in it for the dial fix to be verifiable from the pose.
+			assert(WorldGenPlan.aerialView(280, 1, 208).inFrame, "the city centre is out of frame")
+
+			-- THE ALTITUDE PROBE. The round-09 critic shot from 420 studs; the round-10 brief requires the
+			-- ring, the docks and the skyline to still READ from there. aerialViewAt is the same frustum
+			-- maths for ANY pose, so the spec can measure both altitudes instead of trusting one.
+			local probe = WorldGenPlan.AERIAL_PROBE_EYE
+			assert(probe ~= nil, "the 420-stud altitude probe is not exported")
+			assert(
+				probe.x == 520 and probe.y == 420 and probe.z == 430,
+				"the probe is not the round-09 altitude at the round-10 bearing"
+			)
+			local probeTarget =
+				WorldGenPlan.aerialViewAt(probe, target, 1690, 1080, target.x, target.y, target.z)
+			assert(probeTarget.inFrame, "the probe does not frame its own target")
+		end
+	)
+
+	t:test("aerial fill: the plate fills the capture (>=60%) at 300 AND 420 studs", function()
+		-- ROUND-10 DELIVERABLE: "the plate fills >= 60% of the 1690x1080 frame at the new pose". This is
+		-- the number the critic's own complaint was about ("a stamp on a postcard"), so it gets a hard
+		-- assertion rather than a comment: aerialGroundFill() projects the ground rect, clips it to the
+		-- frame and measures the area — exact, not sampled.
+		--
+		-- THE PLATE is the composed subject, the same way mt_12's plate is "everything the city sits in":
+		--   city core   the 560 x 416 blockout, 0..560 x 0..416 (cream/slate streets)
+		--   island      city + canal (to 608) + the rail station's forecourt bank (to 672), plus the
+		--               24-stud land margin the harbour water starts after
+		--   plate       the island + the 120-stud harbour water ring around it (-152..816 x -152..568)
+		local fill = WorldGenPlan.aerialGroundFill
+		assert(fill ~= nil, "aerialGroundFill is not exported")
+
+		local cityFill = fill(0, 0, 560, 416)
+		local islandFill = fill(-40, -40, 696, 456)
+		local plateFill = fill(-160, -160, 816, 576)
+		-- Round-09's pose measures 15.5% / 29.1% / 52.3% for these three rects on the same capture;
+		-- the round-10 pose measures 34.2% / 54.5% / 73.1%. The thresholds are floors with ~5% of slack
+		-- so a future tweak cannot quietly regress the composition, and they FAIL the old pose by a
+		-- mile — which is exactly why the pose had to move.
+		assert(cityFill >= 0.3, `the city core fills only {cityFill * 100}% of the capture`)
+		assert(islandFill >= 0.45, `the island fills only {islandFill * 100}% of the capture`)
+		assert(
+			plateFill >= 0.6,
+			`the plate fills only {plateFill * 100}% of the capture, expected >= 60%`
+		)
+		assert(plateFill > cityFill, "the plate has to be bigger than the city in it")
+
+		-- "Either tighten the pose or grow the footprint" — round-10 did BOTH, so the same fill holds
+		-- from the altitude the round-09 critic actually shot at (420 studs), measured through the
+		-- same clip-and-shoelace maths via aerialGroundFillAt. The probe covers 67.8% of the capture;
+		-- the floor is set below that with slack, not at the measured value.
+		local probe = WorldGenPlan.AERIAL_PROBE_EYE
 		local target = WorldGenPlan.AERIAL_TARGET
-		assert(eye ~= nil and target ~= nil, "the aerial pose is not exported")
-		assert(eye.x == 636 and eye.y == 420 and eye.z == 508, "the aerial eye moved")
-		assert(target.x == 336 and target.y == 0 and target.z == 208, "the aerial target moved")
+		local probePlate =
+			WorldGenPlan.aerialGroundFillAt(probe, target, 1690, 1080, -160, -160, 816, 576)
 		assert(
-			WorldGenPlan.AERIAL_FOV_DEGREES == 70,
-			"the aerial FOV is not Roblox's default 70-degree vertical field of view"
+			probePlate >= 0.55,
+			`from 420 studs the plate fills only {probePlate * 100}% of the capture`
 		)
-
-		local atTarget = WorldGenPlan.aerialView(target.x, target.y, target.z)
-		assert(atTarget.inFrame, "the aerial target is not in its own frame")
-		assert(math.abs(atTarget.horizontal) < 1e-6, "the target is off the camera axis sideways")
-		assert(math.abs(atTarget.vertical) < 1e-6, "the target is off the camera axis vertically")
-		local range =
-			math.sqrt((target.x - eye.x) ^ 2 + (target.y - eye.y) ^ 2 + (target.z - eye.z) ^ 2)
-		assert(range > 590 and range < 600, `the eye-to-target range re-derives as {range}`)
-
-		-- The axis is 44.7 deg below horizontal and the half-FOV is 35, so the frame's TOP edge is
-		-- still 9.7 deg below the horizon: every pixel of the frame is ground. That is exactly why
-		-- the ridge had to be moved INTO this volume instead of staying out at 1,200-1,600.
-		local axisDegrees = math.deg(math.asin(420 / range))
+		-- And the pose really is a CHANGE: at the round-09 eye the same plate covered 51.3% and the
+		-- city 15.5%, which is exactly the "stamp on a postcard" the critic scored 5/10.
+		local oldEye = { x = 636, y = 420, z = 508 }
+		local oldPlate =
+			WorldGenPlan.aerialGroundFillAt(oldEye, target, 1690, 1080, -160, -160, 816, 576)
+		local oldCity = WorldGenPlan.aerialGroundFillAt(oldEye, target, 1690, 1080, 0, 0, 560, 416)
 		assert(
-			axisDegrees > 44 and axisDegrees < 45,
-			`the camera axis is {axisDegrees} deg below horizontal, expected ~44.7`
+			oldPlate < plateFill,
+			"the round-09 pose fills as much as the round-10 one — the pose change does nothing"
 		)
-		assert(
-			axisDegrees - 35 > 0,
-			"the aerial frame would catch the horizon — the frustum maths is wrong"
-		)
-
-		-- Behind the camera, straight up, and well to the side are all out of frame.
-		assert(
-			not WorldGenPlan.aerialView(eye.x + 60, eye.y + 84, eye.z + 60).inFrame,
-			"a point behind the camera reports as in frame"
-		)
-		assert(
-			WorldGenPlan.aerialView(eye.x + 60, eye.y + 84, eye.z + 60).along < 0,
-			"a point behind the camera has a positive depth"
-		)
-		assert(
-			not WorldGenPlan.aerialView(eye.x, eye.y + 500, eye.z).inFrame,
-			"a point straight above the camera reports as in frame"
-		)
-		assert(not WorldGenPlan.aerialView(560, 0, 700).inFrame, "a side point is in frame")
-
-		-- The basis has to be HANDED the way the docs say: a point above the axis is +up and a point
-		-- to the camera's right is +right. A mirrored basis would pass every inFrame assertion above
-		-- (the frustum is symmetric) while lying about where things sit in the shot.
-		local above = WorldGenPlan.aerialView(target.x, target.y + 200, target.z)
-		assert(above.vertical > 1, `a point above the axis reads {above.vertical} deg up`)
-		-- forward x worldUp for this pose is (0.7071, 0, -0.7071): the camera's right.
-		local rightPoint =
-			WorldGenPlan.aerialView(target.x + 0.7071 * 120, target.y, target.z - 0.7071 * 120)
-		assert(rightPoint.horizontal > 1, `the camera's right reads {rightPoint.horizontal} deg`)
-
-		-- The city centre and the OldTown clock tower are both in the frame: the aerial is a shot of
-		-- THIS city, and the clock has to be in it for the dial fix to be verifiable from the pose.
-		assert(WorldGenPlan.aerialView(280, 1, 208).inFrame, "the city centre is out of frame")
+		assert(oldCity < cityFill, "the round-09 pose frames as much city as the round-10 one")
 	end)
 
 	t:test(
-		"aerial ridge: inside the frame's ground band, 480-620 studs out, 60-120 tall",
+		"aerial ridge: inside the frame's ground band, 480-620 studs out, 80-140 tall",
 		function()
 			-- ROUND-05 (third demand). Round-03b: "the horizon ring is not in any frame". Round-04 moved
 			-- the ridge to 700-900 studs on the 162..292 deg arc and proved every corner was inside the
@@ -2354,17 +2527,19 @@ return function(t, m)
 			local width = WorldGenPlan.AERIAL_VIEWPORT_WIDTH
 			local height = WorldGenPlan.AERIAL_VIEWPORT_HEIGHT
 			assert(
-				width == 1366 and height == 728,
-				`the aerial frame is {width}x{height}, expected the critic's 1366x728`
+				width == 1690 and height == 1080,
+				`the aerial frame is {width}x{height}, expected the 1690x1080 capture contract`
 			)
 			assert(band.count == 40, `the ridge is {band.count} masses, expected 40`)
 			assert(
 				band.radiusMin == 480 and band.radiusMin + band.radiusSpread == 620,
 				`the ridge band is {band.radiusMin}..{band.radiusMin + band.radiusSpread} studs, expected 480..620`
 			)
+			-- ROUND-10: 80..140 studs (was 60..120) on the closer pose — every mass now projects 90+ px
+			-- tall on the 1690 x 1080 capture, against round-05's 33 px on a 728-px frame.
 			assert(
-				band.heightMin == 60 and band.heightMin + band.heightSpread == 120,
-				`the ridge is {band.heightMin}..{band.heightMin + band.heightSpread} studs tall, expected 60..120`
+				band.heightMin == 80 and band.heightMin + band.heightSpread == 140,
+				`the ridge is {band.heightMin}..{band.heightMin + band.heightSpread} studs tall, expected 80..140`
 			)
 
 			-- ── THE FRUSTUM'S GROUND BAND ──────────────────────────────────────────────────────────
@@ -2372,9 +2547,9 @@ return function(t, m)
 			-- frame's top edge cuts the ground along a diagonal of constant s. Solve up/along = tan(35)
 			-- numerically: everything with a LARGER s (i.e. nearer the camera on that diagonal) is in
 			-- the band, everything beyond is above the top of the frame. That is the "fog" the critic
-			-- described: the frame's top third is ground 2,000-3,400 studs away, and a ridge at 480-620
-			-- has to sit inside the band, not behind it.
-			local lowS, highS = -2400, -2200
+			-- described: on the round-10 pose the frame's top edge is ground 1,530 studs from the eye,
+			-- and a ridge at 480-620 has to sit inside that band, not behind it.
+			local lowS, highS = -1400, -1000
 			for _ = 1, 60 do
 				local midS = (lowS + highS) / 2
 				local probe = WorldGenPlan.aerialView(midS / 2, 0, midS / 2)
@@ -2386,8 +2561,8 @@ return function(t, m)
 			end
 			local topS = (lowS + highS) / 2
 			assert(
-				topS > -2400 and topS < -2250,
-				`the frame's top edge meets the ground at x+z={topS}, expected about -2327`
+				topS > -1300 and topS < -1150,
+				`the frame's top edge meets the ground at x+z={topS}, expected about -1223`
 			)
 			-- The horizon itself is never in the shot: the far ground at x+z = -16,000 reads far above
 			-- the 35-deg half-FOV, which is why every pixel of the aerial is ground or sky/haze.
@@ -2410,6 +2585,7 @@ return function(t, m)
 			-- span, merged, must reach both frame edges with no hole in it between neighbours.
 			local spans: { { number } } = {}
 			local fullyInFrame = 0
+			local centresInFrame = 0
 			local shortestPixels = math.huge
 			local highestTop = math.huge
 			local baseSpread = { low = math.huge, high = -math.huge }
@@ -2497,11 +2673,16 @@ return function(t, m)
 								baseSpread.low = math.min(baseSpread.low, view.vertical)
 								baseSpread.high = math.max(baseSpread.high, view.vertical)
 							end
-							-- The frame is 105.4 deg wide; a mass may run off the left/right edge (that
-							-- is how a horizon continues off-frame) but never out of it vertically.
+							-- ROUND-10: at the closer pose the ring's own ends run off the frame's
+							-- SIDES and its nearest masses run off the bottom — that is what a horizon
+							-- does when the camera comes down, and it is asserted structurally below
+							-- (>= 12 masses wholly inside, the merged span reaching both edges, no
+							-- gap). What must never happen is a corner BEHIND the camera (above) or a
+							-- silhouette that has left the top of the frame by more than a sliver:
+							-- hills may crest the top edge, never disappear over it.
 							assert(
-								math.abs(view.vertical) <= 35,
-								`ridge part "{part.name}" has a corner {view.vertical} deg up — outside the vertical frame`
+								view.vertical <= 40,
+								`ridge part "{part.name}" has a corner {view.vertical} deg up — it has left the top of the frame`
 							)
 							if dy == part.sy then
 								highestTop = math.min(highestTop, pixel.y)
@@ -2537,21 +2718,31 @@ return function(t, m)
 					fullyInFrame += 1
 				end
 				table.insert(spans, { leftSpan, rightSpan })
-				-- THE VISIBILITY MATH: a mass's projected height in pixels. 60 studs at 620 studs is
-				-- already 33 px on this frame; round-04's 21 px was the whole failure.
+				-- How many masses the frame actually CONTAINS (centre in frame): the ring runs off
+				-- both sides by design, but the great majority of it has to be in the shot.
+				local centreView = WorldGenPlan.aerialView(part.x, part.sy / 2, part.z)
+				if centreView.inFrame then
+					centresInFrame += 1
+				end
+				-- THE VISIBILITY MATH: a mass's projected height in pixels. ROUND-10: 80 studs at
+				-- 620 studs on a 1080-px frame is 90 px; round-04's 21 px was the whole failure.
 				local base = WorldGenPlan.aerialPixel(part.x, 0, part.z)
 				local top = WorldGenPlan.aerialPixel(part.x, part.sy, part.z)
 				shortestPixels = math.min(shortestPixels, base.y - top.y)
 				assert(
-					base.y - top.y >= 28,
+					base.y - top.y >= 45,
 					`ridge part "{part.name}" projects to {math.floor(base.y - top.y)} px — too small to read`
 				)
 			end
 			assert(
-				fullyInFrame >= 30,
+				fullyInFrame >= 12,
 				`only {fullyInFrame} of {#ridge} ridge masses are wholly inside the aerial frame`
 			)
-			assert(shortestPixels >= 30, `the shortest ridge mass projects to {shortestPixels} px`)
+			assert(
+				centresInFrame >= 24,
+				`only {centresInFrame} of {#ridge} ridge masses have their centre in the frame`
+			)
+			assert(shortestPixels >= 45, `the shortest ridge mass projects to {shortestPixels} px`)
 			-- The tallest ridge runs ABOVE the city's skyline: the clock tower's top (y 55) projects to
 			-- py 170, so at least one ridge top has to be higher in the frame than that.
 			assert(
@@ -2565,8 +2756,9 @@ return function(t, m)
 			)
 
 			-- CONTINUITY: sort the masses by their left edge and merge the angular spans. The merged
-			-- run has to be at least 100 deg wide (the frame is 105.4) and has to reach both edges, so
-			-- the horizon is a ridge from the left edge to the right edge, not an island.
+			-- run has to be at least 90 deg wide (the frame is 95.2 deg on the 1690x1080 capture) and
+			-- has to reach both edges, so the horizon is a ridge from the left edge to the right
+			-- edge, not an island.
 			table.sort(spans, function(a, b)
 				return a[1] < b[1]
 			end)
@@ -2588,13 +2780,323 @@ return function(t, m)
 				`the ridge ends at {mergedHigh} deg — it does not reach the frame's right edge`
 			)
 			assert(
-				mergedHigh - mergedLow >= 100,
-				`the ridge covers only {mergedHigh - mergedLow} deg of the 105.4-deg frame`
+				mergedHigh - mergedLow >= 90,
+				`the ridge covers only {mergedHigh - mergedLow} deg of the 95.2-deg frame`
 			)
 			assert(
 				worstGap <= 2,
 				`the ridge has a {worstGap} deg gap between two masses — that is a hole in the horizon`
 			)
+		end
+	)
+
+	t:test(
+		"aerial surround: a deep water ring, cloud shadows, a skyline and dock cranes",
+		function()
+			-- ROUND-10 deliverable 1 + 2 (round-09 critic, A1 5/10: "the plate is well-drawn but staged
+			-- in a void"); "the plate is cream/slate, the surround must be a different hue family, plus
+			-- cloud shadows; the horizon ring, docks and landmarks must READ from 420 studs".
+			local harbour = WorldGenPlan.HARBOUR
+			local clouds = WorldGenPlan.CLOUD_SHADOW
+			local skyline = WorldGenPlan.SKYLINE
+			local cranes = WorldGenPlan.DOCK_CRANE
+			assert(
+				harbour ~= nil and clouds ~= nil and skyline ~= nil and cranes ~= nil,
+				"a contract is missing"
+			)
+
+			-- The two cameras every visibility claim below is measured against: the canonical capture
+			-- and the 420-stud altitude the round-09 critic shot from.
+			local probe = WorldGenPlan.AERIAL_PROBE_EYE
+			local target = WorldGenPlan.AERIAL_TARGET
+
+			-- ── 1. THE WATER RING ────────────────────────────────────────────────────────────────────
+			-- The island's built bounds (the numbers the builder derives everything from): the outer road
+			-- strips, the canal and the rail station's forecourt bank.
+			-- The city's built edge is -ROAD_STUDS (16) on the west and north, the canal plus the rail
+			-- station's 64-stud forecourt bank on the east (672), the outer road strip on the south (432)
+			-- — the same rects buildHarbour derives from the layout metrics.
+			local ISLAND = { left = -16, top = -16, right = 672, bottom = 432 }
+			local water = tagged("HarbourWater")
+			assert(#water == plan.meta.harbourWaterCount, "HarbourWater count disagrees with meta")
+			assert(harbour.band >= 100, `the water band is only {harbour.band} studs wide`)
+			assert(harbour.gap >= 20, `the land margin is only {harbour.gap} studs`)
+			-- The canal is 32 studs; the ring makes the canal's mouth at least 3x wider than the canal
+			-- itself, which is what makes it read at altitude instead of as a painted line.
+			assert(
+				harbour.band >= 32 * 3,
+				"the harbour is not a visible widening of the 32-stud canal"
+			)
+
+			local bands: { [string]: PartSpec } = {}
+			for _, part in water do
+				assert(part.collide == false, `harbour part "{part.name}" collides`)
+				assert(
+					#part.tags == 1 and hasTag(part, "HarbourWater"),
+					`"{part.name}" carries extra tags`
+				)
+				assert(part.material == harbour.material, `"{part.name}" is {part.material}`)
+				-- Top of the water exactly where the contract says, so the field (0.72) and the canal
+				-- (0.75) both sit under it and nothing can z-fight through.
+				assert(
+					math.abs(part.y + part.sy / 2 - harbour.topY) < 1e-9,
+					`"{part.name}" has its top at y {part.y + part.sy / 2}, expected {harbour.topY}`
+				)
+				assert(
+					harbour.topY > 0.75 and harbour.topY < 1,
+					"the water must sit above the canal's 0.75 surface and under the city's paving"
+				)
+				-- HUE SEPARATION, the whole point: deep and cold (every channel <= 90), blue lifted over
+				-- red so it reads as water rather than as a shadow, and far away from the plate's cream.
+				assert(
+					part.color.r <= 90 and part.color.g <= 90 and part.color.b <= 90,
+					`"{part.name}" is too bright to separate the plate from its surround`
+				)
+				assert(
+					part.color.b >= part.color.r + 20 and part.color.g >= part.color.r,
+					`"{part.name}" is not a blue-green`
+				)
+				local cream = WorldGenPlan.PALETTE.cream
+				for _, channel in { "r", "g", "b" } do
+					assert(
+						cream[channel] - part.color[channel] >= 100,
+						`"{part.name}" is only {cream[channel] - part.color[channel]} off the cream plate in {channel}`
+					)
+				end
+				bands[string.gsub(part.name, "^Harbour_", "")] = part
+			end
+			for _, name in { "West", "North", "East", "South" } do
+				assert(bands[name] ~= nil, `the harbour has no {name} band — the ring is open`)
+			end
+			-- The ring CLOSES around the island: every band's inner edge is exactly HARBOUR_GAP outside
+			-- the island and its outer edge exactly HARBOUR_BAND further out.
+			local function extents(part: PartSpec): (number, number, number, number)
+				return part.x - part.sx / 2,
+					part.z - part.sz / 2,
+					part.x + part.sx / 2,
+					part.z + part.sz / 2
+			end
+			local wx0, _, wx1, _ = extents(bands.West)
+			assert(
+				math.abs(wx1 - (ISLAND.left - harbour.gap)) < 1e-9,
+				`the west water starts at x {wx1}, expected {ISLAND.left - harbour.gap}`
+			)
+			assert(
+				math.abs(wx0 - (ISLAND.left - harbour.gap - harbour.band)) < 1e-9,
+				`the west water is not {harbour.band} studs wide`
+			)
+			local _, nz0, _, nz1 = extents(bands.North)
+			assert(
+				math.abs(nz1 - (ISLAND.top - harbour.gap)) < 1e-9,
+				`the north water starts at z {nz1}`
+			)
+			assert(
+				math.abs(nz0 - (ISLAND.top - harbour.gap - harbour.band)) < 1e-9,
+				"north band width"
+			)
+			local _, sz0, _, _ = extents(bands.South)
+			assert(
+				math.abs(sz0 - (ISLAND.bottom + harbour.gap)) < 1e-9,
+				`the south water starts at z {sz0}`
+			)
+			local ex0, _, _, _ = extents(bands.East)
+			assert(
+				math.abs(ex0 - (ISLAND.right + harbour.gap)) < 1e-9,
+				`the east water starts at x {ex0}`
+			)
+			-- The west and east bands carry the ring's corners, so the ring has no gap: their z-span
+			-- covers the north and south bands' outer edges exactly.
+			local _, wzLow, _, wzHigh = extents(bands.West)
+			assert(
+				wzLow <= nz0 + 1e-9 and wzHigh >= sz0 + 1e-9,
+				"the ring's corners are not closed"
+			)
+
+			-- ── 2. CLOUD SHADOWS ─────────────────────────────────────────────────────────────────────
+			local shadows = tagged("CloudShadow")
+			assert(
+				#shadows == plan.meta.cloudShadowCount and #shadows >= 4 and #shadows <= 6,
+				`{#shadows} cloud shadows, expected 4..6`
+			)
+			for _, part in shadows do
+				assert(part.collide == false, `cloud shadow "{part.name}" collides`)
+				assert(
+					part.material ~= "Neon",
+					`cloud shadow "{part.name}" is Neon — a shadow must not glow`
+				)
+				assert(
+					part.transparency ~= nil and part.transparency >= 0.4,
+					`cloud shadow "{part.name}" is too opaque to read as a shadow`
+				)
+				assert(
+					part.sx >= 250 and part.sz >= 170,
+					`cloud shadow "{part.name}" is only {part.sx}x{part.sz} studs — too small to read`
+				)
+				-- Clear of the city: a plate just above the water would be swallowed by the 1.0 paving and ripped
+				-- by every building, so each patch's CENTRE must sit at least 120 studs outside the
+				-- island — the patch itself may overhang the harbour's edge, a shadow that lands
+				-- wholly in the water would not read at all.
+				local clearance = math.sqrt(
+					math.max(ISLAND.left - part.x, 0, part.x - ISLAND.right) ^ 2
+						+ math.max(ISLAND.top - part.z, 0, part.z - ISLAND.bottom) ^ 2
+				)
+				assert(
+					clearance >= 120,
+					`cloud shadow "{part.name}" is only {clearance} studs clear of the city`
+				)
+				-- And it lies ON the water or the field, not in the air.
+				assert(
+					math.abs(part.y + part.sy / 2 - clouds.topY) < 1e-9,
+					`cloud shadow "{part.name}" is not lying on the surround`
+				)
+				-- A cloud shadow only exists if it lands in the shot: its centre has to be inside the
+				-- aerial frame at the canonical pose AND at the round-09 420-stud altitude.
+				local here = WorldGenPlan.aerialPixel(part.x, part.y, part.z)
+				assert(
+					here.inFrame,
+					`cloud shadow "{part.name}" is out of the canonical aerial frame`
+				)
+				local upThere =
+					WorldGenPlan.aerialViewAt(probe, target, 1690, 1080, part.x, part.y, part.z)
+				assert(upThere.inFrame, `cloud shadow "{part.name}" is out of the 420-stud frame`)
+			end
+			-- The deck is spread across the shot, not parked in one corner: at least four of the five
+			-- centres have to be more than 200 px apart horizontally.
+			local shadowXs: { number } = {}
+			for _, part in shadows do
+				table.insert(shadowXs, WorldGenPlan.aerialPixel(part.x, part.y, part.z).x)
+			end
+			table.sort(shadowXs)
+			local minX, maxX = shadowXs[1], shadowXs[#shadowXs]
+			assert(maxX - minX >= 800, `the cloud deck spans only {maxX - minX} px of the frame`)
+
+			-- ── 3. THE SKYLINE (altitude-scale landmarks, 100-160 studs, OUTSIDE the city) ─────────
+			local towers = tagged("SkylineTower")
+			assert(
+				#towers == plan.meta.skylinePartCount,
+				`{#towers} skyline parts, meta says {plan.meta.skylinePartCount}`
+			)
+			assert(#skyline.towers == 5, `{#skyline.towers} towers in the contract, expected 5`)
+			local seen: { [number]: boolean } = {}
+			for _, part in towers do
+				assert(part.collide == false, `skyline part "{part.name}" collides`)
+				local index = tonumber(string.match(part.name, "^Skyline(%d+)_"))
+				assert(index ~= nil, `skyline part "{part.name}" has no tower index`)
+				seen[index :: number] = true
+			end
+			assert(countOf(seen) == 5, `${countOf(seen)} towers, expected 5`)
+
+			local crownsInFrame = 0
+			local tallest, shortestTower = 0, math.huge
+			for index, tower in skyline.towers do
+				-- 100..160 studs, per the round-10 brief, and every one of them a real landmark next to
+				-- the city's own 65.6-stud clock tower.
+				assert(
+					tower.height >= 100 and tower.height <= 160,
+					`skyline tower {index} is {tower.height} studs tall, expected 100..160`
+				)
+				tallest = math.max(tallest, tower.height)
+				shortestTower = math.min(shortestTower, tower.height)
+				-- OUTSIDE the city footprint (all four sides clear of 0..560 x 0..416) and outside the
+				-- harbour water too, so a tower stands on land and never in the water.
+				local pad = skyline.basePad / 2
+				assert(
+					tower.x + pad < ISLAND.left
+						or tower.x - pad > ISLAND.right
+						or tower.z + pad < ISLAND.top
+						or tower.z - pad > ISLAND.bottom,
+					`skyline tower {index} stands inside the island`
+				)
+				assert(
+					tower.x + pad < ISLAND.left - harbour.gap - harbour.band
+						or tower.x - pad > ISLAND.right + harbour.gap + harbour.band
+						or tower.z + pad < ISLAND.top - harbour.gap - harbour.band
+						or tower.z - pad > ISLAND.bottom + harbour.gap + harbour.band,
+					`skyline tower {index} stands in the harbour water`
+				)
+				-- Read at the canonical pose: base in the lower 60% of the frame, crown inside the frame.
+				local base = WorldGenPlan.aerialPixel(tower.x, 0, tower.z)
+				local crown = WorldGenPlan.aerialPixel(tower.x, tower.height, tower.z)
+				assert(base.inFrame, `skyline tower {index} does not stand in the frame`)
+				assert(
+					base.x > 60 and base.x < 1630 and base.y > 100 and base.y < 620,
+					`skyline tower {index} stands at px {base.x}/py {base.y}, out of the composition`
+				)
+				assert(
+					crown.y > 5 and crown.y < base.y - 40 and crown.x > 40 and crown.x < 1650,
+					`skyline tower {index} has its crown at px {crown.x}/py {crown.y} (base {base.x}/{base.y})`
+				)
+				assert(
+					base.y - crown.y >= 90,
+					`skyline tower {index} projects to {math.floor(base.y - crown.y)} px — too small to read`
+				)
+				crownsInFrame += 1
+				-- The same silhouette still reads from the round-09 altitude (420 studs).
+				local probeCrown = WorldGenPlan.aerialViewAt(
+					probe,
+					target,
+					1690,
+					1080,
+					tower.x,
+					tower.height,
+					tower.z
+				)
+				assert(probeCrown.inFrame, `skyline tower {index} leaves the frame at 420 studs`)
+			end
+			assert(crownsInFrame == 5, `${crownsInFrame} skyline crowns in frame, expected 5`)
+			assert(
+				tallest >= 140,
+				`the tallest tower is {tallest} studs — the skyline has no landmark`
+			)
+
+			-- ── 4. DOCK CRANES (the docks must read at altitude too) ────────────────────────────────
+			local craneParts = tagged("DockCrane")
+			assert(
+				#craneParts == plan.meta.dockCranePartCount,
+				`{#craneParts} crane parts, meta says {plan.meta.dockCranePartCount}`
+			)
+			assert(
+				plan.meta.dockCraneCount == cranes.count,
+				`{plan.meta.dockCraneCount} cranes, contract says {cranes.count}`
+			)
+			local craneLampsInFrame = 0
+			for _, part in craneParts do
+				assert(part.collide == false, `crane part "{part.name}" collides`)
+				local index = tonumber(string.match(part.name, "^DockCrane(%d+)_"))
+				assert(
+					index ~= nil and index >= 1 and index <= cranes.count,
+					"crane index out of range"
+				)
+				if string.find(part.name, "_Lamp$") ~= nil then
+					assert(part.material == "Neon", `crane lamp "{part.name}" is {part.material}`)
+					local lamp = WorldGenPlan.aerialPixel(part.x, part.y, part.z)
+					if lamp.inFrame then
+						craneLampsInFrame += 1
+					end
+				elseif string.find(part.name, "_Post$") ~= nil then
+					assert(
+						math.abs(part.sy - cranes.height) < 1e-9,
+						`crane post "{part.name}" is {part.sy} studs, expected {cranes.height}`
+					)
+				end
+			end
+			assert(
+				craneLampsInFrame >= 2,
+				`only {craneLampsInFrame} crane heads are in the canonical aerial frame`
+			)
+			-- A crane is a DOCK silhouette: its head has to stand at least 25 px above its pier at the
+			-- canonical pose, or it is not worth the parts.
+			local pierZ = { 96, 168, 336 }
+			for index = 1, cranes.count do
+				local base = WorldGenPlan.aerialPixel(586, 1.2, pierZ[index])
+				local head = WorldGenPlan.aerialPixel(586, 1.2 + cranes.height, pierZ[index])
+				if base.inFrame and head.inFrame then
+					assert(
+						base.y - head.y >= 25,
+						`crane {index} projects to {math.floor(base.y - head.y)} px above its pier`
+					)
+				end
+			end
 		end
 	)
 
@@ -3219,8 +3721,12 @@ return function(t, m)
 					)
 				end
 				assert(part.y > 0, `part {index} ({part.name}) sits at y {part.y}`)
+				local ceiling = if hasTag(part, "SkylineTower")
+					then SKYLINE_LIMIT
+					elseif hasTag(part, WorldGenPlan.NIGHT_GLOW.tag) then GLOW_LIMIT
+					else SLAB_LIMIT
 				assert(
-					part.y < SLAB_LIMIT,
+					part.y < ceiling,
 					`part {index} ({part.name}) is far above the city (y {part.y})`
 				)
 			end
@@ -4035,4 +4541,278 @@ return function(t, m)
 			)
 		end
 	)
+
+	-- ── ROUND-10 NIGHT AERIAL GLOW (A3) ──────────────────────────────────────────────────────────
+	-- The round-09 critic's A3 gap, verbatim: from the aerial pose the plate "reads near-black at
+	-- night" - the 44 lamp PointLights (range 20) and the Neon window surfaces simply do not exist
+	-- at a 300-420-stud eye. The fix is a light layer the SIZE of the frame, and it is pinned here so
+	-- nobody has to trust LightingSystem's console line:
+	--   * two CityGlow plates (street grid + retail core), each `layers` nested Neon sheets, so the
+	--     falloff has no hard rectangular edge (there is no gradient texture to ship);
+	--   * every sheet ships INVISIBLE (transparency 1) - the verified day / golden poses cannot move;
+	--   * the sheets hover above EVERY city part (bottomY 72 vs the 65.6-stud clock tower), so no
+	--     spire can poke a hole through the glow;
+	--   * the stack is at least as visible as the 0.92 the round-09 task asked for;
+	--   * the night ambient floor (48,60,82 / 54,68,92) is BRIGHTER than the round-08 floor
+	--     (38,48,66 / 44,58,80) that still left the plate dark, and still cold;
+	--   * the lamp halo: a 1.8x globe is >= 4 px in the capture at the aerial eye, where the day
+	--     globe is ~2 px and dissolved.
+
+	t:test("night glow: two CityGlow plates of nested Neon sheets, invisible in the day", function()
+		local glow = WorldGenPlan.NIGHT_GLOW
+		local sheets = tagged(glow.tag)
+		assert(
+			plan.meta.cityGlowCount == 2,
+			`cityGlowCount is {plan.meta.cityGlowCount}, expected 2`
+		)
+		assert(
+			plan.meta.cityGlowPartCount == 2 * glow.layers,
+			`cityGlowPartCount is {plan.meta.cityGlowPartCount}, expected 2 x {glow.layers}`
+		)
+		assert(#sheets == plan.meta.cityGlowPartCount, `{#sheets} glow sheets, meta says so`)
+
+		-- Every sheet is the same day state: invisible, unlit Neon, no collision, no query, no shadow.
+		-- (Neon is the one material the sun cannot dim: that is the whole reason the layer works at
+		-- night without a single extra light.)
+		for _, sheet in sheets do
+			assert(sheet.material == glow.material, `{sheet.name} is {sheet.material}`)
+			assert(sheet.material == "Neon", `{sheet.name} must be unlit Neon`)
+			assert(
+				sheet.transparency == glow.dayTransparency and sheet.transparency == 1,
+				`{sheet.name} ships at transparency {tostring(sheet.transparency)}, expected 1 (day-invisible)`
+			)
+			assert(sheet.collide == false, `${sheet.name} collides - a glow sheet must not`)
+			assert(
+				math.abs(sheet.sy - glow.thickness) < 1e-6,
+				`{sheet.name} is {sheet.sy} studs thick, expected {glow.thickness}`
+			)
+			assert(
+				math.abs(sheet.y - (glow.bottomY + glow.thickness / 2)) < 1e-6,
+				`{sheet.name} hovers at y {sheet.y}, expected {glow.bottomY + glow.thickness / 2}`
+			)
+		end
+
+		-- The two plates, from the public geometry helper: sizes derived from the road grid the city
+		-- really builds on, not from a magic number.
+		local plates = WorldGenPlan.cityGlowPlates(CityLogic)
+		assert(#plates == 2, `{#plates} glow plates, expected 2`)
+		local streets, business = plates[1], plates[2]
+		assert(streets.name == "Streets" and business.name == "Business", "glow plates misnamed")
+		assert(
+			business.width < streets.width and business.depth < streets.depth,
+			"the retail plate is not smaller than the street-grid plate"
+		)
+		assert(
+			business.color.r >= streets.color.r and business.color.g >= streets.color.g,
+			"the retail plate is not the warmer of the two"
+		)
+
+		-- The street plate covers the whole road grid plus `margin` on every side (re-derived from the
+		-- Road parts, so a layout change cannot silently leave the glow off the pavement).
+		local roadMinX, roadMaxX, roadMinZ, roadMaxZ = math.huge, -math.huge, math.huge, -math.huge
+		for _, road in tagged("Road") do
+			roadMinX = math.min(roadMinX, road.x - road.sx / 2)
+			roadMaxX = math.max(roadMaxX, road.x + road.sx / 2)
+			roadMinZ = math.min(roadMinZ, road.z - road.sz / 2)
+			roadMaxZ = math.max(roadMaxZ, road.z + road.sz / 2)
+		end
+		assert(
+			math.abs(streets.x - (roadMinX + roadMaxX) / 2) < 1e-6
+				and math.abs(streets.z - (roadMinZ + roadMaxZ) / 2) < 1e-6,
+			"the street plate is not centred on the road grid"
+		)
+		for _, edge in
+			{
+				{
+					name = "west",
+					plate = streets.x - streets.width / 2,
+					road = roadMinX - glow.margin,
+				},
+				{
+					name = "east",
+					plate = streets.x + streets.width / 2,
+					road = roadMaxX + glow.margin,
+				},
+				{
+					name = "north",
+					plate = streets.z - streets.depth / 2,
+					road = roadMinZ - glow.margin,
+				},
+				{
+					name = "south",
+					plate = streets.z + streets.depth / 2,
+					road = roadMaxZ + glow.margin,
+				},
+			}
+		do
+			assert(
+				math.abs(edge.plate - edge.road) < 1e-6,
+				`the street plate's {edge.name} edge is {edge.plate}, expected {edge.road}`
+			)
+		end
+
+		-- The weakest sheet is the only one that reaches the harbour water, and by `margin - gap`
+		-- studs at 2% opacity: the cold water hue the A3 fix depends on cannot be moved by that.
+		local waterInner = roadMinX - WorldGenPlan.HARBOUR.gap
+		local overlap = waterInner - (streets.x - streets.width / 2)
+		assert(overlap <= 20, `the glow layer reaches {overlap} studs into the harbour water`)
+
+		-- Nested, not stacked at one size: layer 1 is the smallest, layer N the full plate, all on the
+		-- same centre. That is the fake gradient.
+		local byPlate: { [string]: { PartSpec } } = { streets = {}, business = {} }
+		for _, sheet in sheets do
+			local plate = if sheet.attributes ~= nil then sheet.attributes.plate else nil
+			assert(plate ~= nil, `${sheet.name} carries no plate attribute`)
+			assert(byPlate[plate] ~= nil, `${sheet.name} names an unknown plate "{plate}"`)
+			table.insert(byPlate[plate], sheet)
+		end
+		for plateName, group in byPlate do
+			assert(#group == glow.layers, `{plateName} has {#group} sheets, expected {glow.layers}`)
+			local widest = group[1]
+			for _, sheet in group do
+				assert(
+					math.abs(sheet.x - group[1].x) < 1e-6 and math.abs(sheet.z - group[1].z) < 1e-6,
+					`{sheet.name} is not on the {plateName} plate's centre`
+				)
+				if sheet.sx > widest.sx then
+					widest = sheet
+				end
+			end
+			local plate = if plateName == "streets" then streets else business
+			assert(
+				math.abs(widest.sx - plate.width) < 1e-6
+					and math.abs(widest.sz - plate.depth) < 1e-6,
+				`{plateName}'s widest sheet is not the plate size`
+			)
+			assert(
+				math.abs(group[1].sx - plate.width * glow.layerMinScale) < 1e-6,
+				`{plateName}'s innermost sheet is not layerMinScale of the plate`
+			)
+		end
+
+		-- The sheets hover ABOVE the whole city: nothing but the horizon can be taller than them.
+		local tallest = 0
+		local tallestName = ""
+		local exempt = { SkylineTower = true, Horizon = true, AerialRidge = true, CityGlow = true }
+		for _, part in parts do
+			local skip = false
+			for tag in exempt do
+				if hasTag(part, tag) then
+					skip = true
+					break
+				end
+			end
+			if not skip then
+				local top = part.y + part.sy / 2
+				if top > tallest then
+					tallest = top
+					tallestName = part.name
+				end
+			end
+		end
+		assert(
+			tallest < glow.bottomY,
+			`the glow layer (bottom {glow.bottomY}) would cut "{tallestName}" at y {tallest}`
+		)
+		assert(
+			tallest > 60,
+			`the tallest city part is only {tallest} studs - the clock tower is gone`
+		)
+
+		-- It has to be IN the deliverable frame, not merely in the world.
+		local centerView = WorldGenPlan.aerialView(streets.x, glow.bottomY, streets.z)
+		assert(centerView.inFrame, "the glow layer's centre is outside the aerial capture")
+
+		-- The stack: five sheets at 2.1% each = the 0.90 core the A3 fix asks for (the task said 0.92).
+		local stacked = glow.layerTransparency ^ glow.layers
+		assert(
+			math.abs(stacked - glow.coreTransparency) < 1e-9,
+			`the sheet stack is {stacked}, expected {glow.coreTransparency}`
+		)
+		assert(
+			glow.coreTransparency <= 0.92 and glow.coreTransparency >= 0.85,
+			`core transparency {glow.coreTransparency} is outside the 0.85..0.92 band`
+		)
+		assert(glow.layers >= 4, `{glow.layers} sheets will show their edges as rings`)
+	end)
+
+	t:test("night glow: the ambient floor and the lamp halo that lift the aerial plate", function()
+		local glow = WorldGenPlan.NIGHT_GLOW
+		-- The night ambient floor. ROUND-08 shipped 38,48,66 (outdoor 44,58,80) and the round-09 critic
+		-- still read the aerial plate as near-black; ROUND-10 lifts it 10-16 units in the same cold
+		-- blue-grey family, so the light layer has a city to sit on instead of a void.
+		assert(isRgb(glow.ambient, 48, 60, 82), "the night ambient floor is not 48,60,82")
+		assert(isRgb(glow.outdoorAmbient, 54, 68, 92), "the night outdoor ambient is not 54,68,92")
+		local round8Ambient = 38 + 48 + 66
+		local round8Outdoor = 44 + 58 + 80
+		local ambient = glow.ambient.r + glow.ambient.g + glow.ambient.b
+		local outdoor = glow.outdoorAmbient.r + glow.outdoorAmbient.g + glow.outdoorAmbient.b
+		assert(
+			ambient >= round8Ambient + 30,
+			`the ambient floor only rose {ambient - round8Ambient} units over round-08`
+		)
+		assert(
+			outdoor >= round8Outdoor + 30,
+			`the outdoor ambient only rose {outdoor - round8Outdoor} units over round-08`
+		)
+		-- Still NIGHT: colder than it is red (a warm-grey floor would wash the §7 palette out).
+		assert(glow.ambient.b > glow.ambient.r, "the night ambient floor is not cold")
+		assert(glow.ambient.r < 96, `ambient red {glow.ambient.r} is daylight, not night`)
+
+		-- The lamp halo: the same flip that lights a globe also grows it, so 44 lamps read as dots
+		-- from the aerial eye instead of dissolving. Measured in the capture's own pixels.
+		local lamp = WorldGenPlan.STREET_LAMP
+		assert(glow.globeNightScale > 1, `globeNightScale {glow.globeNightScale} does not grow`)
+		local nightGlobe = lamp.globeSize * glow.globeNightScale
+		assert(
+			math.abs(nightGlobe - 2.7) < 1e-6,
+			`the night globe is {nightGlobe} studs, expected 2.7 (1.5 x 1.8)`
+		)
+		local globes = tagged(lamp.tag)
+		local measured = 0
+		local bigCount = 0
+		for _, globe in globes do
+			if string.sub(globe.name, -6) ~= "_Globe" then
+				continue
+			end
+			local pixel = WorldGenPlan.aerialPixel(globe.x, globe.y, globe.z)
+			if not pixel.inFrame then
+				continue
+			end
+			local dayPx = lamp.globeSize * pixel.pixelsPerStud
+			local nightPx = nightGlobe * pixel.pixelsPerStud
+			-- The FAR lamps sit ~545 studs out, where even 2.7 studs is 3.8 px: the floor is 3 px, and
+			-- the 4-px read is asserted on the lamps the aerial frame actually resolves.
+			assert(
+				nightPx >= 3,
+				`{globe.name} is {nightPx} px at night, expected >= 3 (the halo has to read)`
+			)
+			assert(
+				nightPx >= dayPx * glow.globeNightScale * 0.99,
+				`{globe.name}'s night halo is not the day globe x {glow.globeNightScale}`
+			)
+			if nightPx >= 4 then
+				bigCount += 1
+			end
+			measured += 1
+		end
+		assert(measured >= 8, `only {measured} lamp globes are in the aerial frame`)
+		assert(bigCount >= 8, `only {bigCount} lamp halos reach 4 px in the capture`)
+		assert(
+			bigCount > 0 and measured > bigCount,
+			"every in-frame halo is a big one - maths drifted"
+		)
+
+		-- The glow colours are the night palette's warm end, not a second grey layer: sodium amber
+		-- over the streets, a warmer brass over the retail core.
+		assert(
+			glow.streetColor.r > glow.streetColor.g and glow.streetColor.g > glow.streetColor.b,
+			"the street glow is not a warm amber"
+		)
+		assert(
+			glow.businessColor.r >= glow.streetColor.r
+				and glow.businessColor.b <= glow.streetColor.b,
+			"the retail glow is not warmer than the street glow"
+		)
+	end)
 end

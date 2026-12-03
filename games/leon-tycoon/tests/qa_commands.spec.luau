@@ -568,8 +568,9 @@ return function(t, m)
 		local names = QACommandSet.names()
 		-- 26 through round-05 + the six round-06 commands (Map.counts, Map.open, Manage.open,
 		-- Offline.rejoin, Campaign.drive, Upgrade.drive) + round-07's Camera.spec + round-08's two
-		-- panel relays (Cosmetics.open, Leaderboards.open).
-		assert(#names == 35, `the surface advertises {#names} commands, expected 35`)
+		-- panel relays (Cosmetics.open, Leaderboards.open) + round-10's three commands
+		-- (Camera.session, Perf.bound, Perf.trim).
+		assert(#names == 38, `the surface advertises {#names} commands, expected 38`)
 
 		-- The engine shell registers one handler per canonical name, so a full registry covers all.
 		local full = QACommandSet.handlerCoverage(names)
@@ -1315,11 +1316,11 @@ return function(t, m)
 			"the detail carries the invocation example"
 		)
 
-		-- The full registry covers the whole surface including Camera.spec (35 since round-08).
+		-- The full registry covers the whole surface including Camera.spec (38 since round-10).
 		local names = QACommandSet.names()
 		local coverage = QACommandSet.handlerCoverage(names)
-		assert(coverage.total == 35, `the surface advertises {coverage.total} commands`)
-		assert(coverage.covered == 35, `covered {coverage.covered} of {coverage.total}`)
+		assert(coverage.total == 38, `the surface advertises {coverage.total} commands`)
+		assert(coverage.covered == 38, `covered {coverage.covered} of {coverage.total}`)
 		assert(
 			#coverage.missing == 0 and #coverage.unknown == 0,
 			"the round-07 surface is fully covered"
@@ -1400,6 +1401,205 @@ return function(t, m)
 				local detail = QACommandSet.help(name)
 				assert(string.find(detail, name, 1, true) ~= nil, `{name} detail names itself`)
 			end
+		end
+	)
+
+	-- ── round-10 (B11 + E2): the live-as-canonical capture contract and the perf commands ───────
+	-- ROUND-09 CRITIC: "the capture contract assumes 1690x1080; the live window is 1413x865." A
+	-- contract that warns on every honest frame is worse than no contract, so round-10 makes the
+	-- session's own live viewport canonical and pins drift WITHIN a session. The stamp is the other
+	-- half: two captures of one pose must print one token, or determinism stays a re-measurable claim.
+	t:test(
+		"round-10: the first capture makes the live viewport the session's canonical size",
+		function()
+			QACommandSet.resetCaptureSession()
+			assert(
+				QACommandSet.captureSessionViewport() == nil,
+				"no session size before the first capture"
+			)
+
+			local first = QACommandSet.captureContract("street", 1413, 865)
+			assert(first.first == true, "the first capture establishes the canonical size")
+			assert(first.canonicalSource == "session", `source is {first.canonicalSource}`)
+			assert(
+				first.canonicalWidth == 1413 and first.canonicalHeight == 865,
+				"live is canonical"
+			)
+			assert(first.drifted == false, "the establishing frame cannot drift from itself")
+			assert(first.dx == 0 and first.dy == 0, "no deltas on the first capture")
+			assert(
+				string.find(first.line, "viewport=1413x865", 1, true) ~= nil,
+				"the LIVE size is printed"
+			)
+			assert(
+				string.find(first.line, "canonical=1413x865 (session, first call)", 1, true) ~= nil,
+				first.line
+			)
+			assert(string.find(first.line, "match", 1, true) ~= nil, first.line)
+			assert(
+				string.find(first.line, "DRIFT", 1, true) == nil,
+				"no drift on the first capture"
+			)
+			-- The cross-round reference is CONTEXT, never a failure: the keeper owns window sizing.
+			assert(
+				string.find(first.line, "reference=1690x1080", 1, true) ~= nil,
+				`the reference is named as context: {first.line}`
+			)
+			assert(
+				string.find(first.line, "WARNING", 1, true) == nil,
+				"a 1413x865 session is not a warning any more"
+			)
+			local stored = QACommandSet.captureSessionViewport()
+			assert(stored ~= nil and stored.width == 1413, "the session size is remembered")
+		end
+	)
+
+	t:test(
+		"round-10: a second capture at the same size matches, a resized window drifts",
+		function()
+			QACommandSet.resetCaptureSession()
+			QACommandSet.captureContract("street", 1413, 865)
+
+			local same = QACommandSet.captureContract("street", 1413, 865)
+			assert(same.drifted == false, "same window, same contract")
+			assert(same.first == false, "only the first capture establishes the size")
+			assert(string.find(same.line, "(session)", 1, true) ~= nil, same.line)
+			assert(string.find(same.line, "first call", 1, true) == nil, same.line)
+
+			local resized = QACommandSet.captureContract("aerial", 1600, 900)
+			assert(resized.drifted == true, "a mid-session resize is drift")
+			assert(resized.dx == 187 and resized.dy == 35, `deltas {resized.dx}/{resized.dy}`)
+			assert(
+				resized.canonicalWidth == 1413,
+				"the canonical size does not move with the window"
+			)
+			assert(string.find(resized.line, "DRIFT dx=187 dy=35", 1, true) ~= nil, resized.line)
+			assert(
+				string.find(resized.line, "WARNING", 1, true) ~= nil,
+				"drift must WARN, never pass silently"
+			)
+			assert(
+				string.find(resized.line, "cannot be blind-compared", 1, true) ~= nil,
+				resized.line
+			)
+
+			-- A dead camera reports 0x0: unknown, not "match".
+			local unknown = QACommandSet.captureContract("plaza", 0, 0)
+			assert(unknown.drifted == true, "an unreadable viewport cannot match")
+			assert(string.find(unknown.line, "viewport=unknown", 1, true) ~= nil, unknown.line)
+			assert(string.find(unknown.line, "WARNING", 1, true) ~= nil, unknown.line)
+			QACommandSet.resetCaptureSession()
+		end
+	)
+
+	t:test("round-10: the capture stamp is stable for one pose and changes with it", function()
+		local point = { x = 36, y = 13, z = 36 }
+		local look = { x = 0, y = 1, z = 0 }
+		local stamp = QACommandSet.captureFingerprint("street", 1413, 865, point, look)
+		assert(#stamp == 8, `an 8-hex token, got "{stamp}"`)
+		assert(string.find(stamp, "^%x+$") ~= nil, `the stamp is hex, got "{stamp}"`)
+		-- Determined by its inputs, not by when it was taken: this is what makes two captures
+		-- comparable off one log.
+		assert(
+			QACommandSet.captureFingerprint("street", 1413, 865, point, look) == stamp,
+			"the same framing inputs produce the same token"
+		)
+		assert(
+			QACommandSet.captureFingerprint("aerial", 1413, 865, point, look) ~= stamp,
+			"a different pose is a different token"
+		)
+		assert(
+			QACommandSet.captureFingerprint("street", 1600, 900, point, look) ~= stamp,
+			"a different viewport is a different token"
+		)
+		assert(
+			QACommandSet.captureFingerprint("street", 1413, 865, { x = 37, y = 13, z = 36 }, look)
+				~= stamp,
+			"a different CFrame is a different token"
+		)
+		assert(
+			QACommandSet.captureFingerprint("street", 1413, 865) ~= stamp,
+			"a stamp without a CFrame still hashes its inputs"
+		)
+		-- The contract line carries the stamp, so a log can be grouped by framing.
+		QACommandSet.resetCaptureSession()
+		local contract = QACommandSet.captureContract("street", 1413, 865, point, look)
+		assert(string.find(contract.line, `stamp={contract.stamp}`, 1, true) ~= nil, contract.line)
+		assert(contract.stamp == stamp, "the contract stamps with the same fingerprint")
+		QACommandSet.resetCaptureSession()
+	end)
+
+	t:test(
+		"round-10: Camera.session re-baselines the canonical size from the live window",
+		function()
+			QACommandSet.resetCaptureSession()
+			QACommandSet.captureContract("street", 1413, 865)
+			-- The keeper sizes the window: the session adopts the new size instead of warning forever.
+			local session = QACommandSet.rebaselineCaptureSession(1600, 900)
+			assert(session.width == 1600 and session.height == 900, "the new size is canonical")
+			assert(string.find(session.line, "canonical=1600x900", 1, true) ~= nil, session.line)
+			assert(string.find(session.line, "re-baselined", 1, true) ~= nil, session.line)
+			assert(
+				string.find(session.line, "WARNING", 1, true) == nil,
+				"a deliberate resize is not drift"
+			)
+			local stored = QACommandSet.captureSessionViewport()
+			assert(stored ~= nil and stored.width == 1600, "the session remembers the new size")
+
+			local after = QACommandSet.captureContract("aerial", 1600, 900)
+			assert(after.drifted == false, "captures after the re-baseline match again")
+			assert(after.canonicalWidth == 1600, "and they are measured against the new canonical")
+
+			-- A dead camera must not wipe a good baseline.
+			local dead = QACommandSet.rebaselineCaptureSession(0, 0)
+			assert(
+				dead.width == 1600 and dead.height == 900,
+				"an unreadable reading keeps the baseline"
+			)
+			assert(string.find(dead.line, "unchanged", 1, true) ~= nil, dead.line)
+			assert(string.find(dead.line, "WARNING", 1, true) ~= nil, dead.line)
+			assert(
+				QACommandSet.captureSessionViewport() ~= nil
+					and QACommandSet.captureSessionViewport().width == 1600,
+				"the baseline survived the failed read"
+			)
+
+			-- The 1690x1080 reference stops being context-only once the session actually matches it.
+			local exact = QACommandSet.rebaselineCaptureSession(1690, 1080)
+			assert(string.find(exact.line, "reference=", 1, true) == nil, exact.line)
+			assert(string.find(exact.line, "canonical=1690x1080", 1, true) ~= nil, exact.line)
+			QACommandSet.resetCaptureSession()
+		end
+	)
+
+	t:test(
+		"round-10: Perf.bound, Perf.trim and Camera.session are registered, argument-free and in help",
+		function()
+			for _, name in { "Perf.bound", "Perf.trim", "Camera.session" } do
+				local spec = QACommandSet.resolve(name)
+				assert(spec ~= nil, `{name} must be registered`)
+				local resolved = spec :: any
+				assert(#resolved.args == 0, `{name} takes no arguments`)
+				assert(#resolved.aliases == 0, `{name} has no legacy alias`)
+				assert(#resolved.summary > 0, `{name} must explain itself in help`)
+				assert(QACommandSet.parseArgs(resolved, {}) ~= nil, `{name} parses an empty call`)
+				local help = QACommandSet.help(nil)
+				assert(string.find(help, `  {name} `, 1, true) ~= nil, `{name} must be in help`)
+				local detail = QACommandSet.help(name)
+				assert(string.find(detail, name, 1, true) ~= nil, `{name} detail names itself`)
+			end
+			-- The bound command's summary has to say what makes the number honest (the SERVER count), or
+			-- a reader has no reason to believe it is not the round-09 arithmetic again.
+			local bound = QACommandSet.help("Perf.bound")
+			assert(
+				string.find(bound, "server", 1, true) ~= nil,
+				`Perf.bound must name its denominator: {bound}`
+			)
+			local trim = QACommandSet.help("Perf.trim")
+			assert(
+				string.find(trim, "reduction", 1, true) ~= nil,
+				`Perf.trim must say what it does: {trim}`
+			)
 		end
 	)
 

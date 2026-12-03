@@ -55,6 +55,11 @@ local LeaderboardLogic = require(Game:WaitForChild("LeaderboardLogic"))
 -- The two font families (single source of truth for every server-side surface) and the caps +
 -- tracking signage helper, so the plaza reads in the same type as the street plates.
 local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
+-- ROUND-10 #5 (round-09 wart 6): the wall rows' legibility is ARITHMETIC, not a taste call.
+-- src/shared/WallText.luau owns the panel bands and the rows-for-this-height rule; this file applies
+-- them, and prints the derivation once at boot (`[plaza] wall text: 8.5 studs face, 5 rows of 1.224
+-- studs = 0.88 stud cap ...`). tests/wall_text.spec.luau asserts the 0.8-stud floor.
+local WallText = require(Game:WaitForChild("WallText"))
 
 -- ---------------------------------------------------------------------------------------------
 -- §7 palette. Only role colours: nothing here is an invented brand colour.
@@ -507,12 +512,36 @@ local function buildLeaderboardWall(
 	end
 
 	local surface = makeBoardSurface(body)
-	makePanel(surface, "Panel1", UDim2.fromScale(0.04, 0.06), UDim2.fromScale(0.92, 0.18))
-	makePanel(surface, "Panel2", UDim2.fromScale(0.04, 0.28), UDim2.fromScale(0.92, 0.58))
-	makePanel(surface, "Panel3", UDim2.fromScale(0.04, 0.90), UDim2.fromScale(0.92, 0.10))
+	-- ROUND-10 #5: the three bands come from WallText (header / rows / footer), so the row budget and
+	-- the geometry cannot disagree. Round-09's 6 rows in a 0.58-fraction well were 0.58-stud glyphs.
+	local panels = WallText.PANELS
+	makePanel(
+		surface,
+		"Panel1",
+		UDim2.fromScale(0.04, panels.header.y),
+		UDim2.fromScale(0.92, panels.header.h)
+	)
+	makePanel(
+		surface,
+		"Panel2",
+		UDim2.fromScale(0.04, panels.rows.y),
+		UDim2.fromScale(0.92, panels.rows.h)
+	)
+	makePanel(
+		surface,
+		"Panel3",
+		UDim2.fromScale(0.04, panels.footer.y),
+		UDim2.fromScale(0.92, panels.footer.h)
+	)
 	-- The title is a sibling of the three panels, not a child of Panel1: the panels are the M2 slot and
 	-- stay empty, so the board reader can plant its own text without fighting ours.
-	makeLabel(surface, "Title", title, UDim2.fromScale(0.06, 0.08), UDim2.fromScale(0.88, 0.14))
+	makeLabel(
+		surface,
+		"Title",
+		title,
+		UDim2.fromScale(0.06, panels.header.y + 0.01),
+		UDim2.fromScale(0.88, panels.header.h - 0.02)
+	)
 	-- ROUND-08: the wall's own name as a screen-resolution tag over its brass top rail, so "BUSINESS
 	-- COUNT" is transcribable from the plaza pose instead of being a smear on an 8.5-stud wall.
 	addSignTag(body, title, WALL_WIDTH * 0.62, 1.8, WALL_HEIGHT / 2 + 1.3)
@@ -1141,10 +1170,15 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		return
 	end
 	local content = boardContent(list)
-	-- Fixed row budget, not `#rows`: a board with two entries must leave four bands empty instead of
-	-- stretching two rows into giant text (there is always room for LeaderboardLogic.WALL_ROWS).
-	local rowCount = LeaderboardLogic.WALL_ROWS
+	-- ROUND-10 #5: the wall's row budget is DERIVED from its own height, not copied from the board's.
+	-- 8.5 studs buys 5 rows at 0.88 studs of cap height (floor 0.80); the 6th row lives in the map
+	-- panel, which is the readable surface this file's header already declares. A board with fewer
+	-- entries keeps empty bands instead of stretching two rows into giant text.
+	local rowCount = WallText.rowsFor(WALL_HEIGHT, LeaderboardLogic.WALL_ROWS)
 	for index, row in view.rows do
+		if index > rowCount then
+			break
+		end
 		local band = Instance.new("Frame")
 		band.Name = `Row{index}`
 		band.BorderSizePixel = 0
@@ -1554,6 +1588,10 @@ function PlazaSystem.init(): ()
 		`[PlazaSystem] leaderboard walls wired ({#wallTargets} walls, `
 			.. `{if boards ~= nil then "LeaderboardSystem live boards" else "sample boards"})`
 	)
+	-- ROUND-10 #5 (round-09 wart 6): the wall's text scale, printed once with its derivation. Round-09's
+	-- finding was that the walls are illegible at plaza distance; the number that answers it is a cap
+	-- height in STUDS, so the log carries the arithmetic instead of asking a critic to trust a screenshot.
+	print(`[plaza] {WallText.describe(WALL_HEIGHT, LeaderboardLogic.WALL_ROWS)}`)
 end
 
 return PlazaSystem

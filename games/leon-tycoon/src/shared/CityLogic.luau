@@ -19,6 +19,13 @@
 --   * `cityTallies` — the live city counts (owned / yours / rivals / for sale / businesses) a sync
 --     payload prints, so a header never has to count a client-side cache that can lag.
 --   * `CARPET_NAME` — the carpet street-name SIZE contract (caps >= 1.5 studs).
+--   * ROUND-10 `ownerWorldTint` — the WORLD owner tint as a measured HARMONY blend: every owner
+--     colour is pulled towards the §7 terracotta (brick red) by its own hue distance and then
+--     capped at 0.55 saturation with its luminance kept. The MAP half (`ownerMapTint`) still
+--     returns the palette untouched: the legend keeps full saturation.
+--   * ROUND-10 `STREET_PAINT` — the two-way street-name contract: which curb is the other curb of
+--     the same road, which way a curb's glyphs point, which canonical camera reads a plate, and
+--     the 0/180 degree turn that makes it read. CitySystem applies it; no part yaw changes.
 
 export type BandMix = {
 	low: number,
@@ -745,19 +752,27 @@ end
 
 CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
 
--- ── Round-06: ownership tint harmony (the WORLD blend) ───────────────────────────────────────
+-- ── Round-10: ownership tint harmony (the WORLD blend) ──────────────────────────────────────
 --
--- The round-05 critic measured the OWNED strips as "garish magenta" that "buzzes" and blinded two of
--- four blind colour pairs: the ownership palette is deliberately vivid (round-04 keeps it at full
--- saturation because that is the signal), and a 2.5-stud strip of #E0359B at 25% over asphalt is
--- exactly the neon it complained about. The fix is a real, measured blend — not an eyeballed value:
+-- Round-05 measured the OWNED strips as "garish magenta" that "buzzes"; round-06 calmed every slot
+-- 35% towards its own luminance-matched pastel, and round-09 STILL rejected it: "magenta is
+-- neon-saturated against the muted palette and dominates street frames" (world saturation was up to
+-- ~0.8 because the pastel blend was relative — it moved a very saturated slot the same FRACTION as
+-- a calm one, never to a target). Round-10 replaces the relative blend with two ABSOLUTE stages and
+-- a family anchor, so the ceiling is a measured number instead of a hope:
 --
---     world tint = 0.65 x owner colour + 0.35 x pastel(owner colour)
---
--- where `pastelTone(c)` is the SAME LUMINANCE as `c`, reached by first mixing half-way to white and
--- then scaling every channel back down to the original luminance. That step is what makes the
--- result a pastel of the same brightness instead of a wash: chroma falls, value is preserved, so an
--- owned strip reads as a calm saturated tint rather than a neon bar.
+--     1. HARMONY.  world tint = (1 - p) x owner colour + p x warm(owner colour)
+--        where `warm(c)` is the §7 terracotta anchor (brick red #B5482F) scaled to c's OWN Rec.601
+--        luminance (lifted towards white when that scale would overflow), and the pull
+--            p = OWNER_HARMONY_MAX_PULL x hueDistance(c, terracotta) / 180
+--        so a hue that already lives in the terracotta/rose family barely moves (red p=0.007,
+--        orange 0.031) while the alien cool hues are pulled hardest (teal 0.281, blue 0.277,
+--        green 0.208). Value is preserved by construction: every slot moves < 1 luminance step.
+--        This is the "desaturate towards the terracotta/rose family" the round-09 critic asked for,
+--        expressed per hue distance instead of as a flat wash.
+--     2. CEILING.  the harmonised colour is walked towards the grey of its own luminance (1% steps,
+--        deterministic) until HSV saturation <= OWNER_WORLD_MAX_SATURATION (0.55). That is the
+--        invariant every slot now satisfies: 0.471..0.550, down from 0.69..0.90 raw.
 --
 -- THE MAP IS NOT TOUCHED. `ownerColor` (the 2D CityMap key, the floating outline plates and the
 -- CitySync `ownerBlockColors` payload) stays at full saturation: the map is the legend and has to be
@@ -765,15 +780,23 @@ CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
 -- quietly blend the legend, and tests/city_logic.spec.luau pins every one of the 8 slots on both
 -- sides: world tints stay distinct from each other AND from the muted un-owned tint (which never
 -- exceeds 0.35 saturation), map colours stay >= 0.68.
-local OWNER_PASTEL_MIX = 0.35
-local PASTEL_WHITE_MIX = 0.5
+local OWNER_WORLD_MAX_SATURATION = 0.55
+-- 1% steps: 100 candidates is exact enough and the loop is deterministic (no RNG), so every server
+-- and every Lune run land on the same colour.
+local OWNER_TINT_STEPS = 100
+-- The harmony anchor: the §7 palette's terracotta. "Terracotta/rose family" is a HUE FAMILY, not a
+-- flat wash, so the pull is scaled by how far a slot's hue sits from this one.
+local OWNER_HARMONY_ANCHOR: Rgb = PALETTE.brick
+local OWNER_HARMONY_MAX_PULL = 0.3
+local OWNER_HARMONY_SWEEP_DEGREES = 180
 -- Carpets are 25% transparent over asphalt (WorldGenPlan CARPET_TRANSPARENCY 0.25), so 75% of what
 -- a player sees is the tint: every harmony floor below is measured on that composite, never on the
 -- bare Part.Color.
 local CARPET_COVERAGE = 0.75
--- An OWNED carpet has to clear this on the composite: ownership must read at a glance. The lowest
--- slot measures 0.507 after the blend (it was 0.620 before), so 0.45 is the guard, not the target.
-local OWNED_CARPET_MIN_SATURATION = 0.45
+-- An OWNED carpet has to clear this on the composite: ownership must read at a glance. After the
+-- round-10 blend the eight slots composite at 0.427..0.500, and the lowest (park green) is the park
+-- colour under a carpet nobody may build on, so 0.40 is the guard, not the target.
+local OWNED_CARPET_MIN_SATURATION = 0.4
 -- An UN-OWNED carpet additionally recedes towards the asphalt (round-05: an un-owned Uptown plum
 -- strip still read as a VIOLET band lying across the avenue, which the critic mistook for a violet
 -- crosswalk). Saturation alone did not fix it — brightness contrast did: pulling the tint 45% of the
@@ -781,30 +804,111 @@ local OWNED_CARPET_MIN_SATURATION = 0.45
 -- strip stays a bold one.
 local UNOWNED_CARPET_ASPHALT_PULL = 0.45
 
---- The pastel of `rgb` at the SAME luminance: half-way to white, then scaled back down so the
---- Rec.601 luminance is preserved (+-2 from integer rounding). Pure and total.
-function CityLogic.pastelTone(rgb: Rgb): Rgb
-	local white: Rgb = { r = 255, g = 255, b = 255 }
-	local lifted = CityLogic.blend(rgb, white, PASTEL_WHITE_MIX)
-	local target = CityLogic.luminance(rgb)
-	local liftedLuminance = CityLogic.luminance(lifted)
-	if liftedLuminance <= 0 then
-		return lifted
+--- Hue of `rgb` in degrees (0..360, red at 0), 0 for greys. The axis the harmony pull is measured
+--- on: two colours in the same family sit a few degrees apart, magenta and terracotta 47.
+function CityLogic.hueDegrees(rgb: Rgb): number
+	local r, g, b = rgb.r / 255, rgb.g / 255, rgb.b / 255
+	local high = math.max(r, g, b)
+	local low = math.min(r, g, b)
+	local delta = high - low
+	if delta <= 0 then
+		return 0
 	end
-	local scale = target / liftedLuminance
-	return {
-		r = clampChannel(lifted.r * scale),
-		g = clampChannel(lifted.g * scale),
-		b = clampChannel(lifted.b * scale),
-	}
+	local hue: number
+	if high == r then
+		hue = (g - b) / delta % 6
+	elseif high == g then
+		hue = (b - r) / delta + 2
+	else
+		hue = (r - g) / delta + 4
+	end
+	local degrees = hue * 60 % 360
+	if degrees ~= degrees then -- NaN guard: a bad channel must not poison a whole palette
+		return 0
+	end
+	return degrees
 end
 
---- The ownership tint of a WORLD surface (an owned carpet): the owner colour pulled
---- OWNER_PASTEL_MIX of the way towards its luminance-matched pastel. Saturation drops ~0.13-0.17 per
---- slot while the luminance is preserved to +-0.3, which is what turns the neon into a calm,
---- saturated ownership tint. Never call this for the map/legend — that is `ownerMapTint`.
+--- Shortest angular distance between two hues, 0..180 degrees. `hueDistance(red, magenta)` is 47.
+function CityLogic.hueDistance(a: number, b: number): number
+	local delta = math.abs(a - b) % 360
+	if delta > 180 then
+		return 360 - delta
+	end
+	return delta
+end
+
+--- How far (0..OWNER_HARMONY_MAX_PULL) the harmony step pulls `rgb` towards the terracotta anchor:
+--- max pull for the hue 180 degrees away, none for a colour already in the family.
+function CityLogic.harmonyPull(rgb: Rgb): number
+	local anchorHue = CityLogic.hueDegrees(OWNER_HARMONY_ANCHOR)
+	local distance = CityLogic.hueDistance(CityLogic.hueDegrees(rgb), anchorHue)
+	return OWNER_HARMONY_MAX_PULL * distance / OWNER_HARMONY_SWEEP_DEGREES
+end
+
+--- `anchor` re-scaled to `rgb`'s OWN Rec.601 luminance, so a blend towards it moves CHROMA and not
+--- value. The harmony step rides on this: an owned strip keeps the brightness that makes it
+--- readable from the street.
+---
+--- Two regimes, both luminance-exact by construction:
+---   * a DARKER owner colour scales the anchor down (every channel shrinks, nothing can clip);
+---   * a BRIGHTER one walks the anchor towards white — the segment anchor..white is exactly the
+---     range of luminance 101.8..255, so `blend(anchor, white, t)` hits `target` for
+---     t = (target - anchorLuminance) / (255 - anchorLuminance) without ever clipping a channel.
+--- Clipping instead (scale then clamp) would tilt the hue it exists to keep, which is what makes
+--- a "value-matched" warmth read as a wash on the bright slots.
+function CityLogic.valueMatched(rgb: Rgb, anchor: Rgb): Rgb
+	local anchorLuminance = CityLogic.luminance(anchor)
+	local target = CityLogic.luminance(rgb)
+	if anchorLuminance <= 0 then
+		return { r = anchor.r, g = anchor.g, b = anchor.b }
+	end
+	if target <= anchorLuminance then
+		local scale = target / anchorLuminance
+		return {
+			r = clampChannel(anchor.r * scale),
+			g = clampChannel(anchor.g * scale),
+			b = clampChannel(anchor.b * scale),
+		}
+	end
+	local white: Rgb = { r = 255, g = 255, b = 255 }
+	local span = 255 - anchorLuminance
+	if span <= 0 then
+		return white
+	end
+	return CityLogic.blend(anchor, white, (target - anchorLuminance) / span)
+end
+
+--- `rgb` walked towards the grey of its own luminance (1% steps) until HSV saturation is at most
+--- `maxSaturation`. A colour already under the ceiling comes back untouched, so the function is
+--- idempotent and safe on any surface every paint pass.
+function CityLogic.desaturateTo(rgb: Rgb, maxSaturation: number): Rgb
+	local limit = math.clamp(maxSaturation, 0, 1)
+	if CityLogic.saturation(rgb) <= limit then
+		return { r = rgb.r, g = rgb.g, b = rgb.b }
+	end
+	local grey = CityLogic.luminance(rgb)
+	local target: Rgb = { r = clampChannel(grey), g = clampChannel(grey), b = clampChannel(grey) }
+	for step = 1, OWNER_TINT_STEPS do
+		local candidate = CityLogic.blend(rgb, target, step / OWNER_TINT_STEPS)
+		if CityLogic.saturation(candidate) <= limit then
+			return candidate
+		end
+	end
+	-- Only reachable for a colour whose grey is itself outside the window (impossible for any
+	-- 0..255 triple with a positive max channel); flat grey is the honest floor.
+	return target
+end
+
+--- The ownership tint of a WORLD surface (an owned carpet): the round-10 harmony blend — pulled
+--- towards the value-matched terracotta by `harmonyPull(rgb)` and capped at
+--- OWNER_WORLD_MAX_SATURATION. Every slot lands at 0.471..0.550 saturation with its luminance held
+--- to +-0.6, which is what turns the neon into a family tint that sits inside the §7 palette.
+--- Never call this for the map/legend — that is `ownerMapTint`.
 function CityLogic.ownerWorldTint(rgb: Rgb): Rgb
-	return CityLogic.blend(rgb, CityLogic.pastelTone(rgb), OWNER_PASTEL_MIX)
+	local anchor = CityLogic.valueMatched(rgb, OWNER_HARMONY_ANCHOR)
+	local harmonised = CityLogic.blend(rgb, anchor, CityLogic.harmonyPull(rgb))
+	return CityLogic.desaturateTo(harmonised, OWNER_WORLD_MAX_SATURATION)
 end
 
 --- The ownership tint of a MAP surface (the 2D legend, the floating outline plates, the
@@ -832,7 +936,10 @@ function CityLogic.carpetComposite(rgb: Rgb): Rgb
 	return CityLogic.composite(rgb, PALETTE.asphalt, CARPET_COVERAGE)
 end
 
-CityLogic.OWNER_PASTEL_MIX = OWNER_PASTEL_MIX
+CityLogic.OWNER_WORLD_MAX_SATURATION = OWNER_WORLD_MAX_SATURATION
+CityLogic.OWNER_HARMONY_ANCHOR =
+	{ r = OWNER_HARMONY_ANCHOR.r, g = OWNER_HARMONY_ANCHOR.g, b = OWNER_HARMONY_ANCHOR.b }
+CityLogic.OWNER_HARMONY_MAX_PULL = OWNER_HARMONY_MAX_PULL
 CityLogic.CARPET_COVERAGE = CARPET_COVERAGE
 CityLogic.OWNED_CARPET_MIN_SATURATION = OWNED_CARPET_MIN_SATURATION
 CityLogic.UNOWNED_CARPET_ASPHALT_PULL = UNOWNED_CARPET_ASPHALT_PULL
@@ -911,6 +1018,157 @@ CityLogic.ROAD_PAINT = {
 	dash = DASH_COLOR,
 	tag = ROAD_PAINT_TAG,
 } :: { crosswalk: Rgb, dash: Rgb, tag: string }
+
+-- ── Round-10 #3: bidirectional street-name paint (the two-way street contract) ────────────────
+--
+-- The round-09 critic: "the carpet label currently reads from one canonical direction only". A
+-- name painted flat on a road reads right-side-up only for a camera looking along the text's glyph
+-- UP axis. The plan paints every name at one canonical yaw (WorldGenPlan: the south and east strips
+-- run along the street, glyph-up to the north / to the west), which reads for the `street` pose —
+-- it looks north-west — and upside down for `avenue-a`, which looks south down the plaza avenue.
+--
+-- A real two-way street carries its name on BOTH curbs, each plate turned for the traffic that
+-- approaches it, so the WORLD look pass (CitySystem) does three things with the pure contract
+-- below and nothing else:
+--   1. `opposite[curb]` — which strip of the SAME road carries the second name (the plan labels
+--      the south/east curbs, so the mirror lands on the north/west ones);
+--   2. `streetLabelLook(x, z)` — which canonical street-level camera reads a plate at that spot;
+--   3. `streetLabelRotation(curb, look)` — 0 or 180 degrees, whichever makes that camera read it.
+--
+-- The rotation is a GUI rotation on the TextLabel, NOT a part yaw: the strip keeps the plan's
+-- ry (tests/world_gen_plan.spec.luau pins it) and only its text turns. `glyphUp` is the plan's
+-- canonical glyph-up per curb family, derived from that yaw: a Top-face SurfaceGui points its
+-- glyphs at -Z (north) at ry 0 and at -X (west) at ry 90 — the calibration is the round-04..09
+-- evidence that the canonical `street` pose (looking north-west) reads the south strips upright.
+local STREET_PAINT = {
+	-- Curbs the PLAN labels (WorldGenPlan.buildOwnerCarpets). The look pass mirrors these onto
+	-- their opposite curb, so every named road ends up naming both approaches.
+	labelledEdges = { S = true, E = true },
+	-- The other curb of the same road, per curb. An involution (opposite(opposite(e)) == e).
+	opposite = { S = "N", N = "S", E = "W", W = "E" },
+	-- Degrees added to a plate whose glyphs point away from the camera that reads it.
+	rotationDegrees = 180,
+	-- The canonical glyph-up of each curb family, in world (x, z), at the plan's yaw (S/N 0,
+	-- E/W 90). Kept as plain numbers so the module stays engine-free.
+	glyphUp = {
+		S = { 0, -1 }, -- north
+		N = { 0, -1 },
+		E = { -1, 0 }, -- west
+		W = { -1, 0 },
+	},
+	-- The two street-level cameras the paint is aimed at, with their real pose geometry:
+	--   * "street" is WorldGenPlan.STREET_POSE (eye 36,36 looking at 0,0 = north-west; 95.2-degree
+	--     horizontal cone from the 70-degree vertical FOV at the 1690x1080 capture, scaled by the
+	--     pose's 0.9 cone margin; 12..70 studs),
+	--   * "avenue-a" is LifePlan's canonical plaza avenue ("avenue": eye 352,140 looking at
+	--     300,208, 70-degree full cone, 6..130 studs).
+	-- Both are mirrored here because CityLogic must stay require-free; tests/life_plan.spec.luau
+	-- pins these numbers against LifePlan.POSES and WorldGenPlan.STREET_POSE so they cannot drift.
+	cameras = {
+		{
+			name = "street",
+			eyeX = 36,
+			eyeZ = 36,
+			lookX = -0.7071067811865476,
+			lookZ = -0.7071067811865476,
+			nearStuds = 12,
+			farStuds = 70,
+			halfFovDegrees = 42.85301825630534,
+			-- 2*atan(tan(70/2) * 1690/1080) = 47.61446473 degrees of horizontal cone, x 0.9.
+		},
+		{
+			name = "avenue-a",
+			eyeX = 352,
+			eyeZ = 140,
+			-- (300, 208) - (352, 140) = (-52, 68), normalised: the pose's own look vector.
+			lookX = -0.607450107570797,
+			lookZ = 0.794357832977196,
+			nearStuds = 6,
+			farStuds = 130,
+			halfFovDegrees = 35,
+		},
+	},
+} :: {
+	labelledEdges: { [string]: boolean },
+	opposite: { [string]: string },
+	rotationDegrees: number,
+	glyphUp: { [string]: { number } },
+	cameras: {
+		{
+			name: string,
+			eyeX: number,
+			eyeZ: number,
+			lookX: number,
+			lookZ: number,
+			nearStuds: number,
+			farStuds: number,
+			halfFovDegrees: number,
+		}
+	},
+}
+
+--- The other curb of the road a curb names ("S" -> "N"), or nil for an unknown edge.
+function CityLogic.oppositeCurb(edge: string): string?
+	return STREET_PAINT.opposite[edge]
+end
+
+--- The direction a curb's glyphs point on the ground at the plan's canonical yaw: north (0, -1)
+--- for the east-west curbs, west (-1, 0) for the north-south ones. Nil for an unknown edge.
+function CityLogic.streetGlyphUp(edge: string): (number?, number?)
+	local up = STREET_PAINT.glyphUp[edge]
+	if up == nil then
+		return nil
+	end
+	return up[1], up[2]
+end
+
+--- Rotation (0 or STREET_PAINT.rotationDegrees) that makes a plate on `edge` read right-side-up for
+--- a camera looking along (lookX, lookZ). The test is the dot product: a plate reads when its
+--- glyphs point the same way the camera looks. A zero-length look (or an edge-on view) keeps 0.
+function CityLogic.streetLabelRotation(edge: string, lookX: number, lookZ: number): number
+	local ux, uz = CityLogic.streetGlyphUp(edge)
+	if ux == nil or uz == nil then
+		return 0
+	end
+	if ux * lookX + uz * lookZ < 0 then
+		return STREET_PAINT.rotationDegrees
+	end
+	return 0
+end
+
+--- The look direction of the canonical camera that reads a plate standing at (x, z), or nil when no
+--- canonical street-level camera sees it. The nearest eye wins when both do (they are 330 studs
+--- apart, so only a degenerate pose could). The frame is the pose model the rest of the city uses:
+--- near..far band + a symmetric wedge about the look axis.
+function CityLogic.streetLabelLook(x: number, z: number): (number?, number?)
+	local bestX, bestZ, bestDistance = nil, nil, math.huge
+	for _, camera in STREET_PAINT.cameras do
+		local dx = x - camera.eyeX
+		local dz = z - camera.eyeZ
+		local ahead = dx * camera.lookX + dz * camera.lookZ
+		if ahead >= camera.nearStuds and ahead <= camera.farStuds then
+			local lateral = math.abs(dx * -camera.lookZ + dz * camera.lookX)
+			if lateral <= ahead * math.tan(math.rad(camera.halfFovDegrees)) then
+				local distance = math.sqrt(dx * dx + dz * dz)
+				if distance < bestDistance then
+					bestX, bestZ, bestDistance = camera.lookX, camera.lookZ, distance
+				end
+			end
+		end
+	end
+	if bestX == nil or bestZ == nil then
+		return nil
+	end
+	return bestX, bestZ
+end
+
+--- True when the PLAN paints a street name on this curb (the look pass mirrors it onto the
+--- opposite one). Unknown edges are false, so a renamed edge can never paint twice.
+function CityLogic.isLabelledCurb(edge: string): boolean
+	return STREET_PAINT.labelledEdges[edge] == true
+end
+
+CityLogic.STREET_PAINT = STREET_PAINT
 
 -- ── Round-04: live city tallies ───────────────────────────────────────────────────────────────
 

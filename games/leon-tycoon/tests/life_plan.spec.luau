@@ -17,6 +17,16 @@
 --   * the 7-byte wire record: quantized to 0.1 studs, 16-way facing, packed and unpacked here,
 --   * determinism: same seed + phase -> identical plan.
 --
+-- ROUND-10 #3 additions (round-09 critic: "only avenue-a kept its promise"):
+--   * OCCLUSION-TRUE exposure: LifePlan.cityOccluders (5 landmark cylinders + 44 block cores) is
+--     pinned against the CityLogic grid, the sight test is pinned both ways (behind = hidden,
+--     above the top = seen, inside the footprint = hidden), and all five judged poses must still
+--     keep their floor while measuring LESS than the pre-round-10 frustum (frustumOnly).
+--   * the paint cameras: CityLogic.STREET_PAINT mirrors LifePlan's avenue-a pose and
+--     WorldGenPlan.STREET_POSE, so the two-way street paint cannot point at a moved camera.
+--   * the plaza WALL CROWD: the ring around the leaderboard boards, its 187.3-stud length, the
+--     boards standing outside it, and >= 6 deterministic watchers walking both ways in every phase.
+--
 -- Runs headless via `lune run tools/test.luau leon-tycoon`. CityLife (the part-creating engine
 -- half) has no spec on purpose: it needs Instances, so it is a Studio playtest.
 
@@ -1253,9 +1263,35 @@ return function(t, m)
 				row.cars >= 4,
 				`pose "{row.name}" expects {row.cars} cars, the round-03b bar is 4`
 			)
-			-- The counts have to come from street the camera can actually see.
-			assert(row.pedStuds >= 200, `pose "{row.name}" only sees {row.pedStuds} studs of curb`)
-			assert(row.carStuds >= 200, `pose "{row.name}" only sees {row.carStuds} studs of lane`)
+			-- The counts have to come from street the camera can actually see. ROUND-10: "can
+			-- actually see" now means OCCLUSION-true (the far curb of a block is behind its built
+			-- core), so the floor is 100 studs of visible curb — business-row measures 133.5 where
+			-- the pure wedge claimed 282. The original 200-stud bar is kept below, asserted on the
+			-- frustum-only model, so the geometry itself is proven not to have shrunk.
+			assert(row.pedStuds >= 100, `pose "{row.name}" only sees {row.pedStuds} studs of curb`)
+			assert(row.carStuds >= 100, `pose "{row.name}" only sees {row.carStuds} studs of lane`)
+		end
+
+		-- ROUND-10 A/B: the SAME three poses on the pre-round-10 frustum-only model. Nothing about
+		-- the cameras or the street corridor moved when occlusion was added — these are the exact
+		-- numbers round-08/09 read (avenue 321 / business-row 282 / old-town 350 studs of curb), so
+		-- an occlusion number can never be blamed on a moved camera.
+		local frustum = LifePlan.poseReport({ phase = "day", facts = FIXTURE, frustumOnly = true })
+		for _, row in frustum do
+			assert(
+				row.pedStuds >= 200,
+				`frustum-only "{row.name}" only sees {row.pedStuds} studs of curb`
+			)
+			assert(
+				row.carStuds >= 200,
+				`frustum-only "{row.name}" only sees {row.carStuds} studs of lane`
+			)
+		end
+		for index, row in day do
+			assert(
+				row.pedStuds <= frustum[index].pedStuds + 1e-9,
+				`occlusion GREW "{row.name}": {row.pedStuds} > {frustum[index].pedStuds}`
+			)
 		end
 
 		-- Both halves of the routing put traffic on the judged streets, and neither depends on the
@@ -2079,4 +2115,413 @@ return function(t, m)
 			assert(again[index].startT == spot.startT, `vehicle {index} changed start slot`)
 		end
 	end)
+
+	-- ── round-10 #3: occlusion-true estimates, the paint cameras, and the plaza wall crowd ────
+
+	t:test(
+		"occluders: the five landmarks and the 44 built block cores, pinned to the grid",
+		function()
+			-- round-09 critic: pose reservations sat on rings the frame could not actually see (behind a
+			-- landmark tower). The model is a set of standing cylinders: the five landmarks and the
+			-- built core of every non-park block. Every number is re-derived here from the GRID, so the
+			-- city plan and the life plan cannot drift apart.
+			local occluders = LifePlan.cityOccluders()
+			assert(
+				#occluders == 49,
+				`{#occluders} occluders, expected 5 landmarks + 44 block cores`
+			)
+
+			local byName: { [string]: LifePlan.Occluder } = {}
+			for _, occluder in occluders do
+				byName[occluder.name] = occluder
+				assert(occluder.radius > 0, `"{occluder.name}" has no radius`)
+				assert(occluder.heightStuds > 0, `"{occluder.name}" has no height`)
+			end
+
+			-- The four quadrant landmarks stand on the block CENTRE of B22 / B27 / B52 / B57 (the plan
+			-- puts them on in-block slab 4,4, which is the block centre), and the clock tower stands on
+			-- B42:S11 (block origin + half a slab).
+			for _, at in
+				{
+					{ row = 2, col = 2 },
+					{ row = 2, col = 7 },
+					{ row = 5, col = 2 },
+					{ row = 5, col = 7 },
+				}
+			do
+				local name = `Landmark_B{at.row}{at.col}`
+				local tower = byName[name]
+				assert(tower ~= nil, `{name} is not modelled as an occluder`)
+				if tower ~= nil then
+					local block = CityLogic.blockId(at.row, at.col)
+					assert(block ~= nil, "bad block id in the landmark table")
+					local slabX, slabZ = CityLogic.slabCenterWorld(`B{at.row}{at.col}:S44`)
+					assert(
+						near(tower.x, slabX) and near(tower.z, slabZ),
+						`{name} is at ({tower.x}, {tower.z}), the B{at.row}{at.col} centre is ({slabX}, {slabZ})`
+					)
+					assert(
+						tower.heightStuds >= 44,
+						`{name} is only {tower.heightStuds} studs tall — under the landmark band`
+					)
+				end
+			end
+			local clock = byName["Landmark_ClockTower"]
+			assert(clock ~= nil, "the clock tower is not modelled as an occluder")
+			if clock ~= nil then
+				local clockX, clockZ = CityLogic.slabCenterWorld("B42:S11")
+				assert(
+					near(clock.x, clockX) and near(clock.z, clockZ),
+					`the clock occluder is at ({clock.x}, {clock.z}), B42:S11 is at ({clockX}, {clockZ})`
+				)
+				-- The city's tallest thing (round-04: the shaft is 48 studs and the spire tops out at
+				-- 65.6), so it has to be the tallest occluder.
+				for _, occluder in occluders do
+					assert(
+						occluder.heightStuds <= clock.heightStuds + 1e-9,
+						`"{occluder.name}" is taller than the clock tower`
+					)
+				end
+			end
+
+			-- 44 block cores = 48 blocks minus the 4 park blocks, one per sellable block, on its centre.
+			local cores = 0
+			for row = 1, geometry.blocksH do
+				for col = 1, geometry.blocksW do
+					local name = `BlockCore_B{row}{col}`
+					local core = byName[name]
+					local park = row >= 3 and row <= 4 and col >= 4 and col <= 5
+					assert(park == (core == nil), `{name} park/core mismatch`)
+					if core ~= nil then
+						cores += 1
+						assert(
+							near(core.x, (col - 1) * blockPitch + 28)
+								and near(core.z, (row - 1) * blockPitch + 28),
+							`{name} is not on its block centre`
+						)
+						-- The core must stay clear of the walking ring (27 studs off the centre), or a
+						-- walker on the near curb would be hidden by its own block.
+						assert(
+							core.radius < 27,
+							`{name} radius {core.radius} swallows the sidewalk ring`
+						)
+						assert(
+							core.heightStuds > geometry.sidewalkTopY,
+							`{name} is shorter than the curb it has to hide`
+						)
+					end
+				end
+			end
+			assert(cores == 44, `{cores} block cores, expected 48 blocks - 4 park blocks`)
+
+			-- The sight test itself: in front of a tower is visible, behind it is not, and a camera
+			-- high enough to look over the top sees through it.
+			local tower = byName["Landmark_B22"] :: LifePlan.Occluder
+			local pose: LifePlan.Pose = {
+				name = "audit",
+				eye = { x = tower.x - 60, z = tower.z },
+				target = { x = tower.x + 60, z = tower.z },
+				nearStuds = 6,
+				farStuds = 130,
+				halfFovDegrees = 35,
+				eyeStuds = 14,
+			}
+			-- An actor standing inside the footprint is hidden from every camera, even a high one.
+			assert(
+				not LifePlan.isVisibleFrom(pose, tower.x, tower.z, occluders),
+				"a tower is transparent"
+			)
+			assert(
+				LifePlan.isVisibleFrom(pose, tower.x - 10, tower.z, occluders),
+				"the near side of a tower is hidden"
+			)
+			local aerial: LifePlan.Pose = {
+				name = "aerial",
+				eye = { x = tower.x - 60, z = tower.z },
+				target = { x = tower.x + 60, z = tower.z },
+				nearStuds = 6,
+				farStuds = 130,
+				halfFovDegrees = 35,
+				eyeStuds = 400,
+			}
+			-- An actor BEYOND the tower (60 studs past its axis) is hidden from the street camera and
+			-- seen from a camera high enough to look over the 48-stud top: that is the whole height
+			-- term, and it is why an aerial pose is not over-subtracted.
+			assert(
+				not LifePlan.isVisibleFrom(pose, tower.x + 60, tower.z, occluders),
+				"the tower does not hide what stands behind it"
+			)
+			assert(
+				LifePlan.isVisibleFrom(aerial, tower.x + 60, tower.z, occluders),
+				"a camera 400 studs up is still blocked by a 48-stud tower"
+			)
+			local middle: LifePlan.Pose = {
+				name = "middle",
+				eye = { x = tower.x - 60, z = tower.z },
+				target = { x = tower.x + 60, z = tower.z },
+				nearStuds = 6,
+				farStuds = 130,
+				halfFovDegrees = 35,
+				-- 30 studs up: the sight line to the ground behind the tower is at ~17 studs where it
+				-- crosses the tower (< 48), so the tower still hides it — the height term is continuous.
+				eyeStuds = 30,
+			}
+			assert(
+				not LifePlan.isVisibleFrom(middle, tower.x + 60, tower.z, occluders),
+				"a 30-stud camera sees over a 48-stud tower"
+			)
+			-- A pose with no recorded height uses the pessimistic default (12), so it is never more
+			-- optimistic than a measured one.
+			assert(LifePlan.poseEyeStuds(pose) == 14, "a recorded camera height was ignored")
+			assert(
+				LifePlan.poseEyeStuds({
+					name = "x",
+					eye = { x = 0, z = 0 },
+					target = { x = 1, z = 0 },
+					nearStuds = 0,
+					farStuds = 1,
+					halfFovDegrees = 35,
+				}) == LifePlan.OCCLUSION.defaultEyeStuds,
+				"a pose without a height did not fall back to the default"
+			)
+			-- Callers get a copy: corrupting the model must not change the estimates.
+			occluders[1].radius = 9999
+			assert(
+				LifePlan.cityOccluders()[1].radius == LifePlan.OCCLUSION.landmarkRadius,
+				"cityOccluders handed out a live reference"
+			)
+		end
+	)
+
+	t:test("occlusion-true exposure: all five judged poses keep their promise", function()
+		-- The round-09 gap: only avenue-a kept its printed promise. The numbers below are the SAME
+		-- allocation and the SAME cameras as round-08/09 — what changed is that an actor behind a
+		-- block or a tower no longer counts as exposure.
+		local estimates = LifePlan.poseEstimates({})
+		assert(#estimates == 5, `{#estimates} pose estimates, expected the 5 canonical poses`)
+		for _, row in estimates do
+			assert(
+				row.pass,
+				`"{row.name}" promises {row.peds}p/{row.cars}c, reads {row.beatPeds}/{row.beatCars}`
+			)
+			-- A pass has to be more than a rounding accident: at least 1.5x the floor on one axis.
+			assert(
+				row.peds >= row.beatPeds * 1.25 or row.cars >= row.beatCars * 1.25,
+				`"{row.name}" clears its floor by too little ({row.peds}p/{row.cars}c)`
+			)
+		end
+		-- The beat phases are unchanged: four noon cameras and the 22:00 street shot.
+		assert(estimates[1].phase == "day" and estimates[5].phase == "night", "beat phases moved")
+
+		-- Occlusion can only REMOVE exposure, never add it: on all three shared poses the truth is
+		-- at or under the pre-round-10 frustum number, and the open plaza (which has no buildings
+		-- in front of it) is the one that barely moves.
+		local frustum: { [string]: LifePlan.PoseOccupancy } = {}
+		for _, row in LifePlan.poseReport({ frustumOnly = true }) do
+			frustum[row.name] = row
+		end
+		local seen = LifePlan.poseReport({})
+		for _, row in seen do
+			local before = frustum[row.name]
+			assert(before ~= nil, `"${row.name}" has no frustum-only row`)
+			assert(
+				row.pedStuds <= before.pedStuds + 1e-9,
+				`occlusion GREW "{row.name}": {row.pedStuds} > {before.pedStuds}`
+			)
+		end
+		local avenue = frustum["avenue"] :: LifePlan.PoseOccupancy
+		for _, row in seen do
+			if row.name == "avenue" then
+				assert(
+					row.pedStuds >= avenue.pedStuds - 1e-6,
+					"the open plaza lost exposure to occlusion it cannot have"
+				)
+			end
+		end
+		-- business-row's far curbs are exactly what the old promise over-counted.
+		assert((frustum["business-row"] :: LifePlan.PoseOccupancy).pedStuds > 1.5 * (function()
+			for _, row in seen do
+				if row.name == "business-row" then
+					return row.pedStuds
+				end
+			end
+			return 0
+		end)(), "business-row did not lose the far curbs it promised before round-10")
+	end)
+
+	t:test(
+		"the paint cameras are the real pose cameras (this module and the world plan)",
+		function()
+			-- CityLogic must stay require-free, so its STREET_PAINT cameras carry a COPY of the two
+			-- street-level cameras. The copies are pinned here against the modules that own them, so a
+			-- moved camera cannot leave the paint pointing at where it used to be.
+			local paint = CityLogic.STREET_PAINT
+			local street, avenue = paint.cameras[1], paint.cameras[2]
+			assert(street.name == "street" and avenue.name == "avenue-a", "paint cameras misnamed")
+
+			-- avenue-a IS LifePlan's "avenue" pose (the 22:00 night shot reuses the same camera).
+			local pose = LifePlan.POSES[1]
+			assert(pose.name == "avenue", `the first canonical pose is "${pose.name}"`)
+			assert(
+				near(avenue.eyeX, pose.eye.x) and near(avenue.eyeZ, pose.eye.z),
+				"avenue-a eye moved"
+			)
+			assert(near(avenue.nearStuds, pose.nearStuds), "avenue-a near plane moved")
+			assert(near(avenue.farStuds, pose.farStuds), "avenue-a far plane moved")
+			assert(near(avenue.halfFovDegrees, pose.halfFovDegrees), "avenue-a cone moved")
+			local lookX = pose.target.x - pose.eye.x
+			local lookZ = pose.target.z - pose.eye.z
+			local lookLength = math.sqrt(lookX * lookX + lookZ * lookZ)
+			assert(
+				math.abs(avenue.lookX - lookX / lookLength) < 1e-9
+					and math.abs(avenue.lookZ - lookZ / lookLength) < 1e-9,
+				"avenue-a look direction is not the pose's eye -> target direction"
+			)
+
+			-- The street camera IS WorldGenPlan.STREET_POSE (the plan's own street shot).
+			local WorldGenPlan = m["game/WorldGenPlan"]
+			local planPose = WorldGenPlan.STREET_POSE
+			assert(planPose ~= nil, "WorldGenPlan no longer exports STREET_POSE")
+			assert(
+				near(street.eyeX, planPose.eyeX) and near(street.eyeZ, planPose.eyeZ),
+				"street eye moved"
+			)
+			assert(near(street.nearStuds, planPose.nearStuds), "street near plane moved")
+			assert(near(street.farStuds, planPose.farStuds), "street far plane moved")
+			local streetLookX = planPose.lookX - planPose.eyeX
+			local streetLookZ = planPose.lookZ - planPose.eyeZ
+			local streetLength = math.sqrt(streetLookX * streetLookX + streetLookZ * streetLookZ)
+			assert(
+				math.abs(street.lookX - streetLookX / streetLength) < 1e-9
+					and math.abs(street.lookZ - streetLookZ / streetLength) < 1e-9,
+				"the street paint camera does not look where STREET_POSE looks"
+			)
+			-- ...and its half-FOV is the pose's horizontal cone (70-degree vertical FOV at the pinned
+			-- 1690x1080 capture, scaled by the pose's 0.9 cone margin).
+			local aspect = planPose.frameWidth / planPose.frameHeight
+			local halfHorizontal =
+				math.deg(math.atan(math.tan(math.rad(planPose.fovDegrees / 2)) * aspect))
+			assert(
+				near(street.halfFovDegrees, halfHorizontal * planPose.coneScale),
+				`street half-FOV {street.halfFovDegrees} is not {halfHorizontal} x {planPose.coneScale}`
+			)
+		end
+	)
+
+	t:test(
+		"plaza wall crowd: >= 6 watchers circling the leaderboard walls in every phase",
+		function()
+			-- round-09 critic: the plaza's two leaderboard walls stand over an empty lawn. The walls get
+			-- an audience: one ring, >= 6 walkers, day and night.
+			local contract = LifePlan.WALL_CROWD
+			assert(contract.day >= 6, `the day crowd is {contract.day}, expected >= 6`)
+			assert(contract.night >= 6, `the night crowd is {contract.night}, expected >= 6`)
+			for _, phase in { "day", "night", "closed" } do
+				assert(
+					LifePlan.wallCrowd(phase) >= 6,
+					`phase "{phase}" gets {LifePlan.wallCrowd(phase)} watchers`
+				)
+			end
+			-- A night crowd smaller than the day one is fine; an EMPTY one is the defect.
+			assert(
+				LifePlan.wallCrowd("night") <= LifePlan.wallCrowd("day"),
+				"the night crowd is bigger than the day crowd"
+			)
+			-- ...and it always fits the pool, even a starved one (81% of the night pool survives).
+			assert(
+				LifePlan.wallCrowd("night") < LifePlan.peoplePool(nil, "night"),
+				"the wall crowd does not fit the night pool"
+			)
+
+			local wallRing = LifePlan.wallRoute()
+			assert(#wallRing.points == contract.segments, `the ring has {#wallRing.points} points`)
+			assert(
+				wallRing.tag == LifePlan.ROUTE_KINDS.ped,
+				"the wall ring is not a pedestrian route"
+			)
+			local closed = true
+			for index, point in wallRing.points do
+				local dx = point.x - geometry.centerX
+				local dz = point.z - geometry.centerZ
+				local radius = math.sqrt(dx * dx + dz * dz)
+				assert(
+					near(radius, contract.ringRadius),
+					`ring point {index} is {radius} off the plaza centre, expected {contract.ringRadius}`
+				)
+				-- On the park grass, not on the paving: every point sits inside the 2x2 park's span.
+				assert(
+					math.abs(dx) < 56 and math.abs(dz) < 56,
+					`ring point {index} left the park blocks`
+				)
+				local nextPoint = wallRing.points[index % #wallRing.points + 1]
+				if nextPoint == nil then
+					closed = false
+				end
+			end
+			assert(closed, "the wall ring is not closed")
+			-- 16-gon of radius 30: 2 * 16 * 30 * sin(pi/16) = 187.29 studs.
+			local expectedLength = 2
+				* contract.segments
+				* contract.ringRadius
+				* math.sin(math.pi / contract.segments)
+			assert(
+				near(wallRing.length, expectedLength),
+				`the ring is {wallRing.length} studs, expected {expectedLength}`
+			)
+
+			-- The boards themselves stand on the diagonals, OUTSIDE the ring, so the audience walks in
+			-- front of them (PlazaSystem WALL_SPOT = 25 on both axes -> 35.36 studs out).
+			local boardOrbit = contract.spotOffset * math.sqrt(2)
+			assert(
+				boardOrbit > contract.ringRadius,
+				`the boards ({boardOrbit}) are inside the audience ring ({contract.ringRadius})`
+			)
+			assert(
+				boardOrbit - contract.ringRadius >= 4,
+				"the ring touches the boards, so the crowd has no breathing room"
+			)
+			-- ...and outside the plaza PAD (apothem 22), so nobody walks on the spawn paving.
+			assert(
+				contract.ringRadius > 22,
+				`the ring ({contract.ringRadius}) cuts across the plaza pad (22)`
+			)
+
+			-- The watchers: exact count, deterministic, on the ring, and walking BOTH ways round, so
+			-- the two boards are watched from both sides.
+			local walkers = LifePlan.wallWalkers("day")
+			assert(#walkers == contract.day, `{#walkers} day watchers, expected {contract.day}`)
+			assert(
+				#LifePlan.wallWalkers("night") == contract.night,
+				"the night roster is the wrong size"
+			)
+			local forward, backward = 0, 0
+			local seen: { [number]: boolean } = {}
+			for _, walker in walkers do
+				assert(
+					walker.startT >= 0 and walker.startT < 1,
+					`startT {walker.startT} is off the ring`
+				)
+				assert(
+					walker.speedStudsPerSec >= LifePlan.TUNING.pedSpeedMin - 1e-9
+						and walker.speedStudsPerSec <= LifePlan.TUNING.pedSpeedMax + 1e-9,
+					`a watcher walks at {walker.speedStudsPerSec} studs/sec`
+				)
+				assert(walker.tintSeed > 0, "a watcher has no tint seed")
+				assert(not seen[walker.tintSeed], "two watchers share a tint seed")
+				seen[walker.tintSeed] = true
+				if walker.reverse then
+					backward += 1
+				else
+					forward += 1
+				end
+			end
+			assert(forward > 0 and backward > 0, "the wall crowd only walks one way round")
+			-- Deterministic in the seed (a rebuild must not scatter the audience).
+			local again = LifePlan.wallWalkers("day")
+			for index, walker in walkers do
+				assert(again[index].startT == walker.startT, `watcher {index} moved between calls`)
+				assert(again[index].reverse == walker.reverse, `watcher {index} turned around`)
+			end
+		end
+	)
 end

@@ -38,6 +38,13 @@
 --   AuctionBidRequest(auctionId, amount)    amount is an integer cash bid
 --   AuctionReply({ok, reason?, ...})        per-requester answer (refusal reasons are terse codes)
 --   AuctionSync(board)                      the live board + leases, on join and after every change
+--
+-- BOOT-ORDER RACE (round-10 #5, round-09 wart 2): the four remotes are created as the FIRST thing
+-- `init()` does, before `CityStore.init()` reads the DataStore. That read is a network call and can
+-- easily cost more than a second on a cold key - which is why round-09 saw `[QA] auction wiring
+-- MISSING x4` in one boot and `ok x4` in the next: whatever sampled the remotes at +1 s was
+-- sampling a DataStore read, not this system. `remoteWiring()` is the authoritative answer (and the
+-- bootstrap waits on it), so a wiring complaint can never be a latency artefact again.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -60,6 +67,16 @@ local BID_LIMIT_PER_MINUTE = 30
 local PROFILE_WAIT_SECONDS = 10
 -- Resolution tick: the pure `endsAt` comparison is exact, the ticker only decides when to look.
 local TICK_SECONDS = 1
+-- The remotes this system owns. Order = the order they are created, so the boot line reads as the
+-- wiring contract rather than as a table dump.
+local REMOTE_NAMES: { string } = {
+	"AuctionStartRequest",
+	"AuctionBidRequest",
+	"AuctionReply",
+	"AuctionSync",
+}
+-- os.clock() the remotes existed (nil before init) - the bootstrap reports the elapsed time.
+local wiredAt: number? = nil
 -- Block ids are "B<row><col>" (the grid range is CityLogic's check, this is the shape).
 local BLOCK_ID_PATTERN = "^B%d%d$"
 -- The two auction kinds a client may ask for.
@@ -93,8 +110,20 @@ export type Reply = {
 	cooldownRemaining: number?,
 }
 
+--- The wiring report `remoteWiring()` returns: names in REMOTE_NAMES order, and the elapsed seconds
+--- since the remotes were created (nil before init, so "not booted yet" stays distinguishable).
+export type RemoteWiring = {
+	ok: boolean,
+	present: { string },
+	missing: { string },
+	elapsed: number?,
+}
+
 type AuctionSystemModule = {
 	init: () -> (),
+	-- The authoritative wiring answer, for the bootstrap and for a QA/critic read without a reboot.
+	remoteWiring: () -> RemoteWiring,
+	REMOTE_NAMES: { string },
 	-- The auction clock (os.time + the live QA offset). Exposed for QA evidence.
 	nowSeconds: () -> number,
 	-- Resolve every auction whose window has closed. Returns how many were settled/expired.
@@ -464,13 +493,23 @@ local function init(): ()
 	end
 	inited = true
 
-	-- Leases live in the city registry; load it before any auction can read a landlord.
-	CityStore.init()
-
+	-- WIRING FIRST (round-10 #5): the remotes exist before the registry is loaded, so a slow
+	-- DataStore read can never be mistaken for a wiring bug by a boot-time sampler.
 	startRequest = Net.remote("AuctionStartRequest")
 	bidRequest = Net.remote("AuctionBidRequest")
 	auctionReply = Net.remote("AuctionReply")
 	auctionSync = Net.remote("AuctionSync")
+	wiredAt = os.clock()
+
+	-- Leases live in the city registry; load it before any auction can read a landlord (this is the
+	-- yielding line: a cold DataStore key can take seconds, and it is why the remotes went first).
+	local loadStartedAt = os.clock()
+	CityStore.init()
+	print(
+		`[AuctionSystem] remotes wired before the city load ({#REMOTE_NAMES}/{#REMOTE_NAMES}); `
+			.. `CityStore load took {string.format("%.2f", os.clock() - loadStartedAt)}s `
+			.. "(round-09's MISSING x4 was this read, not a missing remote)"
+	)
 
 	local start = startRequest
 	if start ~= nil then
@@ -511,8 +550,34 @@ local function init(): ()
 	)
 end
 
+--- Which of this system's four remotes exist right now, plus how long ago they were wired.
+--- The authoritative wiring answer: a boot-time sampler reads THIS instead of inferring from timing
+--- (round-09's `[QA] auction wiring MISSING x4` was a DataStore read, not a missing remote).
+local function remoteWiring(): RemoteWiring
+	local present: { string } = {}
+	local missing: { string } = {}
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	for _, name in REMOTE_NAMES do
+		local found = if remotes ~= nil then remotes:FindFirstChild(name) else nil
+		if found ~= nil then
+			table.insert(present, name)
+		else
+			table.insert(missing, name)
+		end
+	end
+	local since = wiredAt
+	return {
+		ok = #missing == 0,
+		present = present,
+		missing = missing,
+		elapsed = if since ~= nil then os.clock() - since else nil,
+	}
+end
+
 local AuctionSystem: AuctionSystemModule = {
 	init = init,
+	remoteWiring = remoteWiring,
+	REMOTE_NAMES = REMOTE_NAMES,
 	nowSeconds = nowSeconds,
 	settleDue = settleDue,
 	snapshot = snapshot,

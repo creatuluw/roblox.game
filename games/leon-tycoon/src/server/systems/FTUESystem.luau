@@ -25,6 +25,11 @@
 --              the §5 template and the template migration fills them for an older save.
 --   6. return  a profile whose `tutorialDone` is set syncs `step = "done"` and gets no beacon, card or
 --              arrow: the M2 settlement digest owns the return prompt (§9 step 7).
+--   7. reset   `Data.reset` (QACommands) drops `flags.tutorialDone` and releases the starter slab.
+--              ROUND-10 #5: a tutorial WALKED in this server session stays walked — the reset is
+--              absorbed as "completed-skipped" (one log line, `step = done`, no re-arm) and only a
+--              FRESH JOIN after the reset replays §9. The per-session latches die on PlayerRemoving,
+--              which is what makes a rejoin a fresh session.
 --
 -- Public surface (unchanged from the stub the bootstrap calls):
 --   FTUESystem.init()                 idempotent
@@ -58,6 +63,7 @@ local CityStore = require(script.Parent.CityStore)
 local CitySystem = require(script.Parent.CitySystem)
 local DataSystem = require(script.Parent.DataSystem)
 local FillerClear = require(script.Parent.FillerClear)
+local FtueLatch = require(Game:WaitForChild("FtueLatch"))
 
 type ProfileData = DataSystem.ProfileData
 type BusinessRecord = DataSystem.BusinessRecord
@@ -89,6 +95,9 @@ export type FtueSnapshot = {
 	studs: number?,
 	placed: boolean,
 	tutorialDone: boolean,
+	-- ROUND-10 #5: true when a mid-session `Data.reset` dropped `flags.tutorialDone` and this session
+	-- absorbed it as "completed-skipped" instead of re-arming §9. Read-only evidence for a critic.
+	resetSkipped: boolean,
 	cash: number?,
 	levers: FtueModel.Levers?,
 	-- one-line evidence ("step=place timed=true slab=B32:S54 walk=118 studs")
@@ -104,6 +113,23 @@ type Session = {
 	studs: number?,
 	beacon: BasePart?,
 }
+
+-- ── ROUND-10 #5: the reset guard (round-09 wart 3) ────────────────────────────────────
+-- `Data.reset` (QACommands) puts the profile back to the template: `flags.tutorialDone` goes false
+-- AND the starter slab is released from the city registry. §9's two rules then disagreed mid-session
+-- — the JOIN rule (`stepForFacts`) reads the flags and would re-open the starter card, even though
+-- the entitlement was spent and the city no longer holds the reservation. The critic saw exactly
+-- that: the card came back after `Data.reset` in the same session.
+--
+-- The rule now: a tutorial WALKED in this server session stays walked. The flags remain the record
+-- of truth for a JOIN (a fresh session after a reset legitimately replays §9 — that is the
+-- "only a fresh join re-arms" half), but inside one session a true -> false flip can only mean a
+-- reset, and that is answered with `step = done` and one named log line instead of a second starter
+-- entitlement. Latches are dropped on PlayerRemoving, so a rejoin really is a fresh session.
+-- The marks themselves are a pure module (src/shared/FtueLatch.luau) so the rule can be tested:
+-- `observe` answers "done" for the rest of the session once the tutorial was walked, and reports the
+-- true -> false flip once.
+local latch = FtueLatch.new()
 
 type FtueSystemModule = {
 	init: () -> (),
@@ -129,6 +155,23 @@ local function attempt(label: string, body: () -> ()): boolean
 		warn(`[FTUE] {label}: {tostring(failure)}`)
 	end
 	return ok
+end
+
+--- Did this player walk §9 — this session, or per the profile? The session latch is the answer to a
+--- mid-session `Data.reset` (round-10 #5): once true it never goes back to false while the player
+--- stays, so nothing downstream (join rule, run rule, panel) can re-arm the starter card.
+--- The flip itself is reported ONCE per player, with the reason, so a critic reading the log sees
+--- "reset absorbed" instead of a second tutorial.
+local function tutorialDoneNow(player: Player, data: ProfileData?): boolean
+	local flagged = data ~= nil and FtueModel.tutorialDone(data.flags)
+	local done, flipped = FtueLatch.observe(latch, player.UserId, flagged)
+	if flipped then
+		print(
+			`[FTUE] {player.Name}: flags.tutorialDone dropped mid-session (Data.reset) - §9 stays `
+				.. "completed for THIS session (completed-skipped, no re-arm); the next join replays it"
+		)
+	end
+	return done
 end
 
 -- ── profile helpers ───────────────────────────────────────────────────────────────────────────
@@ -323,7 +366,7 @@ local function factsOf(session: Session, data: ProfileData): Facts
 		then findBusiness(data, session.slabId :: string)
 		else nil
 	return {
-		tutorialDone = FtueModel.tutorialDone(data.flags),
+		tutorialDone = tutorialDoneNow(session.player, data),
 		hasStarterSlab = session.slabId ~= nil,
 		hasBusiness = record ~= nil,
 		levers = leversOf(data, session.slabId),
@@ -358,7 +401,7 @@ local function sync(session: Session): ()
 		walkStuds = session.studs,
 		-- §9's hire lever is two people, capped by the archetype's own slots.
 		staffTarget = if archetype ~= nil then FtueModel.staffTarget(archetype.staffSlots) else nil,
-		tutorialDone = if data ~= nil then FtueModel.tutorialDone(data.flags) else false,
+		tutorialDone = if data ~= nil then tutorialDoneNow(session.player, data) else false,
 		levers = levers,
 	})
 	-- QA affordance: the live step is readable straight off the player in Explorer.
@@ -386,7 +429,19 @@ local function tick(session: Session): ()
 	if data == nil then
 		return
 	end
-	local moved, entered = FtueModel.advance(session.state, os.clock(), factsOf(session, data))
+	-- `factsOf` is what detects (and reports) a mid-session reset: it reads `tutorialDoneNow`.
+	local facts = factsOf(session, data)
+	-- ROUND-10 #5: a reset absorbed this session closes the tutorial instead of letting the run rule
+	-- walk a state machine whose entitlement was already spent (the beacon points at a slab the
+	-- registry no longer holds). One line, one transition, no second starter card.
+	if FtueLatch.peek(latch, session.userId).resetSeen and session.state.step ~= "done" then
+		session.state = FtueModel.newState("done", session.state.startedAt, false)
+		clearBeacon(session)
+		note(session, "closed by a mid-session reset (completed-skipped)")
+		sync(session)
+		return
+	end
+	local moved, entered = FtueModel.advance(session.state, os.clock(), facts)
 	if entered == nil then
 		return
 	end
@@ -575,6 +630,7 @@ local function completeTutorial(data: ProfileData, session: Session): (boolean, 
 	local persisted = FtueModel.doneFlags()
 	flags.tutorialDone = persisted.tutorialDone
 	flags.advisorDone = persisted.advisorDone
+	FtueLatch.markWalked(latch, session.userId)
 	session.state = FtueModel.newState("done", session.state.startedAt, session.state.timed)
 	clearBeacon(session)
 	note(session, "ledger acknowledged - flags.tutorialDone persisted")
@@ -654,7 +710,7 @@ local function beginSession(player: Player): ()
 		return
 	end
 
-	local tutorialDone = FtueModel.tutorialDone(data.flags)
+	local tutorialDone = tutorialDoneNow(player, data)
 	local businessSlab = findStarterBusiness(data)
 	-- Did this profile already hold a plot BEFORE this join? That is the difference between "first
 	-- run" (start at the greeting and let the clock walk the beats) and "resume" (drop the player
@@ -744,6 +800,9 @@ local function endSession(player: Player): ()
 		return
 	end
 	sessions[player.UserId] = nil
+	-- ROUND-10 #5: the latches are per SESSION, so a rejoin after a reset is a fresh session and §9
+	-- legitimately replays (the "only a fresh join re-arms" half of the fix).
+	FtueLatch.forget(latch, player.UserId)
 	clearBeacon(session)
 end
 
@@ -768,7 +827,8 @@ function FTUESystem.state(userId: number): FtueSnapshot?
 		archetype = if record ~= nil then record.archetype else nil,
 		studs = session.studs,
 		placed = record ~= nil,
-		tutorialDone = if data ~= nil then FtueModel.tutorialDone(data.flags) else false,
+		tutorialDone = if data ~= nil then tutorialDoneNow(session.player, data) else false,
+		resetSkipped = FtueLatch.peek(latch, userId).resetSeen,
 		cash = if data ~= nil then data.cash else nil,
 		levers = if data ~= nil then leversOf(data, session.slabId) else nil,
 		describe = FtueModel.describe(session.state, session.slabId, session.studs),

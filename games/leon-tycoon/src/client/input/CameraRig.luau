@@ -118,6 +118,9 @@ local HOLD_SECONDS = 30
 type Hold = {
 	cframe: CFrame,
 	deadline: number,
+	-- When this pose started being re-asserted (round-10: the capture contract prints the age, so a
+	-- frame can prove the hold was live rather than assuming it).
+	startedAt: number,
 	connection: RBXScriptConnection?,
 }
 
@@ -226,6 +229,7 @@ function CameraRig.hold(cframe: CFrame, seconds: number?): number
 		-- Same window, new pose: keep the single connection, move the target and restart the clock.
 		existing.cframe = cframe
 		existing.deadline = os.clock() + duration
+		existing.startedAt = os.clock()
 		local cam = workspace.CurrentCamera
 		if cam ~= nil then
 			cam.CameraType = Enum.CameraType.Scriptable
@@ -245,7 +249,12 @@ function CameraRig.hold(cframe: CFrame, seconds: number?): number
 	end
 	cam.CameraType = Enum.CameraType.Scriptable
 	cam.CFrame = cframe
-	local hold: Hold = { cframe = cframe, deadline = os.clock() + duration, connection = nil }
+	local hold: Hold = {
+		cframe = cframe,
+		deadline = os.clock() + duration,
+		startedAt = os.clock(),
+		connection = nil,
+	}
 	hold.connection = RunService.Heartbeat:Connect(function()
 		if activeHold ~= hold then
 			return
@@ -274,6 +283,34 @@ end
 --- True while a hold owns the camera. `Camera.spec` prints it, so "the pose is still held" is a log fact.
 function CameraRig.holding(): boolean
 	return activeHold ~= nil
+end
+
+--- The hold's live numbers, for the capture contract (round-10, B11). A capture that claims
+--- determinism should be able to prove the pose was still being re-asserted WHEN the frame was taken,
+--- and how much of the window is left before the camera is handed back.
+export type HoldState = {
+	holding: boolean,
+	-- Seconds left before the hold releases itself (0 when nothing is held).
+	remaining: number,
+	-- Seconds since this pose started being re-asserted (0 when nothing is held).
+	age: number,
+	-- The held eye position, or nil when nothing is held.
+	position: Vector3?,
+}
+
+--- Snapshot of the capture hold. Pure read: it never moves the camera or restarts the clock.
+function CameraRig.holdState(): HoldState
+	local hold = activeHold
+	if hold == nil then
+		return { holding = false, remaining = 0, age = 0, position = nil }
+	end
+	local now = os.clock()
+	return {
+		holding = true,
+		remaining = math.max(0, hold.deadline - now),
+		age = math.max(0, now - hold.startedAt),
+		position = hold.cframe.Position,
+	}
 end
 
 --- Drop a hold early (the `stop`/teardown case). Idempotent.

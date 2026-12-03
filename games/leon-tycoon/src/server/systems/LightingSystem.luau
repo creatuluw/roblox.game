@@ -17,6 +17,7 @@
 --   LightingSystem.refresh()               re-apply the current instant immediately (QA convenience)
 --   LightingSystem.rig(): RigSummary       snapshot of every property the rig owns (QA/engine probe)
 --   LightingSystem.streetLamps(): count  street lamps the night pass is driving (tag StreetLamp)
+--   LightingSystem.cityGlow(): count      city-glow sheets the night pass is driving (tag CityGlow)
 --
 -- ROUND-08 NIGHT PASS: the streets were dark. The plaza has always flipped its own 10 lamps, but the
 -- city's roads had none, so the canonical night `street` pose (eye 36,13,36 -> look 0,7,0) counted 0
@@ -57,6 +58,52 @@ local Game = ReplicatedStorage:WaitForChild("Game")
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
 -- The street-lamp contract (tag, materials, colours, light numbers WorldGen also builds from).
 local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
+
+-- ── ROUND-10 NIGHT AERIAL GLOW (A3) ──────────────────────────────────────────────────────────
+-- The round-09 critic's A3 gap: from the aerial pose the plate reads near-black at night. Both light
+-- sources the city already had are street-scale (44 PointLights at a 20-stud range, Neon window
+-- surfaces a few studs wide) and a 300-420-stud camera simply never sees them. THREE fixes, all of
+-- them the size of the FRAME rather than the street - and all of them night-only, because the day
+-- and golden poses are already verified:
+--
+--   1. THE GLOW LAYER. WorldGenPlan.NIGHT_GLOW places two hovering sheets of translucent unlit Neon
+--      (street grid + retail core), built invisible and raised to `layerTransparency` by the night
+--      pass below. They lift the whole plate without needing a single extra light: an unlit neon
+--      surface cannot be dimmed by the sun going down, which is exactly the failure being fixed.
+--   2. THE LAMP HALO. A 1.5-stud Neon globe is ~2 px from the aerial eye - the 44 lamps dissolved.
+--      The same flip that lights them also grows them to `globeNightScale` x (1.8x, ~5 px), so the
+--      street grid reads as a string of warm dots from 300-420 studs. One part per lamp, no asset.
+--   3. THE AMBIENT FLOOR. 38,48,66 -> 48,60,82 (and outdoor 44,58,80 -> 54,68,92). The round-08
+--      floor assumed a street-level read; from altitude the shadowed plate and the unlit roofs had
+--      nothing behind them. 10-16 units of the same cold blue-grey is the difference between "night"
+--      and "black" without touching the verified canopy/roof contrast.
+-- The NUMBERS live in WorldGenPlan.NIGHT_GLOW (engine-free), so tests/world_gen_plan.spec.luau pins
+-- them headlessly and both halves of the engine read ONE contract - the STREET_LAMP pattern.
+type GlowRgb = { r: number, g: number, b: number }
+type NightGlowContract = {
+	tag: string,
+	material: string,
+	dayTransparency: number,
+	coreTransparency: number,
+	layers: number,
+	layerTransparency: number,
+	layerMinScale: number,
+	bottomY: number,
+	thickness: number,
+	margin: number,
+	businessScale: number,
+	globeNightScale: number,
+	ambient: GlowRgb,
+	outdoorAmbient: GlowRgb,
+	streetColor: GlowRgb,
+	businessColor: GlowRgb,
+}
+
+local NIGHT_GLOW: NightGlowContract = WorldGenPlan.NIGHT_GLOW
+
+local function glowColor(rgb: GlowRgb): Color3
+	return Color3.fromRGB(rgb.r, rgb.g, rgb.b)
+end
 
 -- ---------------------------------------------------------------------------------------------
 -- §7 constants. These are CONSTANTS, not time-dependent: a critic engine-probes Atmosphere.Density,
@@ -134,9 +181,15 @@ local DAY_PALETTE: Palette = {
 --- grey-blue instead of the near-black 22,32,44 - so the lit windows (Neon Glass) and the street-lamp
 --- pools have something to read AGAINST at 500-1,000 studs. The roof/canopy tones stay where they are
 --- (they are still the brightest thing on a shop), so this does not regress the verified canopy read.
+--- ROUND-10 NIGHT FLOOR (A3): 38,48,66 still left the aerial plate near-black at a 300-420-stud eye.
+--- The floor and the outdoor floor are now WorldGenPlan.NIGHT_GLOW.ambient / .outdoorAmbient
+--- (48,60,82 and 54,68,92) - 10-16 units brighter in the same cold family, i.e. a night city seen
+--- through air, not a hole in the frame. ExposureCompensation stays 0.55: the glow sheets and the
+--- lamp halos do the rest of the lift, and pushing exposure further would wash the canopies the
+--- round-09 critic passed.
 local NIGHT_PALETTE: Palette = {
-	ambient = Color3.fromRGB(38, 48, 66),
-	outdoorAmbient = Color3.fromRGB(44, 58, 80),
+	ambient = glowColor(NIGHT_GLOW.ambient),
+	outdoorAmbient = glowColor(NIGHT_GLOW.outdoorAmbient),
 	brightness = 0.9,
 	fogColor = Color3.fromRGB(20, 27, 40),
 	atmosphereColor = Color3.fromRGB(28, 36, 51),
@@ -172,6 +225,9 @@ export type RigSummary = {
 	-- ROUND-08 night pass: street lamps driven, and whether their globes + PointLights are on.
 	streetLampCount: number,
 	streetLampsLit: boolean,
+	-- ROUND-10 night aerial glow: the CityGlow sheets driven and whether they are raised.
+	cityGlowCount: number,
+	cityGlowLit: boolean,
 }
 
 local LightingSystem = {}
@@ -446,11 +502,20 @@ end
 local lampNight: boolean? = nil
 local lampCount = 0
 
---- One globe, one night state: material, colour and its PointLight. Idempotent, so a late-arriving
---- lamp (a rebuild, a streamed-in folder) can be caught up without touching the others.
+--- ROUND-10 halo: the globe keeps its plan size by day and grows to `globeNightScale` x at night, so
+--- the same part that lights the pavement also reads as a warm dot from the aerial eye (1.8 x 1.5 =
+--- 2.7 studs ~ 5 px at 400 studs, instead of ~2 px). No extra part, no image asset.
+local function lampGlobeSize(isNight: boolean): number
+	return if isNight then LAMP.globeSize * NIGHT_GLOW.globeNightScale else LAMP.globeSize
+end
+
+--- One globe, one night state: material, colour, size and its PointLight. Idempotent, so a
+--- late-arriving lamp (a rebuild, a streamed-in folder) can be caught up without touching the others.
 local function applyLamp(part: BasePart, isNight: boolean): ()
 	part.Material = lampMaterial(if isNight then LAMP.nightMaterial else LAMP.dayMaterial)
 	part.Color = lampColor(if isNight then LAMP.nightColor else LAMP.dayColor)
+	local globeSize = lampGlobeSize(isNight)
+	part.Size = Vector3.new(globeSize, globeSize, globeSize)
 	local found = part:FindFirstChild("Glow")
 	local light: PointLight
 	if found ~= nil and found:IsA("PointLight") then
@@ -489,6 +554,59 @@ local function syncStreetLamps(isNight: boolean): number
 	lampNight = isNight
 	print(`[LightingSystem] street lamps {if isNight then "ON" else "OFF"} ({lampCount})`)
 	return lampCount
+end
+
+-- ── city glow (ROUND-10 night aerial layer) ──────────────────────────────────────────────────
+-- WorldGenPlan.NIGHT_GLOW.tag marks every glow sheet. WorldGen builds them in the DAY state
+-- (Transparency 1, invisible), this pass raises them to `layerTransparency` at dusk and drops them
+-- back at dawn. `CanQuery`/`CanTouch`/`CanCollide` are re-asserted because the sheets are decoration
+-- that must never catch a raycast, a touch or a shadow.
+local glowNight: boolean? = nil
+local glowCount = 0
+
+--- Every glow sheet in the world right now, whatever built it.
+local function glowSheets(): { BasePart }
+	local out: { BasePart } = {}
+	for _, instance in CollectionService:GetTagged(NIGHT_GLOW.tag) do
+		if instance:IsA("BasePart") then
+			table.insert(out, instance)
+		end
+	end
+	return out
+end
+
+local function applyGlow(part: BasePart, isNight: boolean): ()
+	part.Material = Enum.Material.Neon
+	part.Transparency = if isNight then NIGHT_GLOW.layerTransparency else NIGHT_GLOW.dayTransparency
+	part.CanCollide = false
+	part.CanTouch = false
+	part.CanQuery = false
+	part.CastShadow = false
+end
+
+--- Flip every glow sheet and report the change once: `[LightingSystem] city glow ON (10 plates)`.
+local function syncCityGlow(isNight: boolean): number
+	local sheets = glowSheets()
+	for _, sheet in sheets do
+		applyGlow(sheet, isNight)
+	end
+	glowCount = #sheets
+	glowNight = isNight
+	print(`[LightingSystem] city glow {if isNight then "ON" else "OFF"} ({glowCount} plates)`)
+	return glowCount
+end
+
+--- One flip for both night passes (lamps + glow), so a QA clock jump can never light one and not the
+--- other. Each pass is contained separately: a broken glow sheet must not cost the streets their lamps.
+local function syncNightPasses(isNight: boolean): ()
+	local lampsOk, lampErr = pcall(syncStreetLamps, isNight)
+	if not lampsOk then
+		warn(`[LightingSystem] street lamp pass failed: {lampErr}`)
+	end
+	local glowOk, glowErr = pcall(syncCityGlow, isNight)
+	if not glowOk then
+		warn(`[LightingSystem] city glow pass failed: {glowErr}`)
+	end
 end
 
 -- ── the cycle ────────────────────────────────────────────────────────────────────────────────
@@ -552,15 +670,13 @@ local function tick()
 		)
 	end
 	apply(stamp)
-	-- ROUND-08: the street lamps follow the SAME bucket the sky does. The bucket flips twice a day,
-	-- so this is one string comparison per tick and one flip per dawn / dusk - cheap, and it keeps a
-	-- QA clock jump (`Clock.set{hour=22}`) lighting the streets on the very next tick.
+	-- ROUND-08/10: the night passes (street lamps + the glow layer) follow the SAME bucket the sky
+	-- does. The bucket flips twice a day, so this is one string comparison per tick and one flip per
+	-- dawn / dusk - cheap, and it keeps a QA clock jump (`Clock.set{hour=22}`) lighting the streets
+	-- on the very next tick.
 	local isNight = ClockLogic.lightBucketAt(stamp) == "night"
 	if isNight ~= lampNight then
-		local ok, err = pcall(syncStreetLamps, isNight)
-		if not ok then
-			warn(`[LightingSystem] street lamp pass failed: {err}`)
-		end
+		syncNightPasses(isNight)
 	end
 	return true
 end
@@ -596,6 +712,22 @@ function LightingSystem.init()
 		end
 	end)
 
+	-- Same for the round-10 glow sheets: a rebuild publishes a new city, and the layer must appear
+	-- (or stay invisible, in the day) without waiting for the next dusk.
+	CollectionService:GetInstanceAddedSignal(NIGHT_GLOW.tag):Connect(function(instance: Instance)
+		local night = glowNight
+		if night == nil or not instance:IsA("BasePart") then
+			return
+		end
+		local ok = pcall(applyGlow, instance, night)
+		if not ok then
+			warn(`[LightingSystem] late glow sheet could not be set: {instance:GetFullName()}`)
+		end
+		-- Recount rather than increment: a rebuilt city publishes a whole new set, and the QA
+		-- accessor must report the sheets that exist, not the ones that ever existed.
+		glowCount = #glowSheets()
+	end)
+
 	local elapsed = 0
 	local warned = false
 	RunService.Heartbeat:Connect(function(deltaTime: number)
@@ -629,6 +761,12 @@ end
 --- The round-07 critic's "0 lamps" count and the round-08 evidence line both read this.
 function LightingSystem.streetLamps(): (number, boolean)
 	return lampCount, lampNight == true
+end
+
+--- How many city-glow sheets exist (and whether they are raised right now).
+--- The round-09 critic's A3 gap (aerial night plate reading near-black) reads this.
+function LightingSystem.cityGlow(): (number, boolean)
+	return #glowSheets(), glowNight == true
 end
 
 --- True while the city is lit up: the whole dark window 18:00-06:00, QA offset included.
@@ -676,6 +814,8 @@ function LightingSystem.rig(): RigSummary
 		timeOffset = qaTimeOffset(),
 		streetLampCount = lampCount,
 		streetLampsLit = lampNight == true,
+		cityGlowCount = glowCount,
+		cityGlowLit = glowNight == true,
 	}
 end
 

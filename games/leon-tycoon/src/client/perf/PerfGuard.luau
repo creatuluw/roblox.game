@@ -31,13 +31,25 @@
 -- the console showed a raw stack with none of the world/instances evidence. A diagnostic must degrade
 -- to `unknown`, never to a crash (and a failed world WALK now prints its reason too, not a stack).
 --
--- BOOT AUDIT (round-09): the 3 s world audit now also prints the INSTANCE BREAKDOWN (top 8 classes,
--- then the same census folded into part / ui / logic / other) and the §13 verdict for the instance
--- bound, plus the StreamingEnabled radius against its ~1,000-stud target. The verdicts themselves
--- live in `src/shared/PerfBudget.luau` (the one place §13's numbers exist) and are INJECTED as
--- `StartDeps.budget`, because this module must stay loadable with no engine and no `require` (the
--- spec luau.loads it from disk). `PerfGuard.auditReport` is the pure seam that turns a measurement
--- into lines, so the print contract is spec-pinned without touching the DataModel.
+-- BOOT AUDIT (round-10, E2): the instance verdict's DENOMINATOR is the server's part count, not the
+-- client-visible one. Round-09's audit multiplied whatever the camera had streamed in by 4, so the
+-- "bound" shrank when the camera moved (79,612 / 64,792 / 80,700 for the same city) and the surplus
+-- swung 4,970 -> 16,189 without a single instance being added. The server now publishes its BasePart
+-- count at boot (`workspace:GetAttribute("ServerPartCount")`, set by QACommands right after WorldGen),
+-- and this audit reads it, prints the derivation and refuses to invent a bound when it is absent.
+--
+-- REDUCTION PASS (round-10, E2): `PerfGuard.trim` deletes the instances that render nothing — a
+-- fascia name tag that duplicates the roof tag's string on the same part, a label face buried inside
+-- a wall (proved by a raycast out of each face), a surplus SurfaceGui on a face that already has one,
+-- and labels with no text at all. The rules and the per-deletion cost live in
+-- `src/shared/PerfBudget.luau` (`reductionTotal` / `reductionLine`), so the tally a playtest prints
+-- can be re-added by hand. It keeps every legible sign layer: the roof tag, the street-name paint and
+-- the geometry are untouched.
+--
+-- THE BREAKDOWN LINES (round-09) stay: the audit prints the top-8 instance classes, the same census
+-- folded into part / ui / logic / other, the StreamingEnabled radius against its ~1,000-stud target
+-- and the fps/memory targets. They are what says whether a surplus is geometry, panels or tree
+-- overhead — which is the question the reduction pass answers.
 --
 -- LOAD-TIME PURITY: no service is touched and no Instance exists at module scope, so
 -- `tests/perf_guard.spec.luau` loads this file headless and asserts the ladder, the thresholds, the
@@ -155,11 +167,18 @@ PerfGuard.STEPS = {
 PerfGuard.STREAMING_RADIUS_TARGET = 1000
 PerfGuard.STREAMING_MIN_RADIUS = 64
 
+--- ROUND-10 (E2): where the server publishes its authoritative BasePart count (see PerfBudget).
+PerfGuard.SERVER_PART_ATTRIBUTE = "ServerPartCount"
+
+--- How close geometry has to be to a sign face before that face counts as buried (studs). Short on
+--- purpose: a wall a board is mounted on is flush, an awning a stud out in front is not.
+PerfGuard.BURIAL_PROBE = 0.6
+
 --- §13's part budget: StreamingEnabled is mandatory because the city is 2,352 slabs, and
 --- WorldGenPlan.planCapacity bounds one slab at (1 plot plate + 1 kerb + a 12-part box fallback + a
 --- 60-part kit ceiling / 5) = 26 parts, so the plan itself reserves 2,352 x 26 = 61,152 parts before
---- the streetscape runs. That number is the comparison `[perf] world parts=N` prints: a world over it
---- means a pass built more than the plan reserved, which is a load-time regression, not a taste call.
+--- the streetscape runs. Since round-10 the audit compares the SERVER's part count against it (the
+--- client's streamed count is not the world — see PerfBudget's header).
 PerfGuard.WORLD_PART_BUDGET = 61152
 
 --- "idle" ladder: no level applied, no counters run.
@@ -339,8 +358,7 @@ function PerfGuard.auditReport(
 	memMb: number
 ): AuditReport
 	local lines: { string } = {}
-	local warns: { string } = {}
-	-- ROUND-09: a failed read NEVER silences the audit and never borrows the verdict vocabulary. The
+	local warns: { string } = {} -- ROUND-09: a failed read NEVER silences the audit and never borrows the verdict vocabulary. The
 	-- unknown line goes first (it applies to both budget shapes), and the budget's own streamingLine
 	-- is not called at all - it would have to invent on/off from defaults.
 	local streamingLine: string? = if streaming.unknown
@@ -367,8 +385,24 @@ function PerfGuard.auditReport(
 		return { lines = lines, warns = warns }
 	end
 
-	local audit = budget.auditLine(world.parts, world.instances, budget.WORLD_PARTS)
-	table.insert(lines, audit.line)
+	local audit: BudgetAudit? = nil
+	local serverParts = world.serverParts
+	if serverParts == nil or serverParts ~= serverParts or serverParts <= 0 then
+		-- ROUND-10 (E2): no server count, no bound. The client's streamed count is NOT a denominator
+		-- (that is exactly what made round-09's surplus swing by 11,000 between boots), so the audit
+		-- prints a refusal with the reason and warns once instead of inventing a pass.
+		table.insert(lines, budget.unboundedLine(world.instances, world.parts))
+		table.insert(
+			warns,
+			`[perf] bound unknown - no {budget.SERVER_PART_ATTRIBUTE} on workspace`
+				.. ` (the server publishes it at boot; client-visible parts={world.parts} are not the denominator)`
+		)
+	else
+		local computed =
+			budget.auditLine(serverParts, world.instances, budget.WORLD_PARTS, world.parts)
+		audit = computed
+		table.insert(lines, computed.line)
+	end
 	table.insert(lines, budget.topLine(world.classes, budget.TOP_CLASSES))
 	table.insert(lines, budget.bucketLine(world.classes))
 	table.insert(
@@ -378,18 +412,20 @@ function PerfGuard.auditReport(
 			else budget.streamingLine(streaming.enabled, streaming.radius)
 	)
 	table.insert(lines, budget.targetsLine(memMb))
-	if audit.overParts then
-		table.insert(
-			warns,
-			`[perf] world is {audit.parts} parts, over the {audit.budget}-part plan bound`
-		)
-	end
-	if audit.overInstances then
-		table.insert(
-			warns,
-			`[perf] instances {audit.instances} over the {audit.limit} bound`
-				.. ` ({audit.surplus} surplus at {budget.INSTANCE_MULTIPLIER}x parts)`
-		)
+	if audit ~= nil then
+		if audit.overParts then
+			table.insert(
+				warns,
+				`[perf] world is {audit.serverParts} server parts, over the {audit.budget}-part plan bound`
+			)
+		end
+		if audit.overInstances then
+			table.insert(
+				warns,
+				`[perf] instances {audit.instances} over the {audit.limit} bound`
+					.. ` ({audit.surplus} surplus at {budget.INSTANCE_MULTIPLIER}x {audit.serverParts} server parts)`
+			)
+		end
 	end
 	return { lines = lines, warns = warns }
 end
@@ -559,18 +595,27 @@ end
 --- Nothing in the client iterates the full city per frame, so no distance guard was needed beyond the
 --- range filter the ladder applies (LifeView.setViewRange).
 export type WorldAudit = {
+	-- BaseParts the CLIENT holds: under streaming this is the streamed-in subset, carried as context.
 	parts: number,
 	instances: number,
 	over: boolean,
 	-- ClassName -> count over the same walk: the instance breakdown's raw material (see PerfBudget).
 	classes: { [string]: number },
+	-- ROUND-10 (E2): the DENOMINATOR. BaseParts the SERVER holds, read from
+	-- `workspace:GetAttribute("ServerPartCount")` (published by the server at boot). `nil` when the
+	-- attribute is absent — and then the audit prints `bound=unknown` instead of borrowing the
+	-- client's streamed count, which is the round-09 error.
+	serverParts: number?,
 }
 
 --- The slice of `src/shared/PerfBudget.luau` the boot audit needs. Structural on purpose: the guard
 --- never requires that module (load-time purity), `PerfGuardBoot.client.luau` injects it, and a spec
 --- can hand in the real module or a stub.
 export type BudgetAudit = {
-	parts: number,
+	serverParts: number,
+	clientParts: number,
+	multiplier: number,
+	rawBound: number,
 	instances: number,
 	budget: number,
 	limit: number,
@@ -579,17 +624,54 @@ export type BudgetAudit = {
 	overInstances: boolean,
 	pass: boolean,
 	line: string,
+	derivation: string,
 }
 
 export type BudgetApi = {
 	WORLD_PARTS: number,
 	INSTANCE_MULTIPLIER: number,
 	TOP_CLASSES: number,
-	auditLine: (parts: number, instances: number, budget: number?) -> BudgetAudit,
+	BOUND_STEP: number,
+	SERVER_PART_ATTRIBUTE: string,
+	REDUCTION_COST: {
+		billboardLayer: number,
+		labelFace: number,
+		mergedFace: number,
+		blankGui: number,
+	},
+	SIGN_LAYERS: { fascia: string, roof: string },
+	SIGN_MAX_DISTANCE: { fascia: number, roof: number },
+	-- `serverParts` is the denominator; `clientParts` is optional CONTEXT (printed, never divided by).
+	auditLine: (
+		serverParts: number,
+		instances: number,
+		budget: number?,
+		clientParts: number?
+	) -> BudgetAudit,
 	topLine: (counts: { [string]: number }, topCount: number?) -> string,
 	bucketLine: (counts: { [string]: number }) -> string,
 	streamingLine: (enabled: boolean, radius: number) -> string,
 	targetsLine: (memMb: number) -> string,
+	unboundedLine: (instances: number, clientParts: number?) -> string,
+	newReduction: () -> ReductionTally,
+	redundantFasciaTag: (
+		hasFascia: boolean,
+		hasRoof: boolean,
+		fasciaText: string,
+		roofText: string
+	) -> boolean,
+	blankLabel: (text: string) -> boolean,
+	signMaxDistance: (guiName: string) -> number,
+	reductionTotal: (tally: ReductionTally) -> number,
+	reductionLine: (tally: ReductionTally) -> string,
+}
+
+--- Structural mirror of `PerfBudget.ReductionTally`.
+export type ReductionTally = {
+	fasciaTags: number,
+	buriedFaces: number,
+	mergedFaces: number,
+	blankGuis: number,
 }
 
 --- What the boot audit knows about streaming. `unknown` is the important field: when a property read
@@ -605,7 +687,6 @@ export type StreamingState = {
 	--- The property names whose read failed, in read order (empty when every read worked).
 	failed: { string },
 }
-
 --- What the boot audit prints: printed lines in order, then warnings (parts/instances over budget).
 export type AuditReport = {
 	lines: { string },
@@ -631,6 +712,23 @@ function PerfGuard.auditWorld(): WorldAudit
 	if ok and type(count) == "number" then
 		instances = count :: number
 	end
+
+	-- ROUND-10 (E2): the denominator comes from the SERVER (streaming-independent). A read failure
+	-- leaves it nil — the audit then says `bound=unknown` rather than quietly dividing by the client's
+	-- streamed count, which is the mistake round-09 made.
+	local serverParts: number? = nil
+	local attributeOk, attribute = pcall(function(): unknown
+		return workspace:GetAttribute(PerfGuard.SERVER_PART_ATTRIBUTE)
+	end)
+	if
+		attributeOk
+		and type(attribute) == "number"
+		and attribute :: number == attribute :: number
+		and (attribute :: number) > 0
+	then
+		serverParts = math.floor(attribute :: number)
+	end
+
 	return {
 		parts = parts,
 		instances = instances,
@@ -639,7 +737,281 @@ function PerfGuard.auditWorld(): WorldAudit
 		-- `instances` is Stats.InstanceCount (everything in memory, services included). The difference
 		-- is the honest reason the bucket line can sum to less than `instances=` on the line above.
 		classes = classes,
+		serverParts = serverParts,
 	}
+end
+
+--- ROUND-10 REDUCTION PASS — the applier behind `PerfBudget.reductionTotal`.
+---
+--- WHY A CLIENT PASS: the instance count a phone pays for is the CLIENT's tree (`Stats.InstanceCount`),
+--- and every rule below is a property of instances the client already holds — so one pass here saves
+--- the instances on this client without a server round-trip, and a replicate/re-stream simply gets
+--- trimmed again on the next boot or `Perf.trim`.
+---
+--- THE FOUR RULES (each one is a pure predicate in PerfBudget; this half only applies them):
+---   1. blank plates   — a SurfaceGui/BillboardGui whose every TextLabel is empty renders nothing.
+---   2. merged faces   — more than one SurfaceGui on the SAME part+face: keep one, move the others'
+---                       TextLabels INSIDE it (their Rotation survives, so both street directions
+---                       still read) and destroy the surplus GUI.
+---   3. buried faces   — a vertical label is built on Front AND Back. Each face is probed 0.6 studs
+---                       outward; the one inside a wall goes, and only when the other side is open
+---                       (so a sign can never lose both of its faces and go blank).
+---   4. duplicate tags — a fascia `NameTag` whose text equals the same part's `RoofNameTag` is a second
+---                       render of one string; the roof tag is the layer that survives occlusion, so
+---                       the fascia one goes.
+--- Everything else (roof tags, street-name paint, parts) is left alone: round-09 bought A2 with those
+--- 495 billboards and this pass is not allowed to spend that.
+
+local activeBudget: BudgetApi? = nil
+
+--- Every TextLabel string under a GUI, joined; the blank test and the duplicate test both need it.
+--- `nil` when the GUI carries NO TextLabel at all: an image-only billboard renders something, so it is
+--- not a blank plate and must never be pruned by these rules.
+local function guiText(gui: Instance): string?
+	local parts: { string } = {}
+	for _, descendant in gui:GetDescendants() do
+		if descendant:IsA("TextLabel") then
+			table.insert(parts, descendant.Text)
+		end
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return table.concat(parts, " ")
+end
+
+--- True only when a GUI HAS text and that text is empty: the blank-plate predicate with the
+--- image-only case excluded.
+local function blankPlate(budget: BudgetApi, gui: Instance): boolean
+	local text = guiText(gui)
+	return text ~= nil and budget.blankLabel(text)
+end
+
+--- The outward direction and half-thickness of one part face, in world space. `nil` for the two
+--- horizontal faces: a Top/Bottom label (the street-name carpet) is read from above and is never
+--- "buried" in the sense this pass means.
+local function faceProbe(part: BasePart, face: Enum.NormalId): (Vector3?, number)
+	local cf = part.CFrame
+	if face == Enum.NormalId.Front then
+		return -cf.ZVector, math.max(part.Size.Z, 0.2)
+	elseif face == Enum.NormalId.Back then
+		return cf.ZVector, math.max(part.Size.Z, 0.2)
+	elseif face == Enum.NormalId.Left then
+		return -cf.XVector, math.max(part.Size.X, 0.2)
+	elseif face == Enum.NormalId.Right then
+		return cf.XVector, math.max(part.Size.X, 0.2)
+	end
+	return nil, 0
+end
+
+--- True when the given face is buried: geometry sits within BURIAL_PROBE studs of it (a wall the board
+--- is mounted on). The probe is SHORT on purpose — a wall is flush, an awning a stud out in front is
+--- not, so a sign with cover over it keeps its face. One raycast per vertical face, at boot or on a QA
+--- re-run — never per frame.
+local function buriedFace(part: BasePart, face: Enum.NormalId, params: RaycastParams): boolean
+	local normal, half = faceProbe(part, face)
+	if normal == nil then
+		return false
+	end
+	local origin = part.Position + normal * (half + 0.02)
+	params.FilterDescendantsInstances = { part }
+	local ok, result = pcall(function(): RaycastResult?
+		return workspace:Raycast(origin, normal * PerfGuard.BURIAL_PROBE, params)
+	end)
+	return ok and result ~= nil
+end
+
+--- The reduction tally for the world this client holds. Idempotent (a second run finds nothing left
+--- to delete), pcall'd end to end (a perf nicety must never cost the client its boot) and safe to
+--- call any time: `Perf.trim` is wired to exactly this function.
+function PerfGuard.trim(): ReductionTally
+	local budget = activeBudget
+	if budget == nil then
+		-- No injected budget = no cost table = no deletion. A trim that guesses what an instance is
+		-- worth is worse than no trim.
+		return { fasciaTags = 0, buriedFaces = 0, mergedFaces = 0, blankGuis = 0 }
+	end
+	local tally = budget.newReduction()
+	local ok = pcall(function(): ()
+		-- ONE walk: collect the GUI layers by their owning part.
+		local surfaces: { [BasePart]: { SurfaceGui } } = {}
+		local boards: { [BasePart]: { BillboardGui } } = {}
+		local order: { BasePart } = {}
+		local seen: { [BasePart]: boolean } = {}
+		local function ownerPart(gui: GuiBase2d): BasePart?
+			local parent = gui.Parent
+			if parent ~= nil and parent:IsA("BasePart") then
+				local part = parent :: BasePart
+				-- Every owning part is visited ONCE, whether it carries a label, a name tag or both:
+				-- a shop part with billboards but no painted board still needs rule 4 applied.
+				if seen[part] == nil then
+					seen[part] = true
+					table.insert(order, part)
+				end
+				return part
+			end
+			return nil
+		end
+		for _, descendant in workspace:GetDescendants() do
+			if descendant:IsA("SurfaceGui") then
+				local surface = descendant :: SurfaceGui
+				local owner = ownerPart(surface)
+				if owner ~= nil then
+					local group = surfaces[owner]
+					if group == nil then
+						group = {}
+						surfaces[owner] = group
+					end
+					table.insert(group, surface)
+				end
+			elseif descendant:IsA("BillboardGui") then
+				local board = descendant :: BillboardGui
+				local owner = ownerPart(board)
+				if owner ~= nil then
+					local group = boards[owner]
+					if group == nil then
+						group = {}
+						boards[owner] = group
+					end
+					table.insert(group, board)
+				end
+			end
+		end
+
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		rayParams.IgnoreWater = true
+
+		for _, part in order do
+			local group = surfaces[part]
+			if group ~= nil then
+				-- Rule 1: blank plates.
+				local kept: { SurfaceGui } = {}
+				for _, gui in group do
+					if blankPlate(budget, gui) then
+						tally.blankGuis += 1
+						gui:Destroy()
+					else
+						table.insert(kept, gui)
+					end
+				end
+				-- Rule 2: one SurfaceGui per part+face (labels re-parented, both rotations kept).
+				local byFace: { [number]: { SurfaceGui } } = {}
+				for _, gui in kept do
+					local key = gui.Face.Value
+					local bucket = byFace[key]
+					if bucket == nil then
+						bucket = {}
+						byFace[key] = bucket
+					end
+					table.insert(bucket, gui)
+				end
+				local faces: { SurfaceGui } = {}
+				for _, bucket in byFace do
+					local keeper = bucket[1]
+					if #bucket > 1 then
+						-- Prefer the canonical Nameplate over an ad-hoc copy a rebuild left behind.
+						for _, candidate in bucket do
+							if candidate.Name == "Nameplate" then
+								keeper = candidate
+								break
+							end
+						end
+						for _, extra in bucket do
+							if extra ~= keeper then
+								for _, child in extra:GetChildren() do
+									if
+										child:IsA("TextLabel") and not budget.blankLabel(child.Text)
+									then
+										child.Parent = keeper
+									end
+								end
+								-- The labels were re-parented FIRST, so destroying the empty GUI cannot take
+								-- them with it: no legible text is lost.
+								extra:Destroy()
+								tally.mergedFaces += 1
+							end
+						end
+					end
+					table.insert(faces, keeper)
+				end
+				-- Rule 3: of a two-face label (WorldGen builds one vertical label on Front AND Back),
+				-- the face that is buried in a wall can never be seen. Both faces are probed: only the
+				-- buried one of an otherWISE-open pair is deleted, so a sign can never lose both sides
+				-- (and a part whose two faces are both covered is left alone rather than blanked).
+				local front: SurfaceGui? = nil
+				local back: SurfaceGui? = nil
+				for _, gui in faces do
+					if gui.Face == Enum.NormalId.Front then
+						front = gui
+					elseif gui.Face == Enum.NormalId.Back then
+						back = gui
+					end
+				end
+				if front ~= nil and back ~= nil then
+					local frontBuried = buriedFace(part, Enum.NormalId.Front, rayParams)
+					local backBuried = buriedFace(part, Enum.NormalId.Back, rayParams)
+					local doomed: SurfaceGui? = nil
+					if backBuried and not frontBuried then
+						doomed = back
+					elseif frontBuried and not backBuried then
+						doomed = front
+					end
+					if doomed ~= nil then
+						doomed:Destroy()
+						tally.buriedFaces += 1
+					end
+				end
+			end
+
+			-- Rule 4 (and the sign distance policy) over this part's name tags.
+			local tags = boards[part]
+			if tags ~= nil then
+				local fascia: BillboardGui? = nil
+				local roof: BillboardGui? = nil
+				for _, gui in tags do
+					if blankPlate(budget, gui) then
+						tally.blankGuis += 1
+						gui:Destroy()
+					elseif gui.Name == budget.SIGN_LAYERS.fascia then
+						fascia = gui
+					elseif gui.Name == budget.SIGN_LAYERS.roof then
+						roof = gui
+					end
+				end
+				if
+					fascia ~= nil
+					and roof ~= nil
+					and roof.Parent ~= nil
+					and fascia.Parent ~= nil
+				then
+					local fasciaText = guiText(fascia :: BillboardGui)
+					local roofText = guiText(roof :: BillboardGui)
+					if
+						fasciaText ~= nil
+						and roofText ~= nil
+						and budget.redundantFasciaTag(true, true, fasciaText, roofText)
+					then
+						(fascia :: BillboardGui):Destroy()
+						tally.fasciaTags += 1
+					end
+				end
+				for _, gui in tags do
+					if gui.Parent ~= nil then
+						local cap = budget.signMaxDistance(gui.Name)
+						if gui.MaxDistance <= 0 or gui.MaxDistance > cap then
+							gui.MaxDistance = cap
+						end
+					end
+				end
+			end
+		end
+	end)
+	if not ok then
+		-- A partially applied pass still reports what it deleted: the tally is evidence, not a promise.
+		warn("[perf] reduce pass hit an error - tally reports what was applied before it")
+	end
+	return tally
 end
 
 --- The live snapshot. Reading it is what `PerfGuard.state()` hands the critic.
@@ -708,6 +1080,7 @@ function PerfGuard.start(deps: StartDeps?): State
 	local warnFn: (line: string) -> () = if options.warnFn ~= nil then options.warnFn else warn
 	local studio = if options.isStudio ~= nil then options.isStudio else runService:IsStudio()
 	local budget = options.budget
+	activeBudget = budget
 	local limits = PerfGuard.THRESHOLDS
 
 	local lifeApplier = if options.applyLifeRange ~= nil
@@ -788,7 +1161,10 @@ function PerfGuard.start(deps: StartDeps?): State
 		local worldBudget = if budget ~= nil
 			then budget.WORLD_PARTS
 			else PerfGuard.WORLD_PART_BUDGET
-		live.worldParts = world.parts
+		-- ROUND-10 (E2): the state reports the SERVER's part count when it is known (the number the
+		-- bound is built on), and the client's streamed count only as a fallback for the legacy line.
+		local serverParts = world.serverParts
+		live.worldParts = if serverParts ~= nil then serverParts else world.parts
 		live.worldBudget = worldBudget
 		-- StreamingEnabled is a §13 requirement, not an option: 2,352 slabs and a ~1,000 stud radius
 		-- are why the client only ever holds a slice of the city. Printing the radius against its
@@ -800,6 +1176,13 @@ function PerfGuard.start(deps: StartDeps?): State
 		end
 		for _, line in report.warns do
 			warnFn(line)
+		end
+		-- ROUND-10 (E2): the reduction pass runs AFTER the audit printed its numbers, so the line above
+		-- is the world as built and the line below is what this pass removed from it. Deliberately not
+		-- the other way round: a bound measured after a trim would hide what the trim bought.
+		if budget ~= nil then
+			local trimmed = PerfGuard.trim()
+			say(budget.reductionLine(trimmed))
 		end
 	end)
 

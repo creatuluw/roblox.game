@@ -1,9 +1,15 @@
 --!strict
 -- tests/city_logic.spec.luau
--- ROUND-06 additions: the ownership tint harmony (a 35% blend towards a luminance-matched pastel in
+-- ROUND-06 additions: the ownership tint harmony (a blend towards a luminance-matched pastel in
 -- the WORLD, full saturation on the MAP), the un-owned carpet receding into the asphalt (the round-05
 -- "violet crosswalk" band) and the road-paint invariant (tag-scoped tinting: owner carpets and kerbs
 -- only, crosswalk cream / dash brass for ever).
+-- ROUND-10 additions (round-09 critic): the WORLD owner tint is now a HARMONY blend — pulled towards
+-- the value-matched §7 terracotta by each slot's own hue distance, then hard-capped at 0.55
+-- saturation (raw palette: 0.69..0.90) with the luminance held to +-2 — while the MAP keeps the
+-- untouched colour. And the TWO-WAY STREET PAINT contract (STREET_PAINT / oppositeCurb / glyphUp /
+-- streetLabelLook / streetLabelRotation): every named road names both curbs and every plate turns
+-- for the canonical camera that reads it, so `street` and `avenue-a` both read names.
 -- Layout contract for src/shared/CityLogic.luau: 8x6 blocks of 7x7 slabs (2,352 slabs), the
 -- district map from design/GAME_SPEC.md §3 (Docks 8 / Old Town 12 / Midtown 12 / Uptown 10 /
 -- Parkside 6), id parsing and world placement. Runs headless via
@@ -875,42 +881,78 @@ return function(t, m)
 	end
 
 	t:test("owned tints are harmonised in the world and stay saturated on the map", function()
-		-- round-05 critic: the owned strips read as "garish magenta" and blinded two of four blind
-		-- colour pairs on colour. The blend is a real one (0.35 towards a luminance-matched pastel),
-		-- so both halves are measured: neon DOWN in the world, the map legend and the 8-slot
-		-- distinctness UP (ownership still has to be identifiable at a glance).
-		local mix = CityLogic.OWNER_PASTEL_MIX
-		assert(mix == 0.35, `pastel mix is {mix}, expected the round-05 35% blend`)
+		-- round-09 critic: magenta read as "neon-saturated against the muted palette and dominates
+		-- street frames" even after the round-06 pastel blend (relative, so it never reached a
+		-- target: world saturation was still up to ~0.8). Round-10 replaces it with two ABSOLUTE
+		-- stages — a terracotta harmony pull scaled by hue distance, then a hard 0.55 cap — so the
+		-- contract is a measured ceiling on every one of the 8 slots, and the map half is untouched.
+		local cap = CityLogic.OWNER_WORLD_MAX_SATURATION
+		assert(cap == 0.55, `owner world saturation cap is {cap}, expected 0.55`)
+		local anchor = CityLogic.OWNER_HARMONY_ANCHOR
+		assert(
+			sameRgb(anchor, CityLogic.PALETTE.brick),
+			"the harmony anchor is not the §7 terracotta (#B5482F)"
+		)
+		assert(
+			CityLogic.OWNER_HARMONY_MAX_PULL == 0.3,
+			`harmony max pull is {CityLogic.OWNER_HARMONY_MAX_PULL}, expected 0.30`
+		)
+
+		-- The pull itself: nothing in the terracotta family, the whole 0.30 for the hue 180 degrees
+		-- away, monotonic in between. This is what "desaturate towards the terracotta/rose family
+		-- per hue distance" MEANS in numbers.
+		local anchorHue = CityLogic.hueDegrees(anchor)
+		assert(
+			CityLogic.harmonyPull(anchor) == 0,
+			`the anchor itself is pulled by {CityLogic.harmonyPull(anchor)}`
+		)
+		local cold = CityLogic.hueDegrees({ r = 30, g = 143, b = 224 }) -- the blue slot
+		local pullCold = CityLogic.harmonyPull({ r = 30, g = 143, b = 224 })
+		local expectedPull = 0.3 * CityLogic.hueDistance(cold, anchorHue) / 180
+		assert(
+			math.abs(pullCold - expectedPull) < 1e-9,
+			`blue pull is {pullCold}, expected {expectedPull} (hue distance / 180)`
+		)
+		assert(pullCold > 0.25, `blue pull is only {pullCold} — the cool hues are not harmonised`)
+		local warm = { r = 227, g = 61, b = 40 } -- the red slot, already in the family
+		assert(
+			CityLogic.harmonyPull(warm) < 0.02,
+			`red pull is {CityLogic.harmonyPull(warm)} — a family colour must barely move`
+		)
 
 		local world: { { r: number, g: number, b: number } } = {}
 		local map: { { r: number, g: number, b: number } } = {}
+		local hues: { [number]: boolean } = {}
 		for _, case in ownerTints() do
 			local raw = case.rgb
-			local pastel = CityLogic.pastelTone(raw)
-			checkRgb(pastel, `pastelTone({case.label})`)
-			-- The pastel keeps the VALUE: that is what makes it a pastel and not a wash.
-			local pastelShift = math.abs(CityLogic.luminance(pastel) - CityLogic.luminance(raw))
-			assert(
-				pastelShift <= 2,
-				`{case.label} pastel moved luminance by {pastelShift} (expected <= 2)`
-			)
-			assert(
-				CityLogic.saturation(pastel) < CityLogic.saturation(raw),
-				`{case.label} pastel is not calmer than the owner colour`
-			)
-
 			local tint = CityLogic.ownerWorldTint(raw)
 			checkRgb(tint, `ownerWorldTint({case.label})`)
+
+			-- Value is preserved: the harmony anchor is re-scaled to the owner colour's own
+			-- luminance, so the blend moves chroma and hue family, never brightness.
 			local shift = math.abs(CityLogic.luminance(tint) - CityLogic.luminance(raw))
 			assert(shift <= 2, `{case.label} world tint moved luminance by {shift} (expected <= 2)`)
+
+			-- The ceiling: no slot may sit above 0.55 any more (raw palette is 0.69..0.90).
 			local worldSat = CityLogic.saturation(tint)
-			-- Neon out: no slot may sit at the raw palette's 0.69-0.90 any more...
-			assert(worldSat <= 0.76, `{case.label} world tint is still {worldSat} saturation`)
-			-- ...and ownership in: every slot stays a clearly saturated tint, far above the 0.35
-			-- un-owned ceiling (the two must not measure the same chroma).
 			assert(
-				worldSat >= 0.5,
+				worldSat <= cap,
+				`{case.label} world tint is {worldSat} saturation, above the {cap} cap`
+			)
+			-- ...and ownership still reads: every slot stays well clear of the 0.35 un-owned
+			-- ceiling, so a bought block can never be mistaken for an empty one.
+			assert(
+				worldSat >= 0.45,
 				`{case.label} world tint is only {worldSat} saturation — ownership faded`
+			)
+			-- Harmonised means WARMER, not just calmer: every slot's hue moves towards the
+			-- terracotta (or is already inside the family), and none may cross to the far side.
+			local rawDistance = CityLogic.hueDistance(CityLogic.hueDegrees(raw), anchorHue)
+			local tintDistance = CityLogic.hueDistance(CityLogic.hueDegrees(tint), anchorHue)
+			assert(
+				tintDistance <= rawDistance + 0.5,
+				`{case.label} moved away from the terracotta family `
+					.. `({rawDistance} -> {tintDistance} degrees)`
 			)
 
 			-- The MAP path is the untouched palette colour (the legend / the outline plates).
@@ -935,10 +977,11 @@ return function(t, m)
 				`{case.label} owned carpet composites to {seenSat}, below the ownership floor`
 			)
 			assert(
-				seenSat <= 0.70,
+				seenSat <= 0.60,
 				`{case.label} owned carpet composites to {seenSat} — still neon`
 			)
 
+			hues[math.floor(CityLogic.hueDegrees(tint) / 30 + 0.5) % 12] = true
 			table.insert(world, tint)
 			table.insert(map, legend)
 		end
@@ -956,11 +999,34 @@ return function(t, m)
 			end
 		end
 
-		-- Determinism + copy semantics: a caller cannot write through the map accessor.
+		-- Distinct HUES, not just distinct numbers: the round-09 bar is >= 6 distinct hues among
+		-- the 8 slots (measured on 30-degree bins), and the palette clears all 8.
+		local distinct = 0
+		for _ in hues do
+			distinct += 1
+		end
+		assert(distinct >= 6, `only {distinct} distinct owner hues, expected >= 6`)
+
+		-- Determinism + copy semantics: a caller cannot write through the map accessor, and the
+		-- exported anchor is a copy rather than a reference into the palette guard.
 		local raw = CityLogic.ownerColor(1000)
 		local legend = CityLogic.ownerMapTint(raw)
 		legend.r = 0
 		assert(raw.r ~= 0, "ownerMapTint returned a reference into the owner palette")
+		local tinted = CityLogic.ownerWorldTint(raw)
+		assert(
+			sameRgb(tinted, CityLogic.ownerWorldTint(raw)),
+			"ownerWorldTint is not deterministic"
+		)
+		-- The blend is a one-shot grade, not a filter: a second pass is bounded (it re-pulls by
+		-- the already-tiny distance to the family and re-caps at 0.55), but it is not identity —
+		-- so the contract is "call it once per paint", stated here so nobody relies on a fixed
+		-- point that does not exist.
+		local twice = CityLogic.ownerWorldTint(tinted)
+		assert(
+			CityLogic.saturation(twice) <= cap,
+			`a second harmony pass left {CityLogic.saturation(twice)} saturation, above the cap`
+		)
 	end)
 
 	t:test("un-owned carpets recede into the asphalt and cannot read as road paint", function()
@@ -1087,4 +1153,178 @@ return function(t, m)
 			"a carpet that is also a marking kept the ownership scope"
 		)
 	end)
+
+	-- ── round-10: the harmony primitives and the two-way street paint ─────────────────────────
+
+	t:test("harmony primitives: hue axis, value-matched anchor, hard saturation cap", function()
+		-- The round-10 world tint is built from four pure primitives. They are pinned one by one
+		-- because the palette numbers above can only be as honest as they are.
+		assert(CityLogic.hueDegrees({ r = 255, g = 0, b = 0 }) == 0, "pure red is not 0 degrees")
+		local green = CityLogic.hueDegrees({ r = 0, g = 255, b = 0 })
+		local blue = CityLogic.hueDegrees({ r = 0, g = 0, b = 255 })
+		assert(math.abs(green - 120) < 1e-9, `pure green is {green} degrees`)
+		assert(math.abs(blue - 240) < 1e-9, `pure blue is {blue} degrees`)
+		assert(CityLogic.hueDegrees({ r = 128, g = 128, b = 128 }) == 0, "grey has a hue")
+		-- The terracotta anchor (§7 brick red) sits at ~11 degrees, and hue distance is the SHORT
+		-- way round: red is 4.5 away, magenta 47, blue 166.
+		assert(
+			CityLogic.hueDistance(350, 10) == 20,
+			`hueDistance(350, 10) is {CityLogic.hueDistance(350, 10)}, expected 20`
+		)
+		assert(CityLogic.hueDistance(0, 180) == 180, "hue distance is not capped at 180")
+
+		-- The value-matched anchor keeps the owner colour's luminance exactly (+-1 from rounding),
+		-- which is what stops the harmony step from darkening a strip.
+		local raw = { r = 245, g = 197, b = 24 }
+		local anchor = CityLogic.valueMatched(raw, CityLogic.OWNER_HARMONY_ANCHOR)
+		checkRgb(anchor, "valueMatched(yellow)")
+		local shift = math.abs(CityLogic.luminance(anchor) - CityLogic.luminance(raw))
+		assert(shift <= 1, `the value-matched anchor moved luminance by {shift}`)
+		-- A bright slot asks for an anchor brighter than the terracotta itself: it is lifted towards
+		-- white instead of clipping a channel (clipping would tilt the very hue it exists to keep).
+		local pale = CityLogic.valueMatched(
+			{ r = 255, g = 250, b = 245 },
+			{ r = 30, g = 10, b = 5 }
+		)
+		checkRgb(pale, "valueMatched(pale)")
+		assert(pale.r >= pale.g and pale.g >= pale.b, "the lifted anchor lost its warm order")
+
+		-- desaturateTo is a ceiling, idempotent, and never shifts value.
+		local capped = CityLogic.desaturateTo(raw, 0.5)
+		checkRgb(capped, "desaturateTo(yellow)")
+		assert(CityLogic.saturation(capped) <= 0.5, `cap failed: {CityLogic.saturation(capped)}`)
+		assert(
+			math.abs(CityLogic.luminance(capped) - CityLogic.luminance(raw)) <= 1,
+			"the cap moved the value"
+		)
+		assert(
+			sameRgb(CityLogic.desaturateTo(capped, 0.5), capped),
+			"desaturateTo is not idempotent"
+		)
+		-- A colour already under the ceiling comes back untouched (the un-owned tints rely on it).
+		local muted = { r = 120, g = 118, b = 115 }
+		assert(sameRgb(CityLogic.desaturateTo(muted, 0.55), muted), "a muted colour was re-blended")
+	end)
+
+	t:test(
+		"street names are painted on both curbs and turned to the camera that reads them",
+		function()
+			-- round-09 critic: "the carpet label currently reads from one canonical direction only". A
+			-- name painted flat on a road reads right-side-up only for a camera looking along its glyph
+			-- up axis. The plan paints one canonical yaw (glyphs north on the east-west curbs, west on
+			-- the north-south ones), which reads for the `street` pose (it looks north-west) and upside
+			-- down for `avenue-a` (it looks south down the plaza avenue). The contract:
+			--   1. every named road gets its name on BOTH curbs (opposite()),
+			--   2. each plate is turned 0 or 180 degrees so the camera that sees it reads it.
+			local paint = CityLogic.STREET_PAINT
+			assert(paint.rotationDegrees == 180, "the plate turn is not 180 degrees")
+			local edges = { "S", "N", "E", "W" }
+			for _, edge in edges do
+				local opposite = CityLogic.oppositeCurb(edge)
+				assert(opposite ~= nil, `{edge} has no opposite curb`)
+				assert(opposite ~= edge, `{edge} is its own opposite curb`)
+				assert(
+					CityLogic.oppositeCurb(opposite :: string) == edge,
+					`{edge} -> {opposite :: string} is not an involution`
+				)
+				local ux, uz = CityLogic.streetGlyphUp(edge)
+				assert(ux ~= nil and uz ~= nil, `{edge} has no glyph-up`)
+				-- Glyph-up is a world AXIS, and it agrees with the plan's canonical yaw: the east-west
+				-- curbs (>X strips, ry 0) point their glyphs north, the north-south ones (ry 90) west.
+				assert(
+					math.abs(math.abs(ux :: number) + math.abs(uz :: number) - 1) < 1e-9,
+					`{edge} glyph-up is not a unit axis`
+				)
+				local wantsNorthSouth = edge == "S" or edge == "N"
+				assert(
+					(wantsNorthSouth and uz :: number == -1)
+						or (not wantsNorthSouth and ux :: number == -1),
+					`{edge} glyph-up is ({ux :: number}, {uz :: number})`
+				)
+			end
+			assert(CityLogic.oppositeCurb("Q") == nil, "an unknown curb has an opposite")
+			assert(CityLogic.isLabelledCurb("S"), "the plan does not label the south curb")
+			assert(CityLogic.isLabelledCurb("E"), "the plan does not label the east curb")
+			assert(not CityLogic.isLabelledCurb("N"), "the plan claims to label the north curb")
+			assert(not CityLogic.isLabelledCurb("W"), "the plan claims to label the west curb")
+
+			-- The turn itself: after it, the glyphs point the way the camera looks (dot > 0), for every
+			-- curb and every canonical camera. That is the whole legibility rule in one assertion.
+			assert(
+				#paint.cameras == 2,
+				`{#paint.cameras} paint cameras, expected the 2 street-level ones`
+			)
+			for _, camera in paint.cameras do
+				for _, edge in edges do
+					local rotation = CityLogic.streetLabelRotation(edge, camera.lookX, camera.lookZ)
+					assert(
+						rotation == 0 or rotation == 180,
+						`{edge} under {camera.name} turns {rotation} degrees`
+					)
+					local ux, uz = CityLogic.streetGlyphUp(edge)
+					local radians = math.rad(rotation)
+					-- GUI Rotation is clockwise on screen; a 180 turns the glyph axis end for end either
+					-- way, so the turned axis is simply the negated one.
+					local turnedX = math.cos(radians) * (ux :: number)
+						+ math.sin(radians) * (uz :: number)
+					local turnedZ = -math.sin(radians) * (ux :: number)
+						+ math.cos(radians) * (uz :: number)
+					local dot = turnedX * camera.lookX + turnedZ * camera.lookZ
+					assert(
+						dot >= -1e-9,
+						`{edge} under {camera.name} still reads upside down (dot {dot})`
+					)
+				end
+			end
+
+			-- The round-09 defect itself: avenue-a looks SOUTH (lookZ > 0), so every east-west plate
+			-- it sees has to be turned; the street pose looks north-west, so its plates stay as drawn.
+			local avenue = paint.cameras[2]
+			assert(avenue.name == "avenue-a", `the second paint camera is "{avenue.name}"`)
+			assert(
+				avenue.lookZ > 0,
+				"avenue-a no longer looks south — the round-09 case is untested"
+			)
+			for _, edge in { "S", "N" } do
+				assert(
+					CityLogic.streetLabelRotation(edge, avenue.lookX, avenue.lookZ) == 180,
+					`{edge} plate is not turned for avenue-a`
+				)
+			end
+			local street = paint.cameras[1]
+			assert(street.name == "street", `the first paint camera is "{street.name}"`)
+			assert(
+				street.lookX < 0 and street.lookZ < 0,
+				"the street pose no longer looks north-west"
+			)
+			for _, edge in edges do
+				assert(
+					CityLogic.streetLabelRotation(edge, street.lookX, street.lookZ) == 0,
+					`{edge} plate is turned for the street pose, which reads it as drawn`
+				)
+			end
+
+			-- whichCamera: a strip inside a frame gets that camera's look; outside both stays nil (the
+			-- plate keeps the plan's yaw). These are the strips the two judged frames actually contain,
+			-- taken from the carpet geometry (56-stud strips 1.25 studs into the road, strip centres at
+			-- block origin + 28 on the short axis).
+			local lookX, lookZ = CityLogic.streetLabelLook(244, 201.25) -- B34's south strip: avenue-a
+			assert(lookX ~= nil and lookZ ~= nil, "the plaza avenue's south carpet is in no frame")
+			assert(
+				CityLogic.streetLabelRotation("S", lookX :: number, lookZ :: number) == 180,
+				"the plaza avenue's south carpet still reads upside down"
+			)
+			local streetLookX, streetLookZ = CityLogic.streetLabelLook(28, -1.25) -- B11's north strip
+			assert(streetLookX ~= nil and streetLookZ ~= nil, "the street pose sees no carpet")
+			assert(
+				CityLogic.streetLabelRotation("N", streetLookX :: number, streetLookZ :: number)
+					== 0,
+				"the street pose's north carpet is turned away from it"
+			)
+			assert(
+				CityLogic.streetLabelLook(560, 400) == nil,
+				"a strip in the far corner is claimed by a canonical camera"
+			)
+		end
+	)
 end

@@ -48,12 +48,11 @@
 -- ROUND-06 (round-05 critic):
 --   * OWNED TINTS ARE HARMONISED IN THE WORLD, NEVER ON THE MAP. The owned carpet strips were the
 --     "garish magenta" that blinded two of four blind colour pairs, so the WORLD surface now wears
---     CityLogic.ownerWorldTint (the owner colour pulled 35% towards its luminance-matched pastel:
---     chroma down ~0.15, brightness preserved) while the MAP keeps the untouched CityLogic.
---     ownerMapTint — the `ownerBlockColors` payload a legend paints has to stay identifiable at a
---     glance. Un-owned carpets additionally recede into the asphalt they are painted on
---     (CityLogic.unownedCarpetTint): an un-owned Uptown plum strip used to read as a VIOLET band
---     lying across the avenue, which is what the critic described as a "violet crosswalk".
+--     CityLogic.ownerWorldTint (ROUND-10: the owner colour pulled towards the value-matched §7
+--     terracotta by its own hue distance, then capped at 0.55 saturation — every slot measures
+--     0.427..0.500 on the composite, down from the 0.69..0.90 raw palette) while the MAP keeps the
+--     untouched CityLogic.ownerMapTint — the `ownerBlockColors` payload a legend paints has to stay
+--     identifiable at a glance.
 --   * ROAD PAINT IS NEVER A TINT SURFACE. Every paint write in this file is gated on
 --     CityLogic.tintSurface (tag-scoped: `owner-carpet` and `kerb` only, `road-paint` never), and
 --     every part tagged RoadMarking is re-applied to its §7 colour (`enforceRoadPaint`): crosswalk
@@ -154,6 +153,15 @@ local LABEL_TEXT_NAME = "StreetName"
 local LABEL_CONSTRAINT_NAME = "CapFloor"
 -- A generous ceiling for the text size; the real ceiling is the ink box (CityLogic.carpetNameFontPixels).
 local LABEL_MAX_TEXT_PIXELS_CEILING = 400
+-- ROUND-10 #3: the mirrored street name the look pass paints on the OTHER curb of a two-way road
+-- (CityLogic.STREET_PAINT.opposite). Same Gui names as the plan's own plate, so the same cap-height
+-- floor and the same surface lookup apply to it.
+local MIRROR_SURFACE_NAME = "Nameplate"
+local MIRROR_TEXT_NAME = "StreetName"
+-- The SurfaceGui face both street plates live on (flat on the carpet's top).
+local FLAT_FACE = Enum.NormalId.Top
+-- The plan's carpet part names: `OwnerCarpet_<blockId>_<edge>` (WorldGenPlan buildOwnerCarpets).
+local CARPET_NAME_PATTERN = "^OwnerCarpet_(B%d%d)_([SNEW])$"
 -- GAME_SPEC §7 block tags; the outline plate is the block's marker part.
 local BLOCK_TAG = "Block"
 local DISTRICT_TAG = "District"
@@ -567,8 +575,10 @@ end
 ---
 --- Round-06: it now recedes one step FURTHER, into the asphalt (CityLogic.unownedCarpetTint): a
 --- muted Uptown plum strip still read as a violet band across the avenue. And the OWNED tint is
---- CityLogic.ownerWorldTint — the owner colour blended 35% towards its luminance-matched pastel —
---- which keeps ownership vivid and identifiable while dropping the neon the round-05 critic dinged.
+--- CityLogic.ownerWorldTint — ROUND-10's harmony blend: the owner colour pulled towards the
+--- value-matched §7 terracotta by its own hue distance, then capped at 0.55 saturation (the round-09
+--- critic: "magenta is neon-saturated against the muted palette and dominates street frames"). All
+--- eight slots are pinned in tests/city_logic.spec.luau.
 --- The MAP keeps the untouched owner colour (ownerBlockColors below), on purpose.
 local function paintCarpet(part: BasePart, owner: number?): ()
 	-- Tag-scoped (round-06): ownership paint is for ownership carpets. Road paint is never a carpet,
@@ -659,6 +669,179 @@ local function enforceCarpetNameCapHeight(part: BasePart): ()
 	end
 end
 
+-- ── ROUND-10 #3: bidirectional street-name paint (the two-way street) ────────────────────────
+-- Round-09 critic: "the carpet label currently reads from one canonical direction only". The plan
+-- paints every name at one canonical yaw, so it reads for a camera looking north-west (the `street`
+-- pose) and upside down for `avenue-a`, which looks south down the plaza avenue. A two-way street
+-- carries its name on BOTH curbs, each plate turned for the traffic that approaches it, so the look
+-- pass does two things the plan cannot (the plan's part yaw is pinned by its own spec):
+--   1. TURN the plate. CityLogic.streetLabelRotation(edge, look) is 0 or 180 degrees, whichever
+--      makes the canonical camera that reads this strip (CityLogic.streetLabelLook) see the
+--      glyphs upright. A 180-degree GuiObject rotation is exact: it turns about the TextLabel's
+--      centre, so the ink box does not move and nothing clips (no ClipsDescendants on the plate).
+--   2. MIRROR the name onto the opposite curb. The plan labels the south and east curbs only, so
+--      the north and west strips of the same road are painted here with the SAME string, read
+--      from the plan's own plate on the other side (the name is plan data; this pass never
+--      invents one). That is what puts a legible name in the `street` pose's frame, which
+--      geometrically sees only north/west curbs.
+-- Both steps are idempotent and driven by the tag signal, so a rebuilt city re-paints itself.
+
+--- The plate of a carpet strip: (SurfaceGui, TextLabel) or nil when the strip carries none.
+local function flatPlate(part: BasePart): (SurfaceGui?, TextLabel?)
+	local surface = part:FindFirstChild(MIRROR_SURFACE_NAME)
+	if surface == nil or not surface:IsA("SurfaceGui") or surface.Face ~= FLAT_FACE then
+		return nil, nil
+	end
+	local label = surface:FindFirstChild(MIRROR_TEXT_NAME)
+	if label == nil or not label:IsA("TextLabel") then
+		return nil, nil
+	end
+	return surface, label
+end
+
+--- Turn a strip's plate so the canonical camera that reads it sees upright glyphs (see above).
+--- Reads the strip's block/edge from its name, and its ground position from the part. A strip no
+--- canonical camera reads keeps rotation 0 — the plan's yaw is already the calibration default.
+local function turnStreetPlate(part: BasePart): ()
+	local _, label = flatPlate(part)
+	if label == nil then
+		return
+	end
+	local _, edge = string.match(part.Name, CARPET_NAME_PATTERN)
+	if edge == nil then
+		return
+	end
+	local lookX, lookZ = CityLogic.streetLabelLook(part.Position.X, part.Position.Z)
+	local rotation = if lookX ~= nil and lookZ ~= nil
+		then CityLogic.streetLabelRotation(edge, lookX, lookZ)
+		else 0
+	if label.Rotation ~= rotation then
+		label.Rotation = rotation
+	end
+end
+
+--- The part names of the OTHER curb of the same road (`OwnerCarpet_B34_S` <-> `OwnerCarpet_B34_N`),
+--- or nil when the block/edge cannot be parsed or the curb has no opposite (row 1 north / col 1
+--- west name an outer ring road the plan does not name).
+local function oppositeCarpetName(name: string): (string?, string?)
+	local block, edge = string.match(name, CARPET_NAME_PATTERN)
+	if block == nil or edge == nil then
+		return nil, nil
+	end
+	local opposite = CityLogic.oppositeCurb(edge)
+	if opposite == nil then
+		return nil, nil
+	end
+	return `OwnerCarpet_{block}_{opposite}`, opposite
+end
+
+--- Copy the plan's name (and its ink, font and tracking) from the labelled curb of a road onto the
+--- opposite curb, then turn it. Returns true when a mirror was created.
+---
+--- The source is the OTHER strip's live TextLabel, not a second copy of the street-name table: the
+--- plan stays the single source of the names, and a renamed street re-mirrors by itself. The
+--- mirror is built with the same layout WorldGen uses for a flat plate (PixelsPerStud sizing, the
+--- label filling the band, cream ink, no background), so it is indistinguishable from the plan's
+--- own and the round-04 cap-height pass applies to it unchanged.
+local function mirrorStreetPlate(part: BasePart, source: BasePart): boolean
+	local sourceSurface, sourceLabel = flatPlate(source)
+	if sourceSurface == nil or sourceLabel == nil then
+		return false
+	end
+	local existingSurface, existingLabel = flatPlate(part)
+	if existingSurface ~= nil and existingLabel ~= nil then
+		-- Already mirrored (a rebuild, or the sibling arrived first): keep the ink in step and the
+		-- plate turned, which is what makes this pass idempotent.
+		existingLabel.Text = sourceLabel.Text
+		existingLabel.TextColor3 = sourceLabel.TextColor3
+		turnStreetPlate(part)
+		return false
+	end
+	-- Copy the source label, then drop it on a fresh SurfaceGui: a clone carries the font face,
+	-- the stroke, the alignment, the TextScaled flag and the UITextSizeConstraint with it.
+	local label = sourceLabel:Clone()
+	label.Name = MIRROR_TEXT_NAME
+	label.Rotation = 0
+	local surface = Instance.new("SurfaceGui")
+	surface.Name = MIRROR_SURFACE_NAME
+	surface.Face = FLAT_FACE
+	surface.SizingMode = sourceSurface.SizingMode
+	surface.PixelsPerStud = sourceSurface.PixelsPerStud
+	surface.LightInfluence = sourceSurface.LightInfluence
+	surface.AlwaysOnTop = false
+	label.Parent = surface
+	surface.Parent = part
+	enforceCarpetNameCapHeight(part)
+	turnStreetPlate(part)
+	return true
+end
+
+--- One pass over every carpet strip in the city: turn each plate for the camera that reads it, and
+--- complete each road by mirroring the plan's name onto the curb that has none.
+---
+--- It is a SWEEP, not a per-arrival fixup, because WorldGen tags a part while it is still
+--- unparented (createPart tags before buildCity parents the folder), so at tag time the other curb
+--- of the road cannot be looked up. The sweep runs deferred (coalesced, once per frame at most
+--- after a burst of arrivals) and again on every reconcile, so a fresh build, a QA rebuild and a
+--- hot reload all end with the same painted city.
+local function sweepStreetPaint(): ()
+	local byName: { [string]: BasePart? } = {}
+	for _, instance in CollectionService:GetTagged(CARPET_TAG) do
+		if instance:IsA("BasePart") then
+			byName[instance.Name] = instance
+		end
+	end
+	for name, part in byName do
+		if part == nil then
+			continue
+		end
+		turnStreetPlate(part)
+		local _, edge = string.match(name, CARPET_NAME_PATTERN)
+		local siblingName, siblingEdge = oppositeCarpetName(name)
+		if edge == nil or siblingName == nil or siblingEdge == nil then
+			continue
+		end
+		local sibling = byName[siblingName]
+		if sibling == nil then
+			continue
+		end
+		local ownSurface, ownLabel = flatPlate(part)
+		local siblingSurface, siblingLabel = flatPlate(sibling)
+		local ownPlate = ownSurface ~= nil and ownLabel ~= nil
+		local siblingPlate = siblingSurface ~= nil and siblingLabel ~= nil
+		if ownPlate and not siblingPlate then
+			-- Only a PLAN-labelled curb seeds the mirror, so a renamed "labelled edge" table can
+			-- never paint the same street twice from both sides.
+			if CityLogic.isLabelledCurb(edge) then
+				mirrorStreetPlate(sibling, part)
+			end
+		elseif not ownPlate and siblingPlate and CityLogic.isLabelledCurb(siblingEdge) then
+			-- This is the unlabelled curb: it takes the name from the plan's own plate across the
+			-- road, then turns to face the camera on its side of the street.
+			mirrorStreetPlate(part, sibling)
+		end
+	end
+end
+
+local streetPaintDirty = false
+local streetPaintScheduled = false
+
+--- Ask for a street-paint sweep, coalescing a burst of carpet tag arrivals into one pass.
+local function scheduleStreetPaint(): ()
+	streetPaintDirty = true
+	if streetPaintScheduled then
+		return
+	end
+	streetPaintScheduled = true
+	task.defer(function(): ()
+		streetPaintScheduled = false
+		if not streetPaintDirty then
+			return
+		end
+		sweepStreetPaint()
+	end)
+end
+
 --- Re-tint all 48 block outlines AND all 192 ownership carpet strips from the city registry.
 --- Cheap (240 parts, no allocation beyond the owner map) and idempotent, so it is safe to call
 --- after every ownership change, on every WorldGen tag and from the 15 s reconcile.
@@ -686,6 +869,10 @@ local function refreshBlockOutlines(): ()
 			end
 		end
 	end
+
+	-- ROUND-10: the two-way street paint rides the same sweep, so a rebuilt or partially tagged city
+	-- heals its missing curb names within one reconcile even if its tag signal was missed.
+	scheduleStreetPaint()
 
 	local stamp = registryStamp()
 	local previous = lastStamp
@@ -727,6 +914,10 @@ local function onPartTagged(instance: Instance): ()
 	elseif CollectionService:HasTag(instance, CARPET_TAG) then
 		local block = carpetBlock(instance)
 		paintCarpet(instance, if block ~= nil then lastBlockOwners[block] else nil)
+		-- ROUND-10 #3: the two-way street (turned plates + the name mirrored onto the other curb).
+		-- Deferred and coalesced: a carpet is tagged before it is parented, so the other curb of
+		-- the road only exists to look up a moment later (see sweepStreetPaint).
+		scheduleStreetPaint()
 	elseif CollectionService:HasTag(instance, KERB_TAG) then
 		muteKerb(instance)
 	end

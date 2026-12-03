@@ -59,6 +59,10 @@ local ClockLogic = require(Game:WaitForChild("ClockLogic"))
 local LifePlan = require(Game:WaitForChild("LifePlan"))
 local ManageViewModel = require(Game:WaitForChild("ManageViewModel"))
 local QACommandSet = require(Game:WaitForChild("QACommandSet"))
+-- ROUND-10 (E2): the bound lives in PerfBudget, the client reduction pass in PerfGuard. Both are the
+-- SAME module instances the perf boot script uses, so `PerfGuard.trim` here is the pass that already
+-- ran at boot (idempotent) and `PerfBudget.reductionLine` is the one line the boot audit printed.
+local PerfBudget = require(Game:WaitForChild("PerfBudget"))
 -- LTY-21: the advisor's pure logic (next-best action + the §9 budget line).
 local AdvisorLogic = require(Game:WaitForChild("AdvisorLogic"))
 local Format = require(Shared:WaitForChild("format"))
@@ -75,6 +79,8 @@ local CosmeticsPanel = require(uiFolder:WaitForChild("CosmeticsPanel"))
 local LeaderboardPanel = require(uiFolder:WaitForChild("LeaderboardPanel"))
 local Theme = require(uiFolder:WaitForChild("Theme"))
 local LifeView = require(script:WaitForChild("life"):WaitForChild("LifeView"))
+-- ROUND-10 (E2): the reduction pass applier (a sibling ModuleScript of PerfGuardBoot.client.luau).
+local PerfGuard = require(script:WaitForChild("perf"):WaitForChild("PerfGuard"))
 
 -- CORE-09 client half: the orbit camera and the platform input map (§8).
 local inputFolder = script:WaitForChild("input")
@@ -607,10 +613,73 @@ local function onQACommand(action: unknown, args: unknown): ()
 		local held = CameraRig.hold(poseCFrame, QACommandSet.captureHoldSeconds())
 		local cam = workspace.CurrentCamera
 		local vp = if cam ~= nil then cam.ViewportSize else Vector2.zero
+		-- ROUND-10 (B11): LIVE-AS-CANONICAL. The first capture of a session makes the live viewport
+		-- that session's canonical size; every later capture is compared against it and a mid-session
+		-- window change is named with both deltas (round-09's contract demanded 1690x1080 and warned on
+		-- every honest frame instead). `position`/`look` go in as plain numbers so the stamp can be
+		-- computed by the pure module and a spec can reproduce it.
+		local position = poseCFrame.Position
+		local look = poseCFrame.LookVector
+		local contract = QACommandSet.captureContract(
+			pose :: string,
+			vp.X,
+			vp.Y,
+			{ x = position.X, y = position.Y, z = position.Z },
+			{ x = look.X, y = look.Y, z = look.Z }
+		)
+		local hold = CameraRig.holdState()
 		print(
-			`[QA] Camera.spec {pose} -> {QACommandSet.captureViewportStamp(vp.X, vp.Y)} `
-				.. `hold={held}s holding={tostring(CameraRig.holding())} `
-				.. `cframe={poseCFrame.Position} look={poseCFrame.LookVector}`
+			`[QA] Camera.spec {pose} -> {contract.line} hold={held}s`
+				.. ` holding={tostring(hold.holding)} remaining={string.format(
+					"%.1f",
+					hold.remaining
+				)}s`
+				.. ` age={string.format("%.1f", hold.age)}s`
+				.. ` cframe={poseCFrame.Position} look={poseCFrame.LookVector}`
+		)
+		if contract.drifted then
+			warn(
+				`[QA] Camera.spec {pose} DRIFT vs this session's canonical {contract.canonicalWidth}x`
+					.. `{contract.canonicalHeight} (now {contract.width}x{contract.height}) - `
+					.. `frames from the two sizes cannot be blind-compared`
+			)
+		end
+		return
+	end
+
+	if name == "Camera.session" then
+		-- ROUND-10 (B11): adopt the live window as this session's canonical capture size. The keeper
+		-- owns window sizing; this is how a deliberate resize becomes the new canonical instead of a
+		-- drift warning for the rest of the session.
+		local cam = workspace.CurrentCamera
+		local vp = if cam ~= nil then cam.ViewportSize else Vector2.zero
+		local session = QACommandSet.rebaselineCaptureSession(vp.X, vp.Y)
+		print(`[QA] Camera.session -> {session.line}`)
+		return
+	end
+
+	if name == "Perf.trim" then
+		-- ROUND-10 (E2): re-run the client reduction pass on demand (it also runs once at boot, after
+		-- the instance audit printed the world as built). The before/after census is the evidence: a
+		-- tally nobody can check against the counter is a claim, not a measurement.
+		local before = 0
+		local beforeOk, count = pcall(function(): number
+			return game:GetService("Stats").InstanceCount
+		end)
+		if beforeOk and type(count) == "number" then
+			before = math.floor(count :: number)
+		end
+		local tally = PerfGuard.trim()
+		local after = before
+		local afterOk, afterCount = pcall(function(): number
+			return game:GetService("Stats").InstanceCount
+		end)
+		if afterOk and type(afterCount) == "number" then
+			after = math.floor(afterCount :: number)
+		end
+		print(
+			`[QA] Perf.trim -> {PerfBudget.reductionLine(tally)}`
+				.. ` instances {before} -> {after} (delta {after - before})`
 		)
 		return
 	end
