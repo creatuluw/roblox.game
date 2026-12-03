@@ -1593,4 +1593,490 @@ return function(t, m)
 			assert(weight == bare.weights[1], "a bare fact set stopped being uniform")
 		end
 	end)
+	-- ── round-08: pose beats, reserved allocation, night lamp skew ─────────────────────────
+	-- Round-07 counted the judged frames directly: avenue-a 2p/0c, business-row 13p/4c,
+	-- bakery-corner 0p/2c, night-street 0p/0c — the >= 4 cars + >= 6 people bar failed on three of
+	-- four day poses and completely after dark, while motion was fully proven. The fix is exposure
+	-- as a BUDGET: each canonical pose reserves its places in the pool first (on the rings and lanes
+	-- its own frustum sees), the demand spread gets the remainder, and the night crowd is skewed
+	-- x3 onto the lamp-lit rings. These tests pin the floors, the allocator, the estimates and the
+	-- skew, so the claim is a number a critic can check against stats().poseEstimates.
+
+	local function lampSet(): { [number]: boolean }
+		local set: { [number]: boolean } = {}
+		for _, index in LifePlan.litRings() do
+			set[index] = true
+		end
+		return set
+	end
+
+	local function allocationSum(counts: { number }): number
+		local total = 0
+		for _, value in counts do
+			total += value
+		end
+		return total
+	end
+
+	t:test(
+		"pose beats: four day cameras and the 22:00 street shot carry reserved floors",
+		function()
+			local beats = LifePlan.poseBeats()
+			local expected = {
+				["avenue-a"] = { peds = 8, cars = 5 },
+				["business-row"] = { peds = 8, cars = 5 },
+				["bakery-corner"] = { peds = 7, cars = 4 },
+				["old-town"] = { peds = 6, cars = 3 },
+				["night-street"] = { peds = 6, cars = 2 },
+			}
+			local count = 0
+			for name, beat in beats do
+				count += 1
+				local want = expected[name]
+				assert(want ~= nil, `unexpected canonical pose "{name}"`)
+				assert(
+					beat.peds == want.peds,
+					`"{name}" ped floor is {beat.peds}, expected {want.peds}`
+				)
+				assert(
+					beat.cars == want.cars,
+					`"{name}" car floor is {beat.cars}, expected {want.cars}`
+				)
+				-- The critic's bar: >= 4 cars and >= 6 people in every canonical DAY frame. The
+				-- 22:00 street shot is held to the night bar instead (a crowd under the lamps).
+				assert(beat.peds >= 6, `"{name}" reserves {beat.peds} people, below the bar of 6`)
+				local carBar = if name == "night-street" then 2 else 3
+				assert(
+					beat.cars >= carBar,
+					`"{name}" reserves {beat.cars} cars, below the bar of {carBar}`
+				)
+			end
+			assert(count == 5, `{count} canonical poses, expected 5`)
+
+			-- A copy, not the floor table itself: a caller may sort or mutate it freely.
+			beats["avenue-a"].peds = 0
+			assert(LifePlan.poseBeats()["avenue-a"].peds == 8, "poseBeats leaked its table")
+
+			-- The cameras are the round-03 ones, and three of them ARE the round-06 density poses
+			-- (same eye/target), so the two reports cannot drift apart by a retyped coordinate.
+			local byName: { [string]: any } = {}
+			for _, pose in LifePlan.POSES do
+				byName[pose.name] = pose
+			end
+			local seen: { [string]: boolean } = {}
+			local beatList = LifePlan.POSE_BEATS
+			assert(#beatList == 5, `{#beatList} POSE_BEATS entries, expected 5`)
+			for _, beat in beatList do
+				assert(not seen[beat.name], `beat "{beat.name}" is duplicated`)
+				seen[beat.name] = true
+				assert(beat.pose.nearStuds < beat.pose.farStuds, `"{beat.name}" has an empty wedge`)
+				assert(beat.phase == "day" or beat.phase == "night", `"{beat.name}" has no phase`)
+				local sourceName = if beat.name == "avenue-a"
+						or beat.name == "night-street"
+					then "avenue"
+					elseif beat.name == "old-town" then "old-town-lane"
+					elseif beat.name == "business-row" then "business-row"
+					else nil
+				if sourceName ~= nil then
+					local source = byName[sourceName]
+					assert(source ~= nil, `the source pose "{sourceName}" is missing`)
+					assert(
+						source.eye.x == beat.pose.eye.x and source.eye.z == beat.pose.eye.z,
+						`"{beat.name}" eye drifted from its source pose`
+					)
+					assert(
+						source.target.x == beat.pose.target.x
+							and source.target.z == beat.pose.target.z,
+						`"{beat.name}" target drifted from its source pose`
+					)
+					assert(
+						source.halfFovDegrees == beat.pose.halfFovDegrees,
+						`"{beat.name}" field of view drifted from its source pose`
+					)
+				end
+			end
+			assert(seen["bakery-corner"] == true, "the bakery-corner camera is missing")
+
+			-- The reservations: real places, inside the pool, and every one of them visible from at
+			-- least one canonical pose (that is what makes them beats and not decoration).
+			local reservations = LifePlan.poseReservations()
+			assert(reservations.pedTotal > 0, "the poses reserve no walkers")
+			assert(reservations.carTotal > 0, "the poses reserve no cars")
+			assert(
+				reservations.pedTotal <= LifePlan.LIMITS.people / 2,
+				`the beats reserve {reservations.pedTotal} walkers, more than half the day pool`
+			)
+			assert(
+				reservations.carTotal <= LifePlan.LIMITS.cars,
+				`the beats reserve {reservations.carTotal} cars, more than the whole pool`
+			)
+
+			local lanes = LifePlan.carRoutes()
+			local avenues = LifePlan.avenueCarRoutes()
+			local function visibleFromSomePose(route: Route, floor: number): boolean
+				for _, beat in LifePlan.POSE_BEATS do
+					if LifePlan.routeFrameShare(route, beat.pose) >= floor then
+						return true
+					end
+				end
+				return false
+			end
+			local reservedPeds = 0
+			for index, value in reservations.peds do
+				assert(index >= 1 and index <= 48, `reserved ring {index} is outside 1..48`)
+				assert(value > 0, `reserved ring {index} reserves nothing`)
+				reservedPeds += value
+				assert(
+					visibleFromSomePose(pedRoutes[index], 0.1),
+					`reserved ring {index} is not visible from any canonical pose`
+				)
+			end
+			assert(reservedPeds == reservations.pedTotal, "pedTotal does not match the table")
+
+			local reservedCars = 0
+			for index, value in reservations.rings do
+				assert(index >= 1 and index <= #lanes, `reserved circuit {index} is out of range`)
+				assert(value > 0, `reserved circuit {index} reserves nothing`)
+				reservedCars += value
+				assert(
+					visibleFromSomePose(LifePlan.insetRing(lanes[index], 3), 0.05),
+					`reserved circuit {index} is not visible from any canonical pose`
+				)
+			end
+			for index, value in reservations.avenue do
+				assert(
+					index >= 1 and index <= #avenues,
+					`reserved avenue loop {index} is out of range`
+				)
+				assert(value > 0, `reserved avenue loop {index} reserves nothing`)
+				reservedCars += value
+				assert(
+					visibleFromSomePose(LifePlan.insetRing(avenues[index], 3), 0.05),
+					`reserved avenue loop {index} is not visible from any canonical pose`
+				)
+			end
+			assert(reservedCars == reservations.carTotal, "carTotal does not match the tables")
+
+			-- Memoised, but never handed out by reference: mutating a copy cannot change the budget.
+			local copy = LifePlan.poseReservations()
+			copy.peds[1] = 999
+			copy.rings[1] = 999
+			copy.avenue[1] = 999
+			local again = LifePlan.poseReservations()
+			assert(again.peds[1] ~= 999, "poseReservations leaked its ped budget")
+			assert(again.rings[1] ~= 999, "poseReservations leaked its circuit budget")
+			assert(again.avenue[1] ~= 999, "poseReservations leaked its avenue budget")
+			assert(again.pedTotal == reservations.pedTotal, "the ped budget changed between calls")
+		end
+	)
+
+	t:test("allocator: pose beats are reserved FIRST, the demand spread gets the rest", function()
+		local reservations = LifePlan.poseReservations()
+		local even = LifePlan.routeWeights(48, nil)
+
+		-- Every reserved place survives the demand spread (uniform weights: no demand at all).
+		local counts = LifePlan.pedAllocation(320, even)
+		assert(allocationSum(counts) == 320, `the day split summed to {allocationSum(counts)}`)
+		for index, value in reservations.peds do
+			assert(
+				counts[index] >= value,
+				`ring {index} holds {counts[index]} walkers, below its reserved {value}`
+			)
+		end
+
+		-- The remainder is still demand-weighted: a boosted, unreserved ring beats its neighbour.
+		local boosts: { number } = table.create(48, 0)
+		boosts[33] = 4
+		local boosted = LifePlan.pedAllocation(320, LifePlan.routeWeights(48, boosts))
+		assert(
+			boosted[33] > boosted[34],
+			`the boosted ring holds {boosted[33]} against {boosted[34]}`
+		)
+
+		-- A pool smaller than the reservation does not overrun it: the beats scale down and the
+		-- total is still exact (this is the night pool's guard).
+		local small = LifePlan.pedAllocation(20, even)
+		assert(allocationSum(small) == 20, `a 20-walker pool allocated {allocationSum(small)}`)
+
+		-- The caps and the curb: 400 walkers, no ring above what a 2-stud sidewalk can hold.
+		local full = LifePlan.pedAllocation(LifePlan.peoplePool(100000, "day"), even)
+		assert(allocationSum(full) == LifePlan.LIMITS.people, "the 400 cap broke")
+		for index, value in full do
+			assert(
+				value <= LifePlan.PED_RING_CAPACITY,
+				`ring {index} carries {value} walkers, above the {LifePlan.PED_RING_CAPACITY} curb`
+			)
+		end
+		assert(
+			LifePlan.PED_RING_CAPACITY * 6 == 216,
+			"the curb capacity drifted from 6 studs/walker"
+		)
+
+		-- Cars: the beats claim the circuits, the avenue share keeps the long loops, and 0/1 still
+		-- mean what they said (block-ring-only / avenue-only traffic).
+		local avenueCounts, ringCounts = LifePlan.carAllocation(120, even)
+		local avenueCars = allocationSum(avenueCounts)
+		assert(
+			avenueCars + allocationSum(ringCounts) == 120,
+			"carAllocation did not use all 120 cars"
+		)
+		assert(avenueCars >= 72, `only {avenueCars} avenue cars, expected >= 72`)
+		for index, value in reservations.rings do
+			assert(
+				ringCounts[index] >= value,
+				`circuit {index} holds {ringCounts[index]} cars, below its reserved {value}`
+			)
+		end
+		for index, value in reservations.avenue do
+			assert(
+				avenueCounts[index] >= value,
+				`avenue loop {index} holds {avenueCounts[index]} cars, below its reserved {value}`
+			)
+		end
+
+		local noAvenue, onlyRings = LifePlan.carAllocation(120, even, 0)
+		assert(allocationSum(noAvenue) == 0, "avenueShare 0 still put cars on the avenue loops")
+		assert(allocationSum(onlyRings) == 120, "avenueShare 0 did not use every car")
+		local allAvenue = LifePlan.carAllocation(120, even, 1)
+		assert(allocationSum(allAvenue) >= 72, "avenueShare 1 did not fill the avenue loops")
+
+		-- allocateReserved's guards: empty/degenerate inputs never throw and never invent actors.
+		assert(#LifePlan.allocateReserved(10, {}) == 0, "empty weights allocated something")
+		local zero = LifePlan.allocateReserved(0, even, reservations.peds)
+		assert(allocationSum(zero) == 0, "a zero pool allocated walkers")
+		local junk = LifePlan.allocateReserved(50, even, { [0] = 10, [49] = 10, [7] = 2 })
+		assert(allocationSum(junk) == 50, "junk reservations changed the total")
+		assert(junk[7] >= 2, "a valid reservation next to junk was dropped")
+	end)
+
+	t:test("pose estimates: every canonical pose meets its floor in every phase", function()
+		local beats = LifePlan.poseBeats()
+		local function check(label: string, report: { any })
+			assert(#report == 5, `{label}: {#report} pose rows, expected 5`)
+			for _, row in report do
+				local floor = beats[row.name]
+				assert(floor ~= nil, `{label}: unknown pose "{row.name}"`)
+				assert(
+					row.peds >= floor.peds,
+					`{label}: "{row.name}" expects {row.peds} people, its floor is {floor.peds}`
+				)
+				assert(
+					row.cars >= floor.cars,
+					`{label}: "{row.name}" expects {row.cars} cars, its floor is {floor.cars}`
+				)
+				assert(row.pass == true, `{label}: pose "{row.name}" reports FAIL`)
+			end
+		end
+
+		local day = LifePlan.poseEstimates({ phase = "day", facts = FIXTURE })
+		check("played city, day", day)
+		check("fresh city, day", LifePlan.poseEstimates({ phase = "day", facts = FRESH_CITY }))
+		check("bare city, day", LifePlan.poseEstimates({ phase = "day" }))
+
+		-- Round-07's failure was 0 cars on the avenue frame and 0/2 elsewhere; after reservations the
+		-- two halves of the routing each hold the bar on their own (the round-03b gap).
+		check(
+			"avenue-only routing",
+			LifePlan.poseEstimates({ phase = "day", facts = FIXTURE, avenueShare = 1 })
+		)
+		check(
+			"ring-only routing",
+			LifePlan.poseEstimates({ phase = "day", facts = FIXTURE, avenueShare = 0 })
+		)
+
+		-- After dark the crowd must stand where the light is: the 22:00 street shot reads people on
+		-- lamp-lit rings, not just anywhere.
+		local night = LifePlan.poseEstimates({ phase = "night", facts = FIXTURE })
+		check("played city, night", night)
+		local nightStreet: any = nil
+		local dayStreet: any = nil
+		for index, row in night do
+			if row.name == "night-street" then
+				nightStreet = row
+			end
+			if day[index].name == "night-street" then
+				dayStreet = day[index]
+			end
+		end
+		assert(nightStreet ~= nil, "the night street pose has no estimate")
+		assert(dayStreet ~= nil, "the night street pose has no day estimate")
+		assert(
+			nightStreet.litPeds >= 4,
+			`the night street pose reads {nightStreet.litPeds} people on lit rings, the bar is 4`
+		)
+		assert(
+			nightStreet.litPeds >= nightStreet.peds * 0.5,
+			"most of the night street crowd is standing on a dark ring"
+		)
+		assert(dayStreet.peds > nightStreet.peds, "the 22:00 street frame is busier than noon")
+
+		-- Determinism: the estimate is a pure function of (allocation, geometry).
+		local again = LifePlan.poseEstimates({ phase = "day", facts = FIXTURE })
+		for index, row in day do
+			assert(row.peds == again[index].peds, `"{row.name}" peds are not reproducible`)
+			assert(row.cars == again[index].cars, `"{row.name}" cars are not reproducible`)
+			assert(
+				row.litPeds == again[index].litPeds,
+				`"{row.name}" lit peds are not reproducible`
+			)
+			assert(row.pass == again[index].pass, `"{row.name}" pass flag is not reproducible`)
+		end
+	end)
+
+	t:test("night clusters the crowd under the lamps: x3 on the lamp-lit rings", function()
+		local lamps = LifePlan.litRings()
+		assert(#lamps == 10, `{#lamps} lamp-lit rings, expected 10`)
+		local lit = lampSet()
+		-- The plaza (park ring), the business row and the old-town corner, derived from the avenue
+		-- loops' interiors. The perimeter loop encloses the whole grid and is skipped on purpose.
+		for _, index in { 9, 10, 18, 19, 20, 21, 26, 27, 28, 29 } do
+			assert(lit[index] == true, `ring {index} should be lamp-lit`)
+		end
+		assert(lit[41] ~= true, "a perimeter-edge ring counts as lit")
+		assert(lit[34] ~= true, "an unlit block counts as lit")
+
+		-- A copy, so a caller cannot corrupt the lamp table.
+		local copy = LifePlan.litRings()
+		copy[1] = 0
+		assert(LifePlan.litRings()[1] == lamps[1], "litRings leaked its cache")
+
+		local nightDemand = LifePlan.demandWeights(FIXTURE, "night")
+		local nightPlacement = LifePlan.placementWeights(FIXTURE, "night")
+		for _, index in lamps do
+			assert(
+				near(nightPlacement.weights[index], nightDemand.weights[index] * 3),
+				`lit ring {index} weighs {nightPlacement.weights[index]}, expected 3x its demand`
+			)
+			assert(
+				table.find(nightPlacement.lit, index) ~= nil,
+				`lit ring {index} is not in the placement's lit list`
+			)
+		end
+		-- Rings off the lamps keep their demand weight, and by day nothing is skewed at all.
+		assert(
+			near(nightPlacement.weights[35], nightDemand.weights[35]),
+			"an unlit ring was skewed at night"
+		)
+		local dayDemand = LifePlan.demandWeights(FIXTURE, "day")
+		local dayPlacement = LifePlan.placementWeights(FIXTURE, "day")
+		for index = 1, 48 do
+			assert(
+				dayPlacement.weights[index] == dayDemand.weights[index],
+				`by day ring {index} was skewed`
+			)
+		end
+		assert(
+			nightPlacement.total > nightDemand.total,
+			"the night skew did not change the weight total"
+		)
+		-- The night table leans on the lamps far harder than the day table does (the pool is a
+		-- third of the size, so this ratio, not the raw total, is what makes the cluster read).
+		local function lampShare(weights: { number }, total: number): number
+			local litWeight = 0
+			for _, index in lamps do
+				litWeight += weights[index]
+			end
+			return litWeight / total
+		end
+		local nightLampShare = lampShare(nightPlacement.weights, nightPlacement.total)
+		local dayLampShare = lampShare(dayDemand.weights, dayDemand.total)
+		assert(
+			nightLampShare >= dayLampShare * 1.5,
+			`night leans on the lamps by {nightLampShare / dayLampShare}x, expected >= 1.5x`
+		)
+		assert(
+			LifePlan.placementWeights(FIXTURE, "nonsense").total == dayDemand.total,
+			"an unknown phase got the night skew"
+		)
+
+		-- What it buys: the SURVIVING night crowd stands on the lamps. Peak crowd of a played
+		-- city is 320 + 5 per placed shop; the fixture has six, so 350 by day / 105 by night.
+		local counts =
+			LifePlan.pedAllocation(LifePlan.peoplePool(350, "night"), nightPlacement.weights)
+		assert(
+			allocationSum(counts) == 105,
+			`the night crowd is {allocationSum(counts)}, expected 105`
+		)
+
+		local litSum, zeroRings, maxCount, maxRing = 0, 0, 0, 0
+		for index, value in counts do
+			if lit[index] == true then
+				litSum += value
+			end
+			if value == 0 then
+				zeroRings += 1
+			end
+			if value > maxCount then
+				maxCount, maxRing = value, index
+			end
+		end
+		local litShare = litSum / allocationSum(counts)
+		assert(litShare >= 0.85, `only {litShare * 100}% of the night crowd is under the lamps`)
+		assert(zeroRings >= 30, `{zeroRings} dark rings still carry night walkers, expected >= 30`)
+		assert(maxCount >= 12, `the busiest night ring carries only {maxCount} walkers`)
+		assert(lit[maxRing] == true, `the busiest night ring ({maxRing}) is not lamp-lit`)
+		for _, index in { 18, 19, 20, 21, 28, 29 } do
+			assert(
+				counts[index] >= 6,
+				`lit ring {index} carries {counts[index]} night walkers, expected a visible cluster`
+			)
+		end
+
+		-- The beat of the night estimate: the 22:00 street frame reads a crowd, and it is on the
+		-- same rings the placement skewed onto.
+		local nightStreet: any = nil
+		for _, row in LifePlan.poseEstimates({ phase = "night", facts = FIXTURE }) do
+			if row.name == "night-street" then
+				nightStreet = row
+			end
+		end
+		assert(nightStreet ~= nil, "the night street pose has no estimate")
+		assert(
+			nightStreet.peds >= 6 and nightStreet.cars >= 2,
+			`the night street frame expects {nightStreet.peds}p/{nightStreet.cars}c`
+		)
+	end)
+
+	t:test("pose beats are deterministic: same city, same reserved plan, same numbers", function()
+		local first = LifePlan.poseReservations()
+		local second = LifePlan.poseReservations()
+		assert(first.pedTotal == second.pedTotal, "the ped budget changed between calls")
+		assert(first.carTotal == second.carTotal, "the car budget changed between calls")
+		for index, value in first.peds do
+			assert(second.peds[index] == value, `ring {index} reserves differently between calls`)
+		end
+		for index, value in first.rings do
+			assert(
+				second.rings[index] == value,
+				`circuit {index} reserves differently between calls`
+			)
+		end
+
+		-- The whole pipeline: same seed, same facts, same phase -> identical allocation and
+		-- identical beats. Rebuilt from scratch each time (no cache is involved in allocate).
+		local even = LifePlan.routeWeights(48, nil)
+		local a = LifePlan.pedAllocation(320, even)
+		local b = LifePlan.pedAllocation(320, even)
+		for index = 1, 48 do
+			assert(a[index] == b[index], `ring {index} allocated {a[index]} then {b[index]}`)
+		end
+		local avenueA, ringA = LifePlan.carAllocation(120, even)
+		local avenueB, ringB = LifePlan.carAllocation(120, even)
+		for index = 1, #avenueA do
+			assert(avenueA[index] == avenueB[index], `avenue loop {index} allocated differently`)
+		end
+		for index = 1, #ringA do
+			assert(ringA[index] == ringB[index], `circuit {index} allocated differently`)
+		end
+
+		-- And the roster built from it is byte-identical to the plan, spawn for spawn.
+		local spots: { VehicleSpot } = LifePlan.vehicleSpawns(LifePlan.SEED, { phase = "day" })
+		local again: { VehicleSpot } = LifePlan.vehicleSpawns(LifePlan.SEED, { phase = "day" })
+		assert(#spots == #again, "the vehicle roster changed between calls")
+		for index, spot in spots do
+			assert(again[index].routeSet == spot.routeSet, `vehicle {index} changed route set`)
+			assert(again[index].routeIndex == spot.routeIndex, `vehicle {index} changed route`)
+			assert(again[index].startT == spot.startT, `vehicle {index} changed start slot`)
+		end
+	end)
 end

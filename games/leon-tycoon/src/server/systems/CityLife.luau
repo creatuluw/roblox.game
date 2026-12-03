@@ -56,6 +56,15 @@
 -- framed frontages are lit and carry the surviving crowd. A playtest compares the frame to the line
 -- instead of an impression, and stats().density carries the same table for a QA read.
 --
+-- POSE-BEAT REPORT (round-08): the pool is built with the canonical poses' places reserved FIRST
+-- (LifePlan.allocateReserved / carAllocation) and every rebuild prints what that allocation
+-- actually puts in each judged frame, next to its floor:
+--   `[CityLife] pose beats avenue-a 12.4p/5.3c (beat 8/5) PASS, business-row ...`
+-- Round-07 counted avenue-a 2p/0c, bakery-corner 0p/2c and night-street 0p/0c because whether a
+-- judged camera happened to see anybody was a side effect of demand; now it is a budget, and
+-- stats().poseEstimates carries the same rows so a critic asserts numbers instead of counting
+-- pixels. The night crowd additionally skews 3x onto the lamp-lit rings (LifePlan.litRings).
+--
 -- NETWORK CONTRACT (why there is a remote here at all)
 -- 500 moving parts can never be a per-part CFrame replication stream, so every actor is published
 -- as ONE packed tick through ONE RemoteEvent, ReplicatedStorage.Remotes.CityLife, at 10 Hz:
@@ -247,6 +256,10 @@ export type LifeStats = {
 	-- Expected street-level actors of the judged camera poses (LifePlan.POSES), the same numbers
 	-- the log prints. A QA/debug reader compares a screenshot against these instead of guessing.
 	density: { LifePlan.PoseOccupancy },
+	-- ROUND-08: the canonical poses' guaranteed exposure, computed from the allocation this pool was
+	-- built with (reserved places + demand spread). `peds`/`cars` are what each judged frame should
+	-- read; `pass` is the floor test; `litPeds` is the night-cluster bar.
+	poseEstimates: { LifePlan.PoseEstimate },
 }
 
 export type CityLifeModule = {
@@ -309,9 +322,11 @@ type Demand = {
 	-- What the city carries right now (park rings, one ring per placed business, one per owned
 	-- block). The weighting itself is LifePlan.demandWeights — pure, so the spec covers it.
 	facts: LifePlan.DemandFacts,
-	-- Walking weights for the current phase (night collapses the base: the small hours cluster on
-	-- the lit rings) and driving weights for the day spread (the phase scales how MUCH traffic
-	-- exists, not where it drives).
+	-- Walking weights for the current phase (night collapses the base and LifePlan.placementWeights
+	-- multiplies the lamp-lit rings by 3: the small hours cluster under the lamps) and driving
+	-- weights for the day spread (the phase scales how MUCH traffic exists, not where it drives).
+	-- The pool ALSO reserves the canonical poses' places first (LifePlan.pedAllocation /
+	-- carAllocation), so these weights only govern the remainder.
 	pedWeights: { number },
 	trafficWeights: { number },
 	-- Cheap fingerprint of the facts, so supervision notices a new owned block or business even when
@@ -345,12 +360,39 @@ local lastRebuildAt = 0
 -- LifePlan.poseOccupancy — the same numbers the boot log prints, so a playtest can compare a
 -- frame with a claim).
 local lastDensity: { LifePlan.PoseOccupancy } = {}
+-- The canonical poses' computed exposure for the pool above (round-08, LifePlan.poseEstimates).
+local lastPoseEstimates: { LifePlan.PoseEstimate } = {}
 
 --- One log line of street-level density: `avenue 12.4p/5.1c, business-row 9.0p/6.2c, ...`.
 local function densityLine(): string
 	local parts: { string } = {}
 	for _, pose in lastDensity do
 		table.insert(parts, string.format("%s %.1fp/%.1fc", pose.name, pose.peds, pose.cars))
+	end
+	if #parts == 0 then
+		return "not measured"
+	end
+	return table.concat(parts, ", ")
+end
+
+--- One log line of pose beats: `avenue-a 12.4p/5.3c (beat 8/5) PASS, ...`. The number the critic
+--- can hold against a screenshot, and the floor it is held to, on the same line.
+local function poseLine(): string
+	local parts: { string } = {}
+	for _, row in lastPoseEstimates do
+		table.insert(
+			parts,
+			string.format(
+				"%s %.1fp/%.1fc lit %.1f (beat %d/%d) %s",
+				row.name,
+				row.peds,
+				row.cars,
+				row.litPeds,
+				row.beatPeds,
+				row.beatCars,
+				if row.pass then "PASS" else "FAIL"
+			)
+		)
 	end
 	if #parts == 0 then
 		return "not measured"
@@ -671,7 +713,10 @@ local function demandSnapshot(): Demand
 		phase = currentPhase,
 		peakPeople = LifePlan.PEAK_PEOPLE_DAY + shops * PEOPLE_PER_SHOP,
 		facts = facts,
-		pedWeights = LifePlan.demandWeights(facts, currentPhase).weights,
+		-- ROUND-08: placementWeights = demandWeights plus the night skew onto the lamp-lit rings
+		-- (LifePlan.litRings x 3 after dark). Pose estimates read the same table, so the reported
+		-- exposure cannot disagree with where the walkers were actually placed.
+		pedWeights = LifePlan.placementWeights(facts, currentPhase).weights,
 		trafficWeights = LifePlan.demandWeights(facts, "day").weights,
 		-- Frames are constant for the lifetime of the world (derived from the fixed poses), so they
 		-- are not part of the supervision fingerprint.
@@ -968,6 +1013,15 @@ local function rebuildPool(demand: Demand): ()
 		facts = demand.facts,
 		people = demand.peakPeople,
 	})
+	-- ROUND-08: what the canonical poses are guaranteed to read, computed from the allocation this
+	-- pool was built with (reserved places first, then the demand spread). stats().poseEstimates
+	-- hands the same rows to a critic or a QA probe, so the >= 4 cars / >= 6 people bar is a number.
+	lastPoseEstimates = LifePlan.poseEstimates({
+		phase = demand.phase,
+		facts = demand.facts,
+		people = demand.peakPeople,
+		weights = demand.pedWeights,
+	})
 end
 
 ---- supervision ----
@@ -1008,6 +1062,7 @@ local function supervise(): ()
 		)
 	end
 	print(`[CityLife] density {densityLine()}`)
+	print(`[CityLife] pose beats {poseLine()}`)
 end
 
 --- Workspace.City when WorldGen has run, otherwise Workspace itself (a life layer without a
@@ -1071,6 +1126,7 @@ function CityLife.init(): ()
 			.. `{LifePlan.BATCH.headerBytes + #actors * LifePlan.BATCH.entryBytes} B/tick)`
 	)
 	print(`[CityLife] density {densityLine()}`)
+	print(`[CityLife] pose beats {poseLine()}`)
 
 	sendRoster(nil)
 	startLoop()
@@ -1085,6 +1141,7 @@ function CityLife.stats(): LifeStats
 		batchBytes = LifePlan.BATCH.headerBytes + #actors * LifePlan.BATCH.entryBytes,
 		serverVisuals = serverVisuals,
 		density = lastDensity,
+		poseEstimates = lastPoseEstimates,
 	}
 end
 

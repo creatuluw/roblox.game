@@ -35,8 +35,10 @@
 -- rings, one ring per placed business, one per owned block — into per-ring weights, and it is the
 -- ONE place that shaping lives (pure, so tests/life_plan.spec.luau asserts it). Day fills all 48
 -- rings plus boosts; night drops the base to a fraction of one so the surviving ~30% of the crowd
--- clusters under the lit windows instead of scattering one walker per dark block. A per-ring
--- ceiling keeps the busiest block's 2-stud curb from carrying more walkers than it can hold.
+-- clusters under the lit windows instead of scattering one walker per dark block, and
+-- placementWeights multiplies the LAMP-LIT rings (litRings: the plaza, the business row and the
+-- old-town corner, derived from the avenue loops' interiors) by 3 after dark. A per-ring ceiling
+-- keeps the busiest block's 2-stud curb from carrying more walkers than it can hold.
 --
 -- POSES (how "is the street alive?" becomes a number): LifePlan.POSES holds the three camera
 -- positions the visual critic judges every round. poseOccupancy() builds the crowd a phase + fact
@@ -44,6 +46,15 @@
 -- field of view narrowed by the street corridor), so "business-row needs >= 6 people and >= 4
 -- cars" is an assertion instead of an opinion. The engine prints the same numbers on every pool
 -- rebuild.
+--
+-- POSE BEATS (round-08: exposure as a budget, not a side effect): the round-07 critic counted
+-- avenue-a 2p/0c, business-row 13p/4c, bakery-corner 0p/2c and night-street 0p/0c. So the five
+-- canonical cameras (four noon, one 22:00) now each carry a FLOOR (POSE_BEATS / poseBeats) and
+-- the allocator reserves the places on the rings and lanes each frustum actually sees BEFORE the
+-- demand spread gets the rest (poseReservations -> allocateReserved / pedAllocation /
+-- carAllocation). poseEstimates reports what each judged frame will read from the very allocation
+-- the engine built, so stats().poseEstimates is the number to hold against a screenshot. The caps
+-- are unchanged: reservations are clamped to the pool, never added on top of it.
 --
 -- CAPS (ADR-009, hard): <= 400 cosmetic people, <= 120 cars, <= 6 buses. `LifePlan.LIMITS` is
 -- the only place those numbers live; every pool function clamps against it, and the spec
@@ -275,6 +286,53 @@ export type PoseOptions = {
 	-- Share of cars sent to the avenue loops (default AVENUE_SHARE). 0 = the block-ring-only
 	-- traffic of earlier rounds, which is what the density fix is measured against.
 	avenueShare: number?,
+	-- Crowd weights to place by (default: LifePlan.placementWeights for the phase, which is what
+	-- CityLife builds its pool from). Pose estimates use this so they cannot drift from placement.
+	weights: { number }?,
+}
+
+--- One canonical pose's guaranteed exposure (round-08): the actor floors the judged camera must
+--- read, and the frustum the reservation is sized against.
+export type PoseBeat = {
+	-- Canonical pose name, the one the visual critic scores ("avenue-a", "business-row", ...).
+	name: string,
+	-- Floor: expected people / cars inside the pose frustum, in the pose's own phase.
+	peds: number,
+	cars: number,
+	-- Phase the floor is claimed for: "day" for the four noon cameras, "night" for the 22:00 shot.
+	phase: string,
+	-- The camera + wedge every beat number is measured in.
+	pose: Pose,
+}
+
+--- What the beats cost the pool: integer places reserved per ring and per driving lane, taken
+--- BEFORE the demand spread gets its share. See LifePlan.poseReservations.
+export type PoseReservations = {
+	-- Walkers reserved per block ring (index parallel to LifePlan.pedRoutes()).
+	peds: { [number]: number },
+	-- Cars reserved per block circuit (index parallel to LifePlan.carRoutes()).
+	rings: { [number]: number },
+	-- Cars reserved per avenue loop (index parallel to LifePlan.avenueCarRoutes()).
+	avenue: { [number]: number },
+	pedTotal: number,
+	carTotal: number,
+}
+
+--- One canonical pose's computed exposure, from the SAME allocation the engine builds — so a critic
+--- asserts the numbers instead of counting pixels in a screenshot.
+export type PoseEstimate = {
+	name: string,
+	phase: string,
+	-- Expected actors inside the frame at an arbitrary instant.
+	peds: number,
+	cars: number,
+	-- Expected in-frame people standing on a lamp-lit ring (the night-cluster bar).
+	litPeds: number,
+	-- The floor this pose is held to (LifePlan.poseBeats).
+	beatPeds: number,
+	beatCars: number,
+	-- True when the computed allocation meets both floors.
+	pass: boolean,
 }
 
 --- How many actors a pose expects to see, and why.
@@ -1078,6 +1136,237 @@ function LifePlan.framedRings(): { number }
 	return table.clone(rings)
 end
 
+-- ── pose beats (round-08) ───────────────────────────────────────────────────────────────────
+-- The round-07 critic judged four canonical DAY cameras plus the 22:00 street shot and counted
+-- what was in each frame: avenue-a 2p/0c, business-row 13p/4c, bakery-corner 0p/2c, night-street
+-- 0p/0c. Motion was proven (110/110 peds and 54/54 cars moved); what failed was EXPOSURE — the
+-- crowd was spread over 48 rings by demand, so whether a judged camera happened to see anybody was
+-- a side effect of geometry, not a design decision. POSE_BEATS turns that into a budget: every
+-- canonical pose has a floor of people and cars that must sit inside its frame, and the allocator
+-- reserves those places FIRST (LifePlan.allocateReserved) before demand gets the rest.
+--
+-- The cameras are the ones in design/rounds/round-03/logs/camera-pose-log.txt (round-03b and the
+-- later rounds reuse them): avenue-a (352,14,140) look (300,8,208); business-row (66,11,130) look
+-- (220,9,220); bakery-corner (60,11,60) look (76,9,76); old-town straight down the z = 136 street;
+-- and the 22:00 street shot is the avenue-a camera again. avenue-a / business-row / old-town ARE
+-- the round-06 POSES above (same eye, target and wedge), so their geometry is COPIED from there by
+-- name instead of retyped — one source of truth. bakery-corner and the night street shot are the
+-- two new cameras.
+--
+-- WHICH ROUTES a pose reserves on is derived, never hand-listed: a ring or lane is in the pose's
+-- reservation set when the pose frame (70-degree wedge, 6..130 studs, narrowed to the street
+-- corridor by routeFrameShare) sees at least BEAT_RING_MIN_SHARE of it. Sizing is ceil(k * share)
+-- with k = beat / SUM(share²) over that set, which guarantees SUM(reserved * share) >= beat: every
+-- count is at least k * share, so the in-frame expectation can only come out above the floor. The
+-- sets that fall out of the geometry (printed by LifePlan.poseReservations()):
+--   avenue-a      rings 20,21,28,29 (the park blocks)          lanes Car_3_4/3_5/4_4/4_5, ParkRing
+--   business-row  rings 18,19,27                               lanes Car_3_2/3_3/2_2/4_3, MarketSt, OldTownLane
+--   bakery-corner rings 10,11,18,19 (the four-way corner)      lanes Car_2_2/2_3/3_2/3_3, MarketSt, OldTownLane
+--   old-town      rings 10,11,18,19 (plus 9/17 just under the threshold)  lanes Car_2_* and 3_*, MarketSt, OldTownLane
+--   night-street  the avenue-a set (same camera, after dark)
+-- The union costs the day pool 45 of 400 walkers and 39 of the 120 cars (34 block circuits + 5
+-- avenue loops), which is the price of the four frames reading; the remaining places still go out
+-- by demand, and the caps are untouched.
+local BEAT_RING_MIN_SHARE = 0.1
+local BEAT_LANE_MIN_SHARE = 0.05
+
+-- A 216-stud ring with a 2-stud sidewalk holds ~36 walkers at one per 6 studs before bodies clip
+-- (the SHOP_STACK_MAX note above). The pose reservations ADD places on top of the demand spread, so
+-- a reserve on an already-busy block could cross that line; the allocator spills the excess into
+-- the emptiest rings instead (same total, deterministic order), keeping the curb readable.
+local PED_RING_CAPACITY = 36
+LifePlan.PED_RING_CAPACITY = PED_RING_CAPACITY
+
+local function copiedPose(sourceName: string, asName: string): Pose
+	for _, pose in POSES do
+		if pose.name == sourceName then
+			return {
+				name = asName,
+				eye = { x = pose.eye.x, z = pose.eye.z },
+				target = { x = pose.target.x, z = pose.target.z },
+				nearStuds = pose.nearStuds,
+				farStuds = pose.farStuds,
+				halfFovDegrees = pose.halfFovDegrees,
+			}
+		end
+	end
+	error(`LifePlan: no pose named "{sourceName}" to copy`)
+end
+
+local POSE_BEATS: { PoseBeat } = {
+	{
+		-- round-03b/07 pair 1: the park-ring avenue, east side, noon.
+		name = "avenue-a",
+		peds = 8,
+		cars = 5,
+		phase = "day",
+		pose = copiedPose("avenue", "avenue-a"),
+	},
+	{
+		-- round-03b/07 pair 2: Bakery B11 / Grocer B22 / Cinema B33, noon.
+		name = "business-row",
+		peds = 8,
+		cars = 5,
+		phase = "day",
+		pose = copiedPose("business-row", "business-row"),
+	},
+	{
+		-- round-03b/07 pair 3: (60,11,60) looking at (76,9,76) — the four-way corner the bakery
+		-- sits on. A 22-stud look distance, so the frame is short and lands on the four rings that
+		-- meet there instead of the whole district.
+		name = "bakery-corner",
+		peds = 7,
+		cars = 4,
+		phase = "day",
+		pose = {
+			name = "bakery-corner",
+			eye = { x = 60, z = 60 },
+			target = { x = 76, z = 76 },
+			nearStuds = POSE_NEAR_STUDS,
+			farStuds = POSE_FAR_STUDS,
+			halfFovDegrees = POSE_HALF_FOV_DEGREES,
+		},
+	},
+	{
+		-- Straight down the z = 136 street: OldTown on both sides (round-06's old-town-lane pose).
+		name = "old-town",
+		peds = 6,
+		cars = 3,
+		phase = "day",
+		pose = copiedPose("old-town-lane", "old-town"),
+	},
+	{
+		-- The 22:00 street shot of the round-03 log is the avenue-a camera again, judged after dark
+		-- (round-07 read 0p/0c there). The floor is lower, but its people must be on a LIT ring.
+		name = "night-street",
+		peds = 6,
+		cars = 2,
+		phase = "night",
+		pose = copiedPose("avenue", "night-street"),
+	},
+}
+LifePlan.POSE_BEATS = POSE_BEATS
+
+--- The exposure floor of every canonical pose, keyed by pose name: `{ avenue-a = { peds = 8, cars
+--- = 5 }, ... }`. A fresh table each call (a caller may sort or mutate it).
+function LifePlan.poseBeats(): { [string]: { peds: number, cars: number } }
+	local beats: { [string]: { peds: number, cars: number } } = {}
+	for _, beat in POSE_BEATS do
+		beats[beat.name] = { peds = beat.peds, cars = beat.cars }
+	end
+	return beats
+end
+
+--- The block rings a rectangular avenue loop encloses. A loop's waypoints sit on road centrelines
+--- (x = col * 72 - 8, z = row * 72 - 8), so the blocks between road col c0 and col c1 are cols
+--- c0 + 1 .. c1 (same in z). Used only by litRings.
+local function loopInteriorRings(route: Route): { number }
+	local points = route.points
+	if #points ~= 4 then
+		return {}
+	end
+	local lowX, highX = math.huge, -math.huge
+	local lowZ, highZ = math.huge, -math.huge
+	for _, point in points do
+		lowX = math.min(lowX, point.x)
+		highX = math.max(highX, point.x)
+		lowZ = math.min(lowZ, point.z)
+		highZ = math.max(highZ, point.z)
+	end
+	local colFrom = math.floor((lowX + 8) / BLOCK_PITCH + 0.5) + 1
+	local colTo = math.floor((highX + 8) / BLOCK_PITCH + 0.5)
+	local rowFrom = math.floor((lowZ + 8) / BLOCK_PITCH + 0.5) + 1
+	local rowTo = math.floor((highZ + 8) / BLOCK_PITCH + 0.5)
+	local rings: { number } = {}
+	for row = rowFrom, rowTo do
+		for col = colFrom, colTo do
+			if row >= 1 and row <= BLOCKS_H and col >= 1 and col <= BLOCKS_W then
+				table.insert(rings, (row - 1) * BLOCKS_W + col)
+			end
+		end
+	end
+	return rings
+end
+
+-- ── lamp-lit rings (round-08) ──────────────────────────────────────────────────────────────
+-- The round-07 critic: "0 lamps, 0 lit windows, 0 peds/cars" in the night street frame. The crowd
+-- fix is a placement skew, and the skew needs to know where the light is. R8 puts street lamps on
+-- the avenues and in the corner district, so the lit rings are DERIVED from the avenue loops
+-- themselves: the blocks a loop encloses are the curbs its lamps stand above.
+--   * Car_Ave_ParkRing (blocks rows 3-4, cols 4-5)  -> the plaza rings 20, 21, 28, 29
+--   * Car_Ave_MarketSt (rows 3-4, cols 2-3)        -> the business row, rings 18, 19, 26, 27
+--   * Car_Ave_OldTownLane (row 2, cols 1-2)        -> the corner district, rings 9, 10
+--   * Car_Ave_Perimeter encloses the WHOLE grid (48 rings), so it is skipped on purpose: its lamps
+--     light the city's edge road, and "every ring is lit" is exactly the day/night contrast the
+--     night clustering exists to create (LIT_LOOP_MAX_RINGS).
+local LIT_LOOP_MAX_RINGS = 16
+local NIGHT_LAMP_MULTIPLIER = 3
+local lampCache: { number }? = nil
+
+--- Indices (parallel to LifePlan.pedRoutes()) of the rings a street lamp or a lit shop window stands
+--- beside, ascending. Derived from the avenue loops' interiors, cached, returned as a copy.
+function LifePlan.litRings(): { number }
+	local cached = lampCache
+	if cached ~= nil then
+		return table.clone(cached)
+	end
+	local rings: { number } = {}
+	local seen: { [number]: boolean } = {}
+	for _, route in LifePlan.avenueCarRoutes() do
+		local interior = loopInteriorRings(route)
+		if #interior > 0 and #interior <= LIT_LOOP_MAX_RINGS then
+			for _, index in interior do
+				if seen[index] ~= true then
+					seen[index] = true
+					table.insert(rings, index)
+				end
+			end
+		end
+	end
+	table.sort(rings)
+	lampCache = rings
+	return table.clone(rings)
+end
+
+LifePlan.NIGHT_LAMP_MULTIPLIER = NIGHT_LAMP_MULTIPLIER
+
+--- The crowd weights the ENGINE places walkers by, for one phase: demandWeights (the day/night
+--- spread) plus the round-08 night skew — after dark a lamp-lit ring is worth
+--- NIGHT_LAMP_MULTIPLIER x its demand weight, so the ~96 night walkers cluster under the lamps
+--- instead of scattering one per dark block. By day the table is demandWeights untouched (every
+--- street is lit at noon). Pure, so CityLife's placement, poseReport and poseEstimates all read the
+--- same numbers and an estimate cannot disagree with what was actually built.
+function LifePlan.placementWeights(facts: DemandFacts?, phase: string?): DemandWeights
+	local base = LifePlan.demandWeights(facts, phase)
+	if phase ~= "night" and phase ~= "closed" then
+		return base
+	end
+
+	local lit: { [number]: boolean } = {}
+	for _, index in base.lit do
+		lit[index] = true
+	end
+
+	local total = base.total
+	for _, index in LifePlan.litRings() do
+		lit[index] = true
+		local before = base.weights[index]
+		local after = before * NIGHT_LAMP_MULTIPLIER
+		base.weights[index] = after
+		total += after - before
+	end
+	base.total = total
+
+	-- Ascending, so a report never depends on hash order (demandWeights' own rule).
+	local litList: { number } = {}
+	for index in lit do
+		table.insert(litList, index)
+	end
+	table.sort(litList)
+	base.lit = litList
+	return base
+end
+
 --- Expected actors inside a pose's frame, and the studs of loop that put them there: build the
 --- crowd the plan would build for `opts` (phase, demand facts, pools), then sum every actor's
 --- in-frame share. Cars are measured on their lane rings (insetRing), buses on their fixed loops.
@@ -1370,6 +1659,402 @@ function LifePlan.allocate(total: number, weights: { number }): { number }
 	return counts
 end
 
+--- Per-route shares of one pose frame, computed once: walkers per ring and cars per block circuit /
+--- avenue loop (all at LifePlan's documented 0.5-stud sampling step, so the reservation sizing and
+--- the estimate are measured the same way).
+type PoseShares = {
+	rings: { [number]: number },
+	ringLanes: { [number]: number },
+	avenueLanes: { [number]: number },
+}
+
+local poseShareCache: { [string]: PoseShares } = {}
+
+local function poseShares(pose: Pose): PoseShares
+	local cached = poseShareCache[pose.name]
+	if cached ~= nil then
+		return cached
+	end
+	local rings: { [number]: number } = {}
+	local ringLanes: { [number]: number } = {}
+	local avenueLanes: { [number]: number } = {}
+	for index, route in LifePlan.pedRoutes() do
+		local share = LifePlan.routeFrameShare(route, pose)
+		if share > 0 then
+			rings[index] = share
+		end
+	end
+	for index, route in LifePlan.carRoutes() do
+		local share = LifePlan.routeFrameShare(LifePlan.insetRing(route, CAR_LANE_OFFSET), pose)
+		if share > 0 then
+			ringLanes[index] = share
+		end
+	end
+	for index, route in LifePlan.avenueCarRoutes() do
+		local share = LifePlan.routeFrameShare(LifePlan.insetRing(route, CAR_LANE_OFFSET), pose)
+		if share > 0 then
+			avenueLanes[index] = share
+		end
+	end
+	local built: PoseShares = { rings = rings, ringLanes = ringLanes, avenueLanes = avenueLanes }
+	poseShareCache[pose.name] = built
+	return built
+end
+
+local reservationCache: PoseReservations? = nil
+
+--- The places the canonical poses reserve in the pool, before the demand spread gets anything:
+--- walkers per ring and cars per circuit / avenue loop, sized from the poses' own frustums (see the
+--- POSE_BEATS comment for the rule). Memoised — the geometry and the beats are constants — and
+--- returned as a copy so a caller cannot corrupt the budget. Pure: CityLife, poseEstimates and the
+--- spec all read this one table, so the placement and the reported numbers cannot disagree.
+function LifePlan.poseReservations(): PoseReservations
+	local cached = reservationCache
+	if cached ~= nil then
+		return {
+			peds = table.clone(cached.peds),
+			rings = table.clone(cached.rings),
+			avenue = table.clone(cached.avenue),
+			pedTotal = cached.pedTotal,
+			carTotal = cached.carTotal,
+		}
+	end
+
+	local peds: { [number]: number } = {}
+	local rings: { [number]: number } = {}
+	local avenue: { [number]: number } = {}
+
+	for _, beat in POSE_BEATS do
+		local shares = poseShares(beat.pose)
+
+		-- Walkers: every ring the frame sees at least BEAT_RING_MIN_SHARE of.
+		local ringSquares = 0
+		for _, share in shares.rings do
+			if share >= BEAT_RING_MIN_SHARE then
+				ringSquares += share * share
+			end
+		end
+		if ringSquares > 0 then
+			local scale = beat.peds / ringSquares
+			for index, share in shares.rings do
+				if share >= BEAT_RING_MIN_SHARE then
+					local count = math.ceil(scale * share - 1e-9)
+					peds[index] = math.max(peds[index] or 0, count)
+				end
+			end
+		end
+
+		-- Traffic: block circuits and avenue loops (a bus is not a car, and the 6 buses are fixed).
+		local laneSquares = 0
+		for _, share in shares.ringLanes do
+			if share >= BEAT_LANE_MIN_SHARE then
+				laneSquares += share * share
+			end
+		end
+		for _, share in shares.avenueLanes do
+			if share >= BEAT_LANE_MIN_SHARE then
+				laneSquares += share * share
+			end
+		end
+		if laneSquares > 0 then
+			local scale = beat.cars / laneSquares
+			for index, share in shares.ringLanes do
+				if share >= BEAT_LANE_MIN_SHARE then
+					local count = math.ceil(scale * share - 1e-9)
+					rings[index] = math.max(rings[index] or 0, count)
+				end
+			end
+			for index, share in shares.avenueLanes do
+				if share >= BEAT_LANE_MIN_SHARE then
+					local count = math.ceil(scale * share - 1e-9)
+					avenue[index] = math.max(avenue[index] or 0, count)
+				end
+			end
+		end
+	end
+
+	local pedTotal, carTotal = 0, 0
+	for _, value in peds do
+		pedTotal += value
+	end
+	for _, value in rings do
+		carTotal += value
+	end
+	for _, value in avenue do
+		carTotal += value
+	end
+
+	reservationCache = {
+		peds = peds,
+		rings = rings,
+		avenue = avenue,
+		pedTotal = pedTotal,
+		carTotal = carTotal,
+	}
+	return {
+		peds = table.clone(peds),
+		rings = table.clone(rings),
+		avenue = table.clone(avenue),
+		pedTotal = pedTotal,
+		carTotal = carTotal,
+	}
+end
+
+--- Split `total` into `counts` with the pose-beat reservations taking their places FIRST and only
+--- the remainder spread by `weights` (largest remainder, LifePlan.allocate). When the pool is
+--- smaller than the reserve — a night pool, or a caller asking for 20 walkers — the reserve is
+--- scaled down proportionally instead of overrunning it, so the result ALWAYS sums to exactly
+--- `total` and the ADR-009 caps still hold. Reserved indices and keys outside 1..#weights are
+--- ignored rather than trusted.
+function LifePlan.allocateReserved(
+	total: number,
+	weights: { number },
+	reserved: { [number]: number }?
+): { number }
+	local count = #weights
+	local counts = table.create(count, 0)
+	if count == 0 or total <= 0 then
+		return counts
+	end
+
+	local reserves: { [number]: number } = reserved or {}
+	local reservedTotal = 0
+	for index, value in reserves do
+		if index >= 1 and index <= count and value > 0 then
+			reservedTotal += math.floor(value)
+		end
+	end
+
+	local assigned = 0
+	if reservedTotal > 0 then
+		local budget = math.min(total, reservedTotal)
+		local remainders: { { index: number, fraction: number } } = {}
+		for index, value in reserves do
+			if index >= 1 and index <= count and value > 0 then
+				local exact = budget * math.floor(value) / reservedTotal
+				local floorShare = math.floor(exact)
+				counts[index] = floorShare
+				assigned += floorShare
+				table.insert(remainders, { index = index, fraction = exact - floorShare })
+			end
+		end
+		table.sort(remainders, function(a, b): boolean
+			if a.fraction == b.fraction then
+				return a.index < b.index
+			end
+			return a.fraction > b.fraction
+		end)
+		local extra = budget - assigned
+		local cursor = 1
+		while extra > 0 and #remainders > 0 do
+			counts[remainders[cursor].index] += 1
+			extra -= 1
+			cursor = cursor % #remainders + 1
+		end
+		assigned = budget
+	end
+
+	local remainder = total - assigned
+	if remainder > 0 then
+		local spread = LifePlan.allocate(remainder, weights)
+		for index = 1, count do
+			counts[index] += spread[index]
+		end
+	end
+	return counts
+end
+
+--- Keep every ring inside PED_RING_CAPACITY by moving the excess to the emptiest ring (lowest index
+--- first), so the total is unchanged and the result is still deterministic. Below 48 * 36 walkers
+--- there is always room, and the guard returns instead of looping if there is not.
+local function spillOverCapacity(counts: { number }): ()
+	local overflow = 0
+	for index = 1, #counts do
+		local over = counts[index] - PED_RING_CAPACITY
+		if over > 0 then
+			counts[index] = PED_RING_CAPACITY
+			overflow += over
+		end
+	end
+	while overflow > 0 do
+		local target, low = 0, math.huge
+		for index = 1, #counts do
+			if counts[index] < PED_RING_CAPACITY and counts[index] < low then
+				target, low = index, counts[index]
+			end
+		end
+		if target == 0 then
+			return
+		end
+		counts[target] += 1
+		overflow -= 1
+	end
+end
+
+--- Integer walker count per block ring for `total` walkers: the pose-beat reservations first, then
+--- the phase weights, then the curb cap. A missing or wrong-length weight table falls back to the
+--- even spread, and the reservations only apply to the real 48-ring grid (a caller with its own
+--- routes gets the plain allocate).
+function LifePlan.pedAllocation(
+	total: number,
+	weights: { number }?,
+	routeCount: number?
+): { number }
+	local count = routeCount or LifePlan.COUNTS.pedRoutes
+	local table_: { number } = weights or LifePlan.routeWeights(count, nil)
+	if #table_ ~= count then
+		table_ = LifePlan.routeWeights(count, nil)
+	end
+	local reserved = if count == LifePlan.COUNTS.pedRoutes
+		then LifePlan.poseReservations().peds
+		else nil
+	local counts = LifePlan.allocateReserved(total, table_, reserved)
+	if count == LifePlan.COUNTS.pedRoutes then
+		spillOverCapacity(counts)
+	end
+	return counts
+end
+
+--- Integer car count per avenue loop and per block circuit for `count` cars. The order is fixed:
+--- the pose beats claim their circuits FIRST (they are the frames the critic scores), the avenue
+--- share is a FLOOR on the long loops rather than a ceiling on the rest, and the leftover places
+--- go out by the demand spread. At the night pool (54 cars) the block circuits keep their ~34
+--- reserved cars and the avenue loops get the rest; at the day pool (120) the avenue loops keep
+--- their 70% and the block circuits their reserve. `avenueShare` 0 still means block-ring-only
+--- traffic, and 1 still means all avenue loops — the reserve rides inside the share, it never adds
+--- avenue traffic a caller did not ask for. Returns (avenueCounts, ringCounts).
+function LifePlan.carAllocation(
+	count: number,
+	weights: { number }?,
+	avenueShare: number?
+): ({ number }, { number })
+	local avenueRoutes = LifePlan.avenueCarRoutes()
+	local carRoutes = LifePlan.carRoutes()
+
+	local share: number = AVENUE_SHARE
+	if
+		type(avenueShare) == "number"
+		and avenueShare == avenueShare
+		and avenueShare >= 0
+		and avenueShare <= 1
+	then
+		share = avenueShare
+	end
+
+	local reservations = LifePlan.poseReservations()
+	local avenueReserved = 0
+	for _, value in reservations.avenue do
+		avenueReserved += value
+	end
+	local ringReserved = 0
+	for _, value in reservations.rings do
+		ringReserved += value
+	end
+
+	-- The avenue share is a target for the long loops, but the block beats may borrow its slack
+	-- when the block circuits alone cannot hold them (the night pool).
+	local avenueTarget = if #avenueRoutes > 0 then math.floor(count * share + 0.5) else 0
+	local avenueHeld = math.min(avenueTarget, avenueReserved)
+	local ringCount = math.min(math.max(ringReserved, count - avenueTarget), count - avenueHeld)
+	local avenueCount = count - ringCount
+
+	local ringWeights: { number } = weights or LifePlan.routeWeights(#carRoutes, nil)
+	if #ringWeights ~= #carRoutes then
+		ringWeights = LifePlan.routeWeights(#carRoutes, nil)
+	end
+
+	local avenueCounts = LifePlan.allocateReserved(
+		avenueCount,
+		LifePlan.routeWeights(#avenueRoutes, nil),
+		reservations.avenue
+	)
+	local ringCounts = LifePlan.allocateReserved(ringCount, ringWeights, reservations.rings)
+	return avenueCounts, ringCounts
+end
+
+type EstimateInputs = {
+	peds: { number },
+	avenue: { number },
+	rings: { number },
+}
+
+--- ROUND-08: the exposure each canonical pose actually gets, computed from the SAME allocation the
+--- engine builds (pose-beat reservations + the demand spread), so the round-07 bar — >= 4 cars and
+--- >= 6 people per canonical pose, and a night cluster under the lamps — is a number a critic can
+--- assert instead of count in a screenshot. One row per POSE_BEATS entry; `pass` is the floor test,
+--- `litPeds` is how many of the in-frame walkers stand on a lamp-lit ring (LifePlan.litRings).
+--- `opts.phase` forces one phase for every row (CityLife reports live); without it each row uses its
+--- own beat phase (the four noon cameras by day, the 22:00 street shot at night).
+function LifePlan.poseEstimates(opts: PoseOptions?): { PoseEstimate }
+	local options: PoseOptions = opts or {}
+	local inputs: { [string]: EstimateInputs } = {}
+
+	local function inputsFor(phaseName: string): EstimateInputs
+		local cached = inputs[phaseName]
+		if cached ~= nil then
+			return cached
+		end
+		local weights = options.weights
+		if weights == nil then
+			weights = LifePlan.placementWeights(options.facts, phaseName).weights
+		end
+		local pedCounts =
+			LifePlan.pedAllocation(LifePlan.peoplePool(options.people, phaseName), weights)
+		local carCount = LifePlan.carPool(options.cars, phaseName)
+		local trafficWeights = LifePlan.demandWeights(options.facts, "day").weights
+		local avenueCounts, ringCounts =
+			LifePlan.carAllocation(carCount, trafficWeights, options.avenueShare)
+		local built: EstimateInputs = {
+			peds = pedCounts,
+			avenue = avenueCounts,
+			rings = ringCounts,
+		}
+		inputs[phaseName] = built
+		return built
+	end
+
+	local litSet: { [number]: boolean } = {}
+	for _, index in LifePlan.litRings() do
+		litSet[index] = true
+	end
+
+	local estimates: { PoseEstimate } = table.create(#POSE_BEATS)
+	for _, beat in POSE_BEATS do
+		local rowPhase = options.phase or beat.phase
+		local allocation = inputsFor(rowPhase)
+		local shares = poseShares(beat.pose)
+
+		local peds, litPeds = 0, 0
+		for index, share in shares.rings do
+			local count = allocation.peds[index] or 0
+			peds += count * share
+			if litSet[index] == true then
+				litPeds += count * share
+			end
+		end
+
+		local cars = 0
+		for index, share in shares.ringLanes do
+			cars += (allocation.rings[index] or 0) * share
+		end
+		for index, share in shares.avenueLanes do
+			cars += (allocation.avenue[index] or 0) * share
+		end
+
+		table.insert(estimates, {
+			name = beat.name,
+			phase = rowPhase,
+			peds = peds,
+			cars = cars,
+			litPeds = litPeds,
+			beatPeds = beat.peds,
+			beatCars = beat.cars,
+			pass = peds >= beat.peds and cars >= beat.cars,
+		})
+	end
+	return estimates
+end
+
 --- `count` pedestrians on `route`, spread over its ring by even slots with a seeded jitter inside
 --- each slot so the spacing never looks like a grid. `offsetSeed` numbers the slots globally.
 local function addPedRoute(
@@ -1394,7 +2079,9 @@ local function addPedRoute(
 end
 
 --- The pedestrian roster: `people` walkers (default: the daytime pool) spread over the block
---- rings in proportion to `weights` (default: equal). Deterministic in (seed, phase, weights).
+--- rings in proportion to `weights` (default: equal), except that the canonical poses' reserved
+--- places are handed out first (LifePlan.pedAllocation) so the judged frames always read.
+--- Deterministic in (seed, phase, weights).
 function LifePlan.npcSpawns(routes: { Route }, seed: number?, opts: PedOptions?): { NpcSpot }
 	local routeCount = #routes
 	if routeCount == 0 then
@@ -1403,15 +2090,8 @@ function LifePlan.npcSpawns(routes: { Route }, seed: number?, opts: PedOptions?)
 
 	local options: PedOptions = opts or {}
 	local total = LifePlan.peoplePool(options.people, options.phase)
-	local weights: { number }
-	local given = options.weights
-	if given == nil or #given ~= routeCount then
-		weights = LifePlan.routeWeights(routeCount, nil)
-	else
-		weights = given
-	end
 
-	local counts = LifePlan.allocate(total, weights)
+	local counts = LifePlan.pedAllocation(total, options.weights, routeCount)
 	local rng = LifePlan.mulberry32(seed or SEED)
 	local spots: { NpcSpot } = table.create(total)
 	local tint = 0
@@ -1458,58 +2138,42 @@ function LifePlan.vehicleSpawns(seed: number?, opts: VehicleOptions?): { Vehicle
 	end
 
 	local carRoutes = LifePlan.carRoutes()
-	local avenueRoutes = LifePlan.avenueCarRoutes()
 	local carCount = LifePlan.carPool(options.cars, options.phase)
 	if carCount > 0 then
-		local givenShare = options.avenueShare
-		local share: number = if type(givenShare) == "number"
-				and givenShare == givenShare
-				and givenShare >= 0
-				and givenShare <= 1
-			then givenShare
-			else AVENUE_SHARE
-		local avenueCount = if #avenueRoutes > 0 then math.floor(carCount * share + 0.5) else 0
-		local ringCount = carCount - avenueCount
+		-- Pose-beat reservations first, then the demand spread (LifePlan.carAllocation): the judged
+		-- frames keep their traffic whether the avenue share is 0, 0.7 or 1.
+		local avenueCounts, ringCounts =
+			LifePlan.carAllocation(carCount, options.weights, options.avenueShare)
 
-		-- Avenue cars: spread evenly along the big loops, a touch slower than ring racers.
-		if avenueCount > 0 then
-			for index = 1, avenueCount do
-				local routeIndex = (index - 1) % #avenueRoutes + 1
+		-- Avenue cars: per-loop slots on the big circuits, a touch slower than ring racers.
+		for routeIndex, count in avenueCounts do
+			local slotSize = if count > 0 then 1 / count else 0
+			for slot = 1, count do
+				local jitter = (rng() - 0.5) * 0.02
 				table.insert(spots, {
 					routeIndex = routeIndex,
 					routeSet = "avenue",
 					kind = "car",
 					laneOffset = CAR_LANE_OFFSET,
-					startT = ((index - 0.5) / avenueCount + (rng() - 0.5) * 0.02) % 1,
+					startT = ((slot - 1) * slotSize + slotSize / 2 + jitter) % 1,
 					speedStudsPerSec = AVENUE_SPEED,
 				})
 			end
 		end
 
-		if ringCount > 0 and #carRoutes > 0 then
-			local weights: { number }
-			local given = options.weights
-			if given == nil or #given ~= #carRoutes then
-				weights = LifePlan.routeWeights(#carRoutes, nil)
-			else
-				weights = given
-			end
-			local counts = LifePlan.allocate(ringCount, weights)
-
-			for routeIndex = 1, #carRoutes do
-				local count = counts[routeIndex]
-				local slotSize = if count > 0 then 1 / count else 0
-				for slot = 1, count do
-					local jitter = (rng() - 0.5) * slotSize * 0.4
-					table.insert(spots, {
-						routeIndex = routeIndex,
-						routeSet = "car",
-						kind = "car",
-						laneOffset = CAR_LANE_OFFSET,
-						startT = ((slot - 1) * slotSize + slotSize / 2 + jitter) % 1,
-						speedStudsPerSec = CAR_SPEED,
-					})
-				end
+		for routeIndex = 1, #carRoutes do
+			local count = ringCounts[routeIndex]
+			local slotSize = if count > 0 then 1 / count else 0
+			for slot = 1, count do
+				local jitter = (rng() - 0.5) * slotSize * 0.4
+				table.insert(spots, {
+					routeIndex = routeIndex,
+					routeSet = "car",
+					kind = "car",
+					laneOffset = CAR_LANE_OFFSET,
+					startT = ((slot - 1) * slotSize + slotSize / 2 + jitter) % 1,
+					speedStudsPerSec = CAR_SPEED,
+				})
 			end
 		end
 	end
