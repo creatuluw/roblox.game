@@ -567,7 +567,7 @@ return function(t, m)
 	t:test("round-05: every advertised QA command has a registered handler", function()
 		local names = QACommandSet.names()
 		-- 26 through round-05 + the six round-06 commands (Map.counts, Map.open, Manage.open,
-		-- Offline.rejoin, Campaign.drive, Upgrade.drive).
+		-- Offline.rejoin, Campaign.drive, Upgrade.drive) + round-07's Camera.spec.
 		assert(#names == 33, `the surface advertises {#names} commands, expected 33`)
 
 		-- The engine shell registers one handler per canonical name, so a full registry covers all.
@@ -1156,5 +1156,99 @@ return function(t, m)
 			assert(#spec.aliases == 0, `{name} has no legacy alias`)
 			assert(#spec.summary > 0 and #spec.example > 0, `{name} needs help text`)
 		end
+	end)
+
+	-- ── round-07: Camera.spec — the deterministic-capture contract ─────────────────────────────
+	-- ROUND-07 CRITIC: captures were framed by hand, so every session compared different pixels. The
+	-- capture contract is one named pose -> one Scriptable CFrame -> a viewport/cframe print. The
+	-- POSE LIST is the contract between this module (validated server-side) and init.client.luau's
+	-- relay branch (the pose table), so this spec pins the list, the argument rules and the handler
+	-- coverage — a rename on either side fails here instead of warning "without a known pose" in a
+	-- playtest while the critic waits for a camera move that never happens.
+	t:test(
+		"round-07: Camera.spec carries the five capture poses and refuses everything else",
+		function()
+			local spec = QACommandSet.get("Camera.spec")
+			assert(spec ~= nil, "Camera.spec must exist")
+			assert(#spec.summary > 0 and #spec.example > 0, "Camera.spec needs help text")
+			assert(#spec.aliases == 0, "Camera.spec has no legacy alias")
+			assert(#spec.args == 1, `Camera.spec takes one argument, has {#spec.args}`)
+			assert(spec.args[1].name == "pose", `the argument is {spec.args[1].name}`)
+			assert(spec.args[1].kind == "cameraPose", `the argument kind is {spec.args[1].kind}`)
+			assert(spec.args[1].optional == false, "the pose is required")
+			assert(#spec.args[1].aliases == 0, "the pose has no legacy name")
+
+			-- Exactly these five names, no more, no fewer: init.client.luau's pose table matches this
+			-- list name for name.
+			assert(
+				#QACommandSet.CAMERA_POSES == 5,
+				`five capture poses, got {#QACommandSet.CAMERA_POSES}`
+			)
+			local expected =
+				{ aerial = true, street = true, plaza = true, golden = true, night = true }
+			for _, pose in QACommandSet.CAMERA_POSES do
+				assert(expected[pose] == true, `unexpected capture pose "{pose}"`)
+				assert(
+					QACommandSet.parseArgs(spec, { pose = pose }) ~= nil,
+					`pose "{pose}" must parse`
+				)
+			end
+
+			-- Junk is refused by the parser, before the server dispatches anything to a client.
+			for _, junk in
+				{ "Aerial", "AERIAL", "aerial ", " aerial", "top", "orbit", "", 7, true, {} }
+			do
+				assert(
+					QACommandSet.parseArgs(spec, { pose = junk }) == nil,
+					`pose {tostring(junk)} must be refused`
+				)
+			end
+			assert(QACommandSet.parseArgs(spec, {}) == nil, "a missing pose is refused")
+			local parsed = QACommandSet.parseArgs(spec, { pose = "night" })
+			assert(parsed ~= nil and parsed.pose == "night", "a legal pose survives parsing")
+		end
+	)
+
+	t:test("round-07: Camera.spec is listed by help and covered by the handler contract", function()
+		local help = QACommandSet.help(nil)
+		assert(
+			string.find(help, "  Camera.spec ", 1, true) ~= nil,
+			"Camera.spec must be listed by help"
+		)
+		local detail = QACommandSet.help("Camera.spec")
+		assert(
+			string.find(detail, "pose", 1, true) ~= nil,
+			"the detail documents the pose argument"
+		)
+		assert(string.find(detail, "aerial", 1, true) ~= nil, "the detail names the poses")
+		assert(
+			string.find(detail, "example: Camera.spec", 1, true) ~= nil,
+			"the detail carries the invocation example"
+		)
+
+		-- The full registry covers the whole surface including Camera.spec (33 since round-07).
+		local names = QACommandSet.names()
+		local coverage = QACommandSet.handlerCoverage(names)
+		assert(coverage.total == 33, `the surface advertises {coverage.total} commands`)
+		assert(coverage.covered == 33, `covered {coverage.covered} of {coverage.total}`)
+		assert(
+			#coverage.missing == 0 and #coverage.unknown == 0,
+			"the round-07 surface is fully covered"
+		)
+
+		-- THE round-04 bug, still caught on the new command: a registry that forgets Camera.spec is
+		-- named by the contract instead of answering "has no handler" in a playtest.
+		local forgot: { string } = {}
+		for _, name in names do
+			if name ~= "Camera.spec" then
+				table.insert(forgot, name)
+			end
+		end
+		local broken = QACommandSet.handlerCoverage(forgot)
+		assert(
+			#broken.missing == 1 and broken.missing[1] == "Camera.spec",
+			"a forgotten Camera.spec must be the one missing handler"
+		)
+		assert(broken.covered == broken.total - 1, `covered {broken.covered}`)
 	end)
 end

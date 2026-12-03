@@ -301,6 +301,27 @@ function Theme.cardSize(viewport: Viewport?, maxWidth: number, maxHeight: number
 	}
 end
 
+--- ROUND-07: whether a card of `cardWidth` x `cardHeight` px fits the viewport it was measured
+--- against — the ONE capture assertion both panels print (`fits=true/false` on every open, the
+--- round-07 critic's "capture contract is not deterministic" answer: the log now carries the
+--- verdict, not just the geometry). Pure, so tests/mobile_layout.spec.luau pins the true/false
+--- cases headlessly and ManagePanel/SettingsPanel can never drift apart on what "fits" means.
+---
+--- An unmeasured viewport (nil, or 0 px on the first frame) is `false` ON PURPOSE: a capture aid
+--- that cannot see the screen must never claim the card fits it (normaliseViewport's 1280x720
+--- desktop default is for layout, not for an assertion).
+function Theme.cardFits(cardWidth: number, cardHeight: number, viewport: Viewport?): boolean
+	if viewport == nil then
+		return false
+	end
+	local width = viewport.width
+	local height = viewport.height
+	if width == nil or height == nil or width <= 0 or height <= 0 then
+		return false
+	end
+	return cardWidth <= width and cardHeight <= height
+end
+
 --- The HUD strip and the right-hand button column for one viewport: every value is a pure function of
 --- the viewport and the tokens above, so a spec can assert a 390x844 phone and a 1366x728 desktop
 --- without an engine.

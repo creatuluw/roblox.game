@@ -7,6 +7,9 @@
 --   * FIT: every strip and every card stays inside the screen it was measured against — including the
 --     390x844 phone §13 names and a 844x390 landscape phone that used to hang the map card off the
 --     bottom edge (a 560 px UISizeConstraint floor beat a 0.9 scale factor).
+--   * ROUND-07: the capture-ready fits assertion — Theme.cardFits is the ONE rule the manage and
+--     settings panels' capture lines print (fits=true/false), pinned true for every card the panels
+--     draw on all four viewports and false for overflow and unmeasured viewports.
 -- The module is loaded from disk (the same trick tests/life_view.spec.luau uses) because
 -- src/client is not in the runner's module map; its load-time code is engine-free, which is what
 -- makes the arithmetic testable at all.
@@ -126,6 +129,87 @@ return function(t, m)
 		)
 		assert(landscapeCard.height >= 280, "landscape card must stay usable")
 	end)
+
+	-- ── ROUND-07: the capture-ready fits assertion ──────────────────────────────────────────────
+	-- The round-07 critic's "capture contract is not deterministic" finding: ManagePanel and
+	-- SettingsPanel now print `fits=true/false` on every open, and the verdict is ONE pure rule
+	-- (Theme.cardFits) so the two capture lines can never disagree about what "fits" means. These
+	-- specs pin the rule itself: every card the panels actually draw fits the viewport it was
+	-- measured on (true), and overflow / unmeasured viewports are a verdict of false, never a guess.
+	t:test(
+		"round-07 capture assertion: every panel card Theme.cardSize draws fits its viewport",
+		function()
+			-- The desktop maxima the three cards build with: ManagePanel (560x780), SettingsPanel
+			-- (520x720), CityMap (660x820). The DRAWN card is cardSize(viewport, ...) — whatever that
+			-- returns must fit, on all four viewports, or a capture line would print fits=false.
+			local maxima = {
+				{ name = "manage card (560x780)", width = 560, height = 780 },
+				{ name = "settings card (520x720)", width = 520, height = 720 },
+				{ name = "map card (660x820)", width = 660, height = 820 },
+			}
+			for _, limit in maxima do
+				for _, entry in ALL do
+					local card = Theme.cardSize(entry.viewport, limit.width, limit.height)
+					assert(
+						Theme.cardFits(card.width, card.height, entry.viewport) == true,
+						`{entry.name}: the drawn {limit.name} {card.width}x{card.height} px must fit`
+					)
+				end
+			end
+		end
+	)
+
+	t:test(
+		"round-07 capture assertion: cardFits answers false for overflow and unmeasured viewports",
+		function()
+			-- The exact boundary: exactly the viewport is a PASS, one px over in either axis is a REJECT
+			-- (a clip the capture line must name, not hide).
+			assert(
+				Theme.cardFits(1366, 728, DESKTOP) == true,
+				"a card exactly the viewport size fits"
+			)
+			assert(Theme.cardFits(1367, 728, DESKTOP) == false, "one px wider must not fit")
+			assert(Theme.cardFits(1366, 729, DESKTOP) == false, "one px taller must not fit")
+
+			-- Fractional AbsoluteSize (Studio viewports are rarely whole pixels) is judged as-is:
+			-- rounding the viewport UP would claim a fit the screen cannot honour.
+			local fractional = { width = 1631.5, height = 1042 }
+			assert(
+				Theme.cardFits(1631.5, 1042, fractional) == true,
+				"a fractional exact fit passes"
+			)
+			assert(
+				Theme.cardFits(1632, 1042, fractional) == false,
+				"rounded up past a fractional viewport fails"
+			)
+
+			-- The §13 phone: the clamped drawn card fits, the desktop maximum does NOT — which is
+			-- exactly why cardSize clamps before drawing.
+			local phoneCard = Theme.cardSize(PHONE, 560, 780)
+			assert(
+				Theme.cardFits(phoneCard.width, phoneCard.height, PHONE) == true,
+				"the drawn phone card fits"
+			)
+			assert(
+				Theme.cardFits(560, 780, PHONE) == false,
+				"the desktop maximum cannot fit a 390 px phone"
+			)
+			assert(Theme.cardFits(100000, 100, PHONE) == false, "an absurd width cannot fit")
+			assert(Theme.cardFits(100, 100000, PHONE) == false, "an absurd height cannot fit")
+			assert(
+				Theme.cardFits(845, 100, LANDSCAPE_PHONE) == false,
+				"one px past a landscape phone fails"
+			)
+
+			-- An unmeasured viewport never claims a fit: a capture aid that cannot see the screen
+			-- must report fits=false, not silently compare against a default.
+			assert(Theme.cardFits(100, 100, nil) == false, "nil viewport = no claim")
+			assert(
+				Theme.cardFits(100, 100, { width = 0, height = 0 }) == false,
+				"a 0x0 viewport = no claim"
+			)
+		end
+	)
 
 	t:test("Theme.hudLayout: cash chip, clock chip and streak column never overlap", function()
 		for _, entry in ALL do

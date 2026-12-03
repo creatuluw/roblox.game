@@ -1069,7 +1069,11 @@ function ManagePanel.build(deps: Deps): PanelApi
 			local position = card.AbsolutePosition
 			local cam = workspace.CurrentCamera
 			local vp = cam and cam.ViewportSize
-			local fits = vp ~= nil and size.X <= vp.X and size.Y <= vp.Y
+			-- ROUND-07: the fits verdict is the ONE shared rule (Theme.cardFits), so the manage and
+			-- settings capture lines can never disagree about what "fits" means. An unmeasured
+			-- viewport prints fits=false — a capture aid never claims what it cannot see.
+			local viewportNow = if vp ~= nil then { width = vp.X, height = vp.Y } else nil
+			local fits = Theme.cardFits(size.X, size.Y, viewportNow)
 			local factor = string.format("%+.0f%%", (record.priceMult - 1) * 100)
 			print(
 				`[manage] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px at `

@@ -916,7 +916,10 @@ function SettingsPanel.build(deps: Deps): PanelApi
 			local size = card.AbsoluteSize
 			local cam = workspace.CurrentCamera
 			local vp = cam and cam.ViewportSize
-			local fits = vp ~= nil and size.X <= vp.X and size.Y <= vp.Y
+			-- ROUND-07: the fits verdict is the ONE shared rule (Theme.cardFits), same as the manage
+			-- panel's capture line. An unmeasured viewport prints fits=false on purpose.
+			local viewportNow = if vp ~= nil then { width = vp.X, height = vp.Y } else nil
+			local fits = Theme.cardFits(size.X, size.Y, viewportNow)
 			print(
 				`[settings] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px, `
 					.. `fits={tostring(fits)} (viewport {vp and math.floor(vp.X) or 0}x{vp and math.floor(
