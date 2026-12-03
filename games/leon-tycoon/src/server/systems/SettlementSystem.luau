@@ -56,6 +56,14 @@
 -- and told nobody, so the chip showed whatever the client had guessed.
 -- The client binds both that remote and the CitySync `streaks` map; this module only sends.
 --
+-- LTY-28 settlement toast: a live 06:00 pass now also fires `SettlementToast` to every affected
+-- online owner — the juice card the client draws (`{day, net, lines, cash, juice}`). It is not a
+-- second digest: the join summary stays `SettlementDigest` (§11), and the toast exists because a
+-- player standing in the city at 06:00 has no join to hang the summary on. `lines` are the SAME
+-- persisted ledger lines the digest renders (SettlementLogic.digestFor over the owner's sources),
+-- so the card can never quote a number the ledger does not contain, and `juice` is the §5 master
+-- toggle (default true) the client layer obeys.
+--
 -- Not here yet (M2): MemoryStore/cross-server single-authority settlement.
 --
 -- Permit chain (R4/ADR-006): a settlement writes each business's `streak` / `decliningDays`
@@ -78,6 +86,8 @@ local SettlementLogic = require(Game:WaitForChild("SettlementLogic"))
 -- ROUND-06: the `streaks` half of the digest payload, built by the same pure view-model function the
 -- client reads it with (ManageViewModel.streakEntryForRecord), so the wire and the chip cannot drift.
 local ManageViewModel = require(Game:WaitForChild("ManageViewModel"))
+-- LTY-28: the §5 master juice toggle read (default true) that rides on the toast payload.
+local JuicePlan = require(Game:WaitForChild("JuicePlan"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -214,12 +224,18 @@ local settledFor: { [number]: { [number]: boolean } } = {}
 local settling: { [string]: boolean } = {}
 local staticCache: MarketStatic? = nil
 local digestRemote: RemoteEvent? = nil
+-- LTY-28: the settlement toast (see the header). Fired next to `SettlementDigest`.
+local toastRemote: RemoteEvent? = nil
 local inited = false
 
 --- ROUND-06 forward declaration: the settlement pass below pushes a fresh digest to each affected
 --- owner, and `deliverDigest` is defined further down (it needs buildDigest, which needs the
 --- profile readers). Declared here so the pass can call it without moving either function.
 local deliverDigest: (player: Player, data: ProfileData) -> SettlementLogic.Digest
+
+--- LTY-28 forward declaration: the toast payload is built from the same digest sources the §11
+--- summary uses, and both live further down (they need the profile readers).
+local toastForOwner: (player: Player, data: ProfileData, day: number) -> ()
 
 --- Seconds added to os.time() by Studio QA (QACommands.state.timeOffset); 0 when absent.
 local function qaTimeOffset(): number
@@ -850,6 +866,8 @@ local function runSettlement(
 			local ownerData = DataSystem.get(owner)
 			if ownerData ~= nil then
 				deliverDigest(owner, ownerData)
+				-- LTY-28: the juice card for the day that just landed (same ledger lines).
+				toastForOwner(owner, ownerData, day)
 			end
 		end
 	end
@@ -1078,6 +1096,30 @@ function deliverDigest(player: Player, data: ProfileData): SettlementLogic.Diges
 	return digest
 end
 
+--- LTY-28: the settlement toast for one owner and one just-settled day. Built through
+--- `SettlementLogic.digestFor` so the card, the §11 digest and the Manage panel read ONE set of
+--- numbers; `juice` carries §5's master toggle (absence is default-on, see JuicePlan).
+function toastForOwner(player: Player, data: ProfileData, day: number): ()
+	local event = toastRemote
+	if event == nil then
+		return
+	end
+	local digest = SettlementLogic.digestFor({ day }, digestSources(data))
+	local settled = digest.days[1]
+	if settled == nil then
+		-- Nothing of this player's was settled that day (a late joiner): no card, no invented numbers.
+		return
+	end
+	event:FireClient(player, {
+		day = day,
+		net = settled.net,
+		profitable = settled.profitable,
+		lines = settled.lines,
+		cash = data.cash,
+		juice = JuicePlan.juiceEnabled(data.settings),
+	})
+end
+
 --- The join catch-up (LTY-16 / ADR-002): replay every day this player missed through the SAME
 --- `runSettlement` path a live 06:00 settlement uses. Deterministic, chunked one day per heartbeat,
 --- and bounded twice: `CATCH_UP_MAX_DAYS` days at most, and `CATCH_UP_WALL_SECONDS` of wall clock
@@ -1189,6 +1231,7 @@ local function init(): ()
 	CityStore.init()
 
 	digestRemote = Net.remote("SettlementDigest")
+	toastRemote = Net.remote("SettlementToast")
 
 	task.spawn(loop)
 

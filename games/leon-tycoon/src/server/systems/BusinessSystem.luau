@@ -52,6 +52,18 @@
 --   * every connection is wrapped in `Net.guard`, so a payload that still makes a handler throw is
 --     ONE deduped warning instead of a stack trace per call (no console error spam, AC1).
 --
+-- LTY-28 juice (SalePop): the economy writes money ONCE a day in SettlementSystem, so the live
+-- "cash pop" a player sees during open hours is a cosmetic feed, not a second revenue path. This
+-- system schedules it: every `JuicePlan.Tokens.saleTickSeconds` it asks JuicePlan.salePlan for each
+-- online player's open businesses and fires ONE batched `SalePop` per player
+-- (`{ juice, pops = { { slabId, amount } } }`, at most `popsPerTickMax` per tick). The amount is a
+-- real basket at the shop's own price (suggestedPrice x priceMult x charm); the rate is a capped
+-- display sample of its trade. Nothing here reads or writes cash — see JuicePlan's header for the
+-- honesty rules (a shop whose last settled day took $0 shows no pops at all).
+-- The profile's master toggle (§5 settings.juice, default true) is mirrored onto the player
+-- attribute "juice" on join, which is how the client layer knows to stay quiet without a settings
+-- remote (init.client.luau SYNC GAP 5).
+--
 -- Building visuals (models/props on placement) belong to BuildingsSystem (LTY-23): after a
 -- record is registered this system asks it to draw the model, wrapped in pcall so a cosmetic
 -- failure never blocks gameplay. The decorative filler building the slab shipped with
@@ -67,6 +79,10 @@ local Catalog = require(Game:WaitForChild("Catalog"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local BusinessLogic = require(Game:WaitForChild("BusinessLogic"))
 local MarketLogic = require(Game:WaitForChild("MarketLogic"))
+-- LTY-28: the pure juice plan (sale amounts/rates, the master toggle read).
+local JuicePlan = require(Game:WaitForChild("JuicePlan"))
+-- LTY-28: the sale tick needs the trading phase, which is the same clock the settlement grid uses.
+local ClockLogic = require(Game:WaitForChild("ClockLogic"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -193,6 +209,16 @@ local campaignRequest: RemoteEvent? = nil
 local campaignReply: RemoteEvent? = nil
 local upgradeRequest: RemoteEvent? = nil
 local upgradeReply: RemoteEvent? = nil
+
+-- LTY-28: the sale-pop feed (see the module header). One RemoteEvent, one scheduled instant per
+-- (player, business), no cash.
+local salePop: RemoteEvent? = nil
+local saleLoopStarted = false
+-- [userId] -> [slabId] -> os.clock() the next pop for that business is due
+local nextPopAt: { [number]: { [string]: number } } = {}
+-- A shop that is not trading (closed window, no settlement history) is re-planned this rarely: the
+-- phase changes on the hour, so 5 s is instant gameplay-wise and 0.2 reads/s per idle shop.
+local CLOSED_RECHECK_SECONDS = 5
 
 --- The caller's own record for a slab, or nil. Ownership is decided by the profile, never by the
 --- client: a forged slab id simply finds no record.
@@ -795,6 +821,9 @@ end
 --- (§5); the city index only mirrors them so settlement can see the whole city in one pass. The
 --- slab's filler is cleared here too, so a rejoin does not draw a building inside its filler.
 local function restoreBusinesses(player: Player, data: ProfileData): ()
+	-- LTY-28: mirror §5 `settings.juice` (default true) onto the player, so the client juice layer has
+	-- a live, server-authoritative master toggle without a settings remote (SYNC GAP 5).
+	player:SetAttribute("juice", JuicePlan.juiceEnabled(data.settings))
 	-- A save that bought slots without storing the streaks (QA `Permits.set`, or a migration) is
 	-- healed before anything reads the chain, so the HUD never shows a bought slot as pending.
 	healPermitChain(data)
@@ -809,6 +838,121 @@ local function restoreBusinesses(player: Player, data: ProfileData): ()
 			end
 		end
 	end
+end
+
+-- ── LTY-28: the sale-pop feed ────────────────────────────────────────────────────────────────
+
+--- Last settled day's takings for one business (nil before its first settlement). The pop rate is
+--- derived from this, so a shop that trades well pops faster and a shop that does not, pops slowly —
+--- both read straight out of the ledger the settlement wrote, never out of a guess.
+local function lastRevenueOf(record: BusinessRecord): number?
+	local ledger = record.ledger
+	local entry = ledger[#ledger]
+	if entry == nil then
+		return nil
+	end
+	return entry.revenue
+end
+
+--- One pop's unit price: the shop's own market price right now (§3 suggested x record priceMult x
+--- the spot's charm), the same three factors SettlementLogic prices the day with.
+local function unitPriceOf(record: BusinessRecord, archetype: Catalog.Archetype): number
+	local mult = record.priceMult
+	if type(mult) ~= "number" or mult ~= mult then
+		mult = 1
+	end
+	local charm = BusinessLogic.economicsOf(record).charm
+	return archetype.suggestedPrice * mult * charm
+end
+
+--- One sale tick: every online player's due pops, batched into ONE remote call per player.
+local function saleTick(): ()
+	local now = nowSeconds()
+	local phase = ClockLogic.phaseAt(now)
+	local clock = os.clock()
+	local event = salePop
+	for _, player in Players:GetPlayers() do
+		if event == nil then
+			return
+		end
+		local data = DataSystem.get(player)
+		if data == nil or #data.businesses == 0 then
+			continue
+		end
+		local schedule = nextPopAt[player.UserId]
+		if schedule == nil then
+			schedule = {}
+			nextPopAt[player.UserId] = schedule
+		end
+		local pops: { { slabId: string, amount: number } } = {}
+		for _, record in data.businesses do
+			if #pops >= JuicePlan.Tokens.popsPerTickMax then
+				break
+			end
+			local archetype = Catalog.get(record.archetype)
+			if archetype == nil then
+				continue
+			end
+			local due = schedule[record.slabId]
+			if due ~= nil and clock < due then
+				continue
+			end
+			local plan = JuicePlan.salePlan({
+				unitPrice = unitPriceOf(record, archetype),
+				stockCap = archetype.stockCap,
+				lastRevenue = lastRevenueOf(record),
+				window = archetype.window,
+				phase = phase,
+			})
+			if plan == nil then
+				-- Closed, unpriceable, or a shop that sold nothing: nothing to show. Re-plan on a slow
+				-- backoff instead of every tick, so a closed street costs a fraction of a Catalog read.
+				schedule[record.slabId] = clock + CLOSED_RECHECK_SECONDS
+				continue
+			end
+			if due == nil then
+				-- First sight: stagger by the slab id, so a street of shops never pops in lockstep and
+				-- the same city always pops the same way (JuicePlan.stagger is pure).
+				local offset = 0.25 + 0.75 * JuicePlan.stagger(record.slabId)
+				schedule[record.slabId] = clock + plan.intervalSeconds * offset
+				continue
+			end
+			table.insert(pops, { slabId = record.slabId, amount = plan.amount })
+			schedule[record.slabId] = clock + plan.intervalSeconds
+		end
+		if #pops > 0 then
+			event:FireClient(player, { juice = JuicePlan.juiceEnabled(data.settings), pops = pops })
+		end
+	end
+end
+
+--- Start the sale tick once. 2 Hz on the plan's own token (a pop is at most one per business per
+--- tick, which is what keeps the feed inside the <= 2/s per business budget).
+local function startSaleTick(): ()
+	if saleLoopStarted then
+		return
+	end
+	saleLoopStarted = true
+	task.spawn(function()
+		while true do
+			task.wait(JuicePlan.Tokens.saleTickSeconds)
+			if #Players:GetPlayers() == 0 then
+				-- Nobody to show anything to: drop the schedules and idle for the price of one call.
+				table.clear(nextPopAt)
+				continue
+			end
+			-- xpcall with a capturing handler (the Net.guard pattern): the tick returns nothing, so
+			-- this is the shape that keeps both the boolean and the message typed.
+			local failure: string? = nil
+			local ok = xpcall(saleTick, function(reason: unknown): ()
+				failure = tostring(reason)
+			end)
+			if not ok then
+				-- One line per failure and the loop keeps running: this is decoration, never gameplay.
+				warn(`[BusinessSystem] sale pop tick failed: {tostring(failure)}`)
+			end
+		end
+	end)
 end
 
 --- Wire the remotes and the join re-index. Idempotent.
@@ -828,6 +972,8 @@ local function init(): ()
 	campaignReply = Net.remote("CampaignStartReply")
 	upgradeRequest = Net.remote("UpgradeBuyRequest")
 	upgradeReply = Net.remote("UpgradeBuyReply")
+	-- LTY-28: the cosmetic sale-pop feed (server -> client, batched, see saleTick above).
+	salePop = Net.remote("SalePop")
 
 	local place = placeRequest
 	if place ~= nil then
@@ -864,10 +1010,15 @@ local function init(): ()
 	for _, player in Players:GetPlayers() do
 		onPlayerAdded(player)
 	end
+	-- A leaver's pop schedule is dead weight (and a userId leak in a 100-player city).
+	Players.PlayerRemoving:Connect(function(player: Player)
+		nextPopAt[player.UserId] = nil
+	end)
+	startSaleTick()
 
 	print(
 		"[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest"
-			.. " / CampaignStartRequest / UpgradeBuyRequest)"
+			.. " / CampaignStartRequest / UpgradeBuyRequest / SalePop)"
 	)
 end
 

@@ -106,6 +106,8 @@ export type StartDeps = {
 export type Handle = {
 	cache: Cache,
 	stats: () -> Stats,
+	--- LTY-30: narrow/widen what this consumer draws (0 = everything). PerfGuard calls this.
+	setRange: (studs: number) -> (),
 	destroy: () -> (),
 }
 
@@ -272,6 +274,34 @@ function LifeView.consume(
 	return LifeView.decode(cache, plan, payload, clock)
 end
 
+--- ── PERF: VIEW RANGE (LTY-30) ────────────────────────────────────────────────────────────────
+--- PerfGuard's first degradation step narrows what this layer draws. The predicate is pure (XZ
+--- distance, no Instances) so `tests/life_view.spec.luau` can assert the boundary without an engine:
+--- `range <= 0` means "no filter" (the default, which is what keeps every existing behaviour intact).
+function LifeView.withinRange(
+	x: number,
+	z: number,
+	originX: number,
+	originZ: number,
+	range: number
+): boolean
+	if range <= 0 then
+		return true
+	end
+	local dx = x - originX
+	local dz = z - originZ
+	return dx * dx + dz * dz <= range * range
+end
+
+--- Normalise a requested range: nil/0/negative -> 0 (unfiltered), anything else clamped to a sane
+--- band (40 studs is about one street; 4,000 is the whole city, i.e. still "unfiltered").
+function LifeView.clampRange(studs: number?): number
+	if studs == nil or studs ~= studs or studs <= 0 then
+		return 0
+	end
+	return math.clamp(studs, 40, 4000)
+end
+
 --- A copy of the cache, safe to read (or hand to QA) without touching the live counters.
 function LifeView.stats(cache: Cache): Stats
 	return {
@@ -318,6 +348,32 @@ end
 --- remote twice (two consumers would decode every batch twice for no gain).
 local active: Handle? = nil
 
+--- The requested CityLife view range in studs (0 = draw everything). Module-level so PerfGuard can
+--- narrow the layer BEFORE the consumer has connected (a boot on a slow phone), and so a consumer
+--- that starts later inherits the range instead of resetting it.
+local requestedRange = 0
+
+--- PerfGuard's hook: `LifeView.setViewRange(260)` narrows the layer to 260 studs around the camera,
+--- `LifeView.setViewRange(nil)` / `(0)` gives the whole city back. Returns the range actually in
+--- force (normalised), so a caller can print what happened without a second getter.
+function LifeView.setViewRange(studs: number?): number
+	local range = LifeView.clampRange(studs)
+	if range == requestedRange then
+		-- No change: a boot at "everything on" must not sweep the world or print a range line.
+		return range
+	end
+	requestedRange = range
+	local handle = active
+	if handle ~= nil then
+		handle.setRange(range)
+	end
+	return range
+end
+
+function LifeView.viewRange(): number
+	return requestedRange
+end
+
 --- Connect to CityLife and keep a live stats cache. This is the ONLY OnClientEvent consumer for
 --- that remote: connecting it is what stops the client queue from overflowing (see the header).
 function LifeView.start(deps: StartDeps): Handle
@@ -342,6 +398,13 @@ function LifeView.start(deps: StartDeps): Handle
 	local hideConnection: RBXScriptConnection? = nil
 	local stepConnection: RBXScriptConnection? = nil
 	local announced = false
+
+	-- LTY-30: this consumer's view range (0 = the whole city, which stays the default) and the parts
+	-- the range sweep has hidden on THIS client only.
+	local rangeStuds = requestedRange
+	local culled: { [BasePart]: boolean } = {}
+	local rangeConnection: RBXScriptConnection? = nil
+	local rangeAccumulator = 0
 
 	--- The life layer the server builds: Workspace.City.Life, or Workspace.Life pre-WorldGen.
 	local function serverLifeFolder(): Instance?
@@ -396,6 +459,89 @@ function LifeView.start(deps: StartDeps): Handle
 			end
 		end
 		table.clear(hidden)
+	end
+
+	--- The camera's ground position: the reference point for the range filter. No camera (a headless
+	--- or very early client) means the origin is (0,0), which only widens what stays visible.
+	local function cameraOrigin(): (number, number)
+		local camera = workspace.CurrentCamera
+		if camera == nil then
+			return 0, 0
+		end
+		local position = camera.CFrame.Position
+		return position.X, position.Z
+	end
+
+	--- Give every part the sweep hid back (range opened up, or the consumer is shutting down).
+	local function releaseCull(): ()
+		for part in culled do
+			if part.Parent ~= nil then
+				part.LocalTransparencyModifier = 0
+			end
+		end
+		table.clear(culled)
+	end
+
+	--- One sweep over the server's own life layer: hide the actors beyond `rangeStuds` and give the
+	--- ones that came back into range their pixels back. LocalTransparencyModifier is CLIENT-ONLY, so
+	--- this is a pure render-side cut — the server's pedestrians keep walking, nobody else sees a
+	--- change, and setting the range back to 0 restores every part exactly.
+	local function cullServerModels(): number
+		local life = serverLifeFolder()
+		if life == nil then
+			return 0
+		end
+		local originX, originZ = cameraOrigin()
+		local hiddenCount = 0
+		for _, descendant in life:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				local part = descendant :: BasePart
+				local position = part.Position
+				if LifeView.withinRange(position.X, position.Z, originX, originZ, rangeStuds) then
+					if culled[part] == true then
+						culled[part] = nil
+						part.LocalTransparencyModifier = 0
+					end
+				elseif part.Transparency < 1 then
+					culled[part] = true
+					hiddenCount += 1
+					part.LocalTransparencyModifier = 1
+				end
+			end
+		end
+		return hiddenCount
+	end
+
+	--- Apply the current range: proxies are shown/hidden by the batch path, so only the server-rendered
+	--- actors need a sweep here (and only while the server owns the visuals).
+	local function applyRange(): number
+		if rangeStuds <= 0 then
+			releaseCull()
+			return 0
+		end
+		if cache.serverVisuals then
+			return cullServerModels()
+		end
+		return 0
+	end
+
+	--- 1 Hz is enough: citizens move ~5 studs/s, so a 260-stud window is a second-granular boundary, and
+	--- a per-frame sweep over the whole life layer would cost more than it saves.
+	local function ensureRangeLoop(): ()
+		if rangeConnection ~= nil then
+			return
+		end
+		rangeConnection = runService.Heartbeat:Connect(function(delta: number): ()
+			if rangeStuds <= 0 then
+				return
+			end
+			rangeAccumulator += delta
+			if rangeAccumulator < 1 then
+				return
+			end
+			rangeAccumulator = 0
+			applyRange()
+		end)
 	end
 
 	local function releaseProxies(): ()
@@ -469,11 +615,21 @@ function LifeView.start(deps: StartDeps): Handle
 
 	local function updateTargets(batch: Batch): ()
 		local geometry = deps.plan.GEOMETRY
+		local originX, originZ = cameraOrigin()
 		for _, entry in batch.entries do
-			if proxies[entry.id] ~= nil then
-				local y = proxyY(entry.kind, geometry)
-				targets[entry.id] = CFrame.new(entry.x, y, entry.z)
-					* CFrame.Angles(0, entry.facing * FACING_RADIANS, 0)
+			local part = proxies[entry.id]
+			if part ~= nil then
+				-- LTY-30: the same range, applied to the client's own proxies. An out-of-range proxy is
+				-- made transparent (never destroyed — it comes straight back when it walks into range).
+				local visible = LifeView.withinRange(entry.x, entry.z, originX, originZ, rangeStuds)
+				if part.Transparency ~= (if visible then 0 else 1) then
+					part.Transparency = if visible then 0 else 1
+				end
+				if visible then
+					local y = proxyY(entry.kind, geometry)
+					targets[entry.id] = CFrame.new(entry.x, y, entry.z)
+						* CFrame.Angles(0, entry.facing * FACING_RADIANS, 0)
+				end
 			end
 		end
 	end
@@ -526,8 +682,40 @@ function LifeView.start(deps: StartDeps): Handle
 	handle.stats = function(): Stats
 		return LifeView.stats(cache)
 	end
+	--- LTY-30: PerfGuard's hook. Applies immediately (so the next frame is already cheaper) and keeps
+	--- sweeping at 1 Hz afterwards, because the camera moves.
+	handle.setRange = function(studs: number): ()
+		rangeStuds = LifeView.clampRange(studs)
+		rangeAccumulator = 1
+		local hiddenCount = applyRange()
+		for _, part in proxies do
+			if part ~= nil and rangeStuds <= 0 then
+				part.Transparency = 0
+			end
+		end
+		if rangeStuds > 0 then
+			ensureRangeLoop()
+		end
+		print(
+			`[LifeView] view range {if rangeStuds <= 0 then "off" else `{rangeStuds} studs`}`
+				.. ` ({hiddenCount} server actors culled)`
+		)
+	end
+	-- Inherit a range that was requested before this consumer connected (a boot on a slow phone);
+	-- with the default 0 there is nothing to apply and nothing to print.
+	if requestedRange > 0 then
+		handle.setRange(requestedRange)
+	end
+
 	handle.destroy = function(): ()
 		connection:Disconnect()
+		if rangeConnection ~= nil then
+			rangeConnection:Disconnect()
+			rangeConnection = nil
+		end
+		if rangeStuds > 0 then
+			releaseCull()
+		end
 		releaseProxies()
 		showServerModels()
 		if active == handle then

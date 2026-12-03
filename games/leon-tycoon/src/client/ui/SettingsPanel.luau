@@ -30,6 +30,11 @@
 -- VIEW ONLY: this panel never mutates game state and never talks to the server by itself. It writes
 -- SoundGroup.Volume (a local mix property) and forwards the value through onApply.
 --
+-- STYLE / COSMETICS (LTY-29): the bottom section is a single "Cosmetics" row that opens the Cosmetics
+-- screen (src/client/ui/CosmeticsPanel.luau, GAME_SPEC §10). This panel BUILDS that screen itself and
+-- closes itself when the row is tapped, so the entry works with no bootstrap change: a cosmetics panel
+-- is a MODE of the settings screen, not a second HUD button competing for the right-hand strip.
+--
 -- Mobile-first (§8 accessibility): 94% x 90% card (clamped 300x360 .. 520x720), every button and
 -- slider hit area >= Theme.Touch (56 px), no text below Theme.Text.min (18 px), closed by one tap on
 -- the scrim, the 56 px X, Escape or gamepad B. The entry point is its own 56 px HUD button in the
@@ -40,6 +45,9 @@ local SoundService = game:GetService("SoundService")
 local UserInputService = game:GetService("UserInputService")
 
 local Theme = require(script.Parent.Theme)
+-- LTY-29: the Cosmetics screen (see STYLE / COSMETICS above). Static require: it is a sibling
+-- ModuleScript, so Rojo guarantees it exists and the types resolve without a dynamic require.
+local CosmeticsPanel = require(script.Parent.CosmeticsPanel)
 
 local colours = Theme.palette()
 local text = Theme.Text
@@ -63,10 +71,10 @@ local ROW_H = LABEL_H + space.xs + TAP
 local BAR_H = 22
 local THUMB_SIZE = 28
 
--- The HUD entry button: under CityMap's minimap (which ends at y = 272 + 118 = 390) in the right
--- strip, clear of Hud's clock chip (100..200) and CityMap's Map button (208..264).
-local ENTRY_TOP = 398
-local ENTRY_W = 152
+-- LTY-30: the HUD entry button no longer hard-codes its slot. `Theme.hudLayout` owns the right-hand
+-- column (Hud's clock chip -> CityMap's Map button + minimap -> this entry), so the three cannot
+-- drift apart, the button sits inside the device safe area, and on a landscape phone — where the
+-- minimap is dropped — it moves BESIDE the Map button instead of off the bottom of the screen.
 
 -- Mirrors AudioSystem.NAMES / VOLUMES / nesting (server module, not requireable from a client).
 local MIX: { string } = { "Master", "Music", "SFX", "UI" }
@@ -105,6 +113,8 @@ export type PanelApi = {
 	isOpen: () -> boolean,
 	-- Re-read the live group volumes and repaint (call when a settings payload arrives).
 	refresh: () -> (),
+	-- LTY-29: the cosmetics screen built beside this one (its own scrim, opened by the STYLE row).
+	cosmetics: CosmeticsPanel.PanelApi,
 	getVolume: (name: string) -> number,
 	setVolume: (name: string, value: number) -> number,
 	-- "Master 0.90, Music 0.55, SFX 0.80, UI 0.70" — the one-line evidence a playtest can print.
@@ -344,6 +354,11 @@ local SettingsPanel = {}
 --- Build the (hidden) panel plus its HUD entry button into `deps.parent`.
 function SettingsPanel.build(deps: Deps): PanelApi
 	local api = {} :: PanelApi
+	local viewport = Theme.viewportSize()
+	local layout = Theme.hudLayout(viewport)
+	-- LTY-29: build the cosmetics screen FIRST (it starts its own remote listener and the balloon
+	-- follower immediately), so a player who never opens Settings still wears an owned balloon.
+	local cosmetics = CosmeticsPanel.build({ parent = deps.parent })
 	local rows: { [string]: SliderRow } = {}
 	local dragging: string? = nil
 	-- Volume a drag started from, so the release commits ONE settings change (and one log line).
@@ -361,8 +376,14 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	entry.AutoButtonColor = true
 	entry.Selectable = true
 	entry.AnchorPoint = Vector2.new(1, 0)
-	entry.Position = UDim2.new(1, -space.lg, 0, ENTRY_TOP)
-	entry.Size = UDim2.fromOffset(ENTRY_W, TAP)
+	entry.Position = UDim2.new(1, -layout.entryFromRight, 0, layout.entryTop)
+	entry.Size = UDim2.fromOffset(layout.entryWidth, TAP)
+	-- The label scales inside its (viewport-sized) button and never drops under the 18 px floor.
+	entry.TextScaled = true
+	local entryTextLimit = Instance.new("UITextSizeConstraint")
+	entryTextLimit.MinTextSize = text.min
+	entryTextLimit.MaxTextSize = text.chip
+	entryTextLimit.Parent = entry
 	-- 7 = the same strip level as Hud's manage button and CityMap's Map button (Hud root is 5).
 	entry.ZIndex = 7
 	entry.Parent = deps.parent
@@ -387,7 +408,11 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	card.BorderSizePixel = 0
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromScale(0.94, 0.9)
+	-- LTY-30: explicit pixels from Theme.cardSize (94% x 90%, capped for a desktop and for this
+	-- viewport). The MinSize floor is clamped to the computed card so it can never re-inflate the
+	-- card off a short screen.
+	local cardSize = Theme.cardSize(viewport, 520, 720)
+	card.Size = UDim2.fromOffset(cardSize.width, cardSize.height)
 	card.ZIndex = 31
 	card.Parent = scrim
 	round(card, radius.panel)
@@ -395,7 +420,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 
 	local sizeLimit = Instance.new("UISizeConstraint")
 	sizeLimit.MaxSize = Vector2.new(520, 720)
-	sizeLimit.MinSize = Vector2.new(300, 360)
+	sizeLimit.MinSize = Vector2.new(math.min(300, cardSize.width), math.min(360, cardSize.height))
 	sizeLimit.Parent = card
 
 	local header = Instance.new("Frame")
@@ -644,6 +669,27 @@ function SettingsPanel.build(deps: Deps): PanelApi
 		resetCameraButton = button
 	end
 
+	-- ── STYLE (LTY-29: the cosmetics entry) ─────────────────────────────────────────────────
+	-- A SECTION with one 56 px row: the catalog itself lives on the Cosmetics screen (seven items
+	-- across two skin families, rooftop, plates, fences, follower and the neon editor); settings only
+	-- owns the door to it.
+	local styleSection = makeSection(body, "StyleSection", 3, "STYLE")
+
+	local cosmeticsRow = makeButton(styleSection, "Cosmetics", "Cosmetics", colours.brass, 1, TAP)
+	cosmeticsRow.FontFace = FONT_STRONG
+
+	local cosmeticsDetail = makeLabel(
+		styleSection,
+		"CosmeticsDetail",
+		"Skin families, rooftop props, name plates, fences, your balloon.",
+		text.chip,
+		colours.slate,
+		2,
+		40
+	)
+	cosmeticsDetail.TextWrapped = true
+	cosmeticsDetail.TextYAlignment = Enum.TextYAlignment.Top
+
 	-- ── Paint ───────────────────────────────────────────────────────────────────────────────
 	local function paintRow(name: string): ()
 		local row = rows[name]
@@ -829,6 +875,10 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	end)
 	closeButton.Activated:Connect(closePanel)
 	scrim.Activated:Connect(closePanel)
+	cosmeticsRow.Activated:Connect(function()
+		closePanel()
+		cosmetics.open()
+	end)
 
 	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 		if processed or not scrim.Visible then
@@ -902,6 +952,7 @@ function SettingsPanel.build(deps: Deps): PanelApi
 
 	api.button = entry
 	api.frame = scrim
+	api.cosmetics = cosmetics
 
 	paintAll()
 

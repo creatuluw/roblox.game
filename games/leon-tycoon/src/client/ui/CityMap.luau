@@ -80,13 +80,18 @@ local DETAIL_H = 176
 local LEGEND_H = 160
 local GAP = 8
 local PAD = 12
+-- LTY-30: the key collapses to its 56 px title row when the card is too short to give the BOARD a
+-- readable height. A phone in landscape (390 px tall) used to get a 560 px card whose key ate the
+-- last 160 px of it; the collapsed key gives those pixels back to the board and one tap restores it.
+local LEGEND_TOGGLE_H = 56
+-- How much board the key may not steal: 8 blocks of ~38 px cells need ~240 px to stay legible.
+local MIN_BOARD_H = 240
+-- Right edge of the key's title row: the "SHOW KEY"/"HIDE KEY" word (colour is never the only cue).
+local KEY_CHEVRON_W = 88
 
--- HUD strip on the right: the clock chip owns y 100..200 (Hud), so the Map button starts below it.
-local MAP_BUTTON_TOP = 208
-local MAP_BUTTON_W = 76
-local MINIMAP_TOP = MAP_BUTTON_TOP + TAP + GAP
-local MINIMAP_W = 152
-local MINIMAP_H = 118
+-- The right-hand HUD strip (Map button + minimap) used to be three hard-coded constants here
+-- (208 / 264 / 272) that SettingsPanel duplicated as 398. They now come from Theme.hudLayout for the
+-- live viewport, so Hud's clock chip, this Map button and the Settings entry cannot drift apart.
 
 local CARD_MIN_W = 340
 local CARD_MIN_H = 560
@@ -308,7 +313,6 @@ local function buildTile(
 	tap.BackgroundTransparency = 1
 	tap.BorderSizePixel = 0
 	tap.AutoButtonColor = false
-	tap.Selectable = true
 	tap.Position = UDim2.fromScale(x - hitW * HIT_INSET, y - hitH * HIT_INSET)
 	tap.Size = UDim2.fromScale(hitW, hitH)
 	tap.ZIndex = zIndex
@@ -516,6 +520,20 @@ local CityMap = {}
 
 --- Build the minimap, the "Map" button and the (hidden) full-screen map into `deps.parent`.
 function CityMap.build(deps: Deps): MapApi
+	-- LTY-30: the screen's measurements for THIS viewport (§13: 390x844 phone .. desktop).
+	local viewport = Theme.viewportSize()
+	local layout = Theme.hudLayout(viewport)
+	local cardSize = Theme.cardSize(viewport, CARD_MAX_W, CARD_MAX_H)
+	-- Board height left after the header, the detail card and the key: too small = start collapsed.
+	local boardRoom = cardSize.height - (HEADER_H + DETAIL_H + LEGEND_H + GAP + PAD * 2)
+	-- …and on a genuinely short card (a landscape phone: ~312 px of card) even the COLLAPSED key plus
+	-- the detail card leave the board nothing. In that case the board wins and the detail card is
+	-- dropped: a map you can see and tap beats a price panel with no map under it. Tap still selects
+	-- (the header repaints), and the key's toggle row and the tiles remain exactly as touch-sized.
+	local collapsedRoom = cardSize.height - (HEADER_H + DETAIL_H + LEGEND_TOGGLE_H + GAP + PAD * 2)
+	local detailShown = collapsedRoom >= MIN_BOARD_H
+	local detailHeight = if detailShown then DETAIL_H else 0
+
 	local function readLocalUserId(): number?
 		local override = deps.getLocalUserId
 		if override ~= nil then
@@ -595,8 +613,11 @@ function CityMap.build(deps: Deps): MapApi
 
 	local minimap = panel(deps.parent, "CityMinimap", colours.cream, 6)
 	minimap.AnchorPoint = Vector2.new(1, 0)
-	minimap.Position = UDim2.new(1, -space.lg, 0, MINIMAP_TOP)
-	minimap.Size = UDim2.fromOffset(MINIMAP_W, MINIMAP_H)
+	minimap.Position = UDim2.new(1, -layout.insets.right, 0, layout.minimapTop)
+	minimap.Size = UDim2.fromOffset(layout.minimapWidth, layout.minimapHeight)
+	-- LTY-30: a landscape phone has no room for the always-on minimap above the tracker button, so
+	-- the 56 px Map button becomes the whole map entry (Theme.hudLayout decides, not this file).
+	minimap.Visible = layout.showMinimap
 	outline(minimap, colours.slate, 2)
 	pad(minimap, 5)
 
@@ -633,10 +654,10 @@ function CityMap.build(deps: Deps): MapApi
 	end
 
 	-- "Map" button: under the clock chip (56 px target, §8).
-	local mapButton = button(deps.parent, "MapButton", "Map", colours.cream, MAP_BUTTON_W)
+	local mapButton = button(deps.parent, "MapButton", "Map", colours.cream, layout.mapButtonWidth)
 	mapButton.AnchorPoint = Vector2.new(1, 0)
-	mapButton.Position = UDim2.new(1, -space.lg, 0, MAP_BUTTON_TOP)
-	mapButton.Size = UDim2.fromOffset(MAP_BUTTON_W, TAP)
+	mapButton.Position = UDim2.new(1, -layout.insets.right, 0, layout.mapButtonTop)
+	mapButton.Size = UDim2.fromOffset(layout.mapButtonWidth, TAP)
 	mapButton.ZIndex = 7
 	outline(mapButton, colours.slate, 2)
 
@@ -658,10 +679,14 @@ function CityMap.build(deps: Deps): MapApi
 	card.Active = true
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromScale(0.94, 0.9)
+	-- Explicit pixels from Theme.cardSize: 94% x 90% of the screen, capped for a desktop, and never
+	-- taller than the viewport (a UISizeConstraint MinSize would re-inflate a 0.9 scale factor and
+	-- push the card off a landscape phone, which is exactly what round-06's 560 px floor did).
+	card.Size = UDim2.fromOffset(cardSize.width, cardSize.height)
 	outline(card, colours.slate, 2)
 	local cardLimit = Instance.new("UISizeConstraint")
-	cardLimit.MinSize = Vector2.new(CARD_MIN_W, CARD_MIN_H)
+	cardLimit.MinSize =
+		Vector2.new(math.min(CARD_MIN_W, cardSize.width), math.min(CARD_MIN_H, cardSize.height))
 	cardLimit.MaxSize = Vector2.new(CARD_MAX_W, CARD_MAX_H)
 	cardLimit.Parent = card
 
@@ -696,7 +721,7 @@ function CityMap.build(deps: Deps): MapApi
 	local mapSlot = panel(card, "MapBody", colours.cream, 23)
 	mapSlot.BackgroundTransparency = 1
 	mapSlot.Position = UDim2.fromOffset(0, HEADER_H)
-	mapSlot.Size = UDim2.new(1, 0, 1, -(HEADER_H + DETAIL_H + LEGEND_H + GAP + PAD * 2))
+	mapSlot.Size = UDim2.new(1, 0, 1, -(HEADER_H + detailHeight + LEGEND_H + GAP + PAD * 2))
 
 	local mapPadding = Instance.new("UIPadding")
 	mapPadding.PaddingTop = UDim.new(0, GAP)
@@ -766,7 +791,13 @@ function CityMap.build(deps: Deps): MapApi
 
 	local tiles: { [string]: Tile } = {}
 	for _, model in MapViewModel.blocks(CityLogic, readState()) do
-		tiles[model.id] = buildTile(mapArea, model.id, model.row, model.col, 25)
+		local tile = buildTile(mapArea, model.id, model.row, model.col, 25)
+		-- LTY-30 (§8 touch audit): on a phone the grid cells are ~48 px hit boxes — eight blocks across
+		-- 390 px is physics, not a bug — so they are tap surfaces but NOT selectable controls. The 56 px
+		-- SELECTABLE path on a phone is the detail card's Prev/Next pair (and on a desktop the cells are
+		-- 100+ px, so they stay keyboard/gamepad selectable there).
+		tile.tap.Selectable = not layout.phone
+		tiles[model.id] = tile
 	end
 
 	-- ── Detail card ──────────────────────────────────────────────────────────────────────
@@ -774,7 +805,8 @@ function CityMap.build(deps: Deps): MapApi
 	local detail = panel(card, "BlockDetail", colours.cream, 24)
 	detail.AnchorPoint = Vector2.new(0, 1)
 	detail.Position = UDim2.new(0, PAD, 1, -(PAD + LEGEND_H + GAP))
-	detail.Size = UDim2.new(1, -PAD * 2, 0, DETAIL_H)
+	detail.Size = UDim2.new(1, -PAD * 2, 0, detailHeight)
+	detail.Visible = detailShown
 	detail.BackgroundColor3 = colours.cream:Lerp(colours.slate, 0.08)
 	outline(detail, colours.slate, 1)
 
@@ -850,17 +882,38 @@ function CityMap.build(deps: Deps): MapApi
 	legend.BackgroundColor3 = colours.cream:Lerp(colours.slate, 0.08)
 	outline(legend, colours.slate, 1)
 
-	local keyTitle = label(legend, "KeyTitle", "KEY", text.chip, colours.ink)
-	keyTitle.FontFace = FONT_HEADING
-	keyTitle.Position = UDim2.fromOffset(space.md, 2)
-	keyTitle.Size = UDim2.fromOffset(40, KEY_TITLE_H - 2)
+	-- LTY-30: the key's title row IS a 56 px button (§8) that collapses/expands the key. It is
+	-- transparent and sits above the first two rows on purpose: tapping anywhere on the key header
+	-- hides the key, which is the same single-tap contract every other control on this screen keeps.
+	local keyToggle = button(legend, "KeyToggle", "", colours.cream, 0)
+	keyToggle.BackgroundTransparency = 1
+	keyToggle.AutoButtonColor = false
+	keyToggle.Size = UDim2.new(1, 0, 0, LEGEND_TOGGLE_H)
+	keyToggle.ZIndex = 28
 
-	local keyCaption = label(legend, "Caption", "", text.chip, colours.slate)
+	local keyTitle = label(keyToggle, "KeyTitle", "KEY", text.chip, colours.ink)
+	keyTitle.FontFace = FONT_HEADING
+	keyTitle.Position = UDim2.fromOffset(space.md, 0)
+	keyTitle.Size = UDim2.fromOffset(40, LEGEND_TOGGLE_H - 2)
+	keyTitle.ZIndex = 29
+	keyTitle.TextYAlignment = Enum.TextYAlignment.Center
+
+	local keyCaption = label(keyToggle, "Caption", "", text.chip, colours.slate)
 	keyCaption.FontFace = FONT_NUMBER
-	keyCaption.Position = UDim2.fromOffset(space.md + 40, 2)
-	keyCaption.Size = UDim2.new(1, -(space.md * 2 + 40), 0, KEY_TITLE_H - 2)
+	keyCaption.Position = UDim2.fromOffset(space.md + 40, 0)
+	keyCaption.Size = UDim2.new(1, -(space.md * 2 + 40 + KEY_CHEVRON_W), 0, LEGEND_TOGGLE_H - 2)
 	keyCaption.TextXAlignment = Enum.TextXAlignment.Right
 	keyCaption.TextTruncate = Enum.TextTruncate.AtEnd
+	keyCaption.ZIndex = 29
+
+	-- "HIDE KEY" / "SHOW KEY": the word is the cue, not the state of a colour (§8 accessibility).
+	local keyChevron = label(keyToggle, "Chevron", "HIDE KEY", text.chip, colours.brass)
+	keyChevron.FontFace = FONT_STRONG
+	keyChevron.AnchorPoint = Vector2.new(1, 0)
+	keyChevron.Position = UDim2.new(1, -space.md, 0, 0)
+	keyChevron.Size = UDim2.fromOffset(KEY_CHEVRON_W, LEGEND_TOGGLE_H - 2)
+	keyChevron.TextXAlignment = Enum.TextXAlignment.Right
+	keyChevron.ZIndex = 29
 
 	type KeyRow = { row: Frame, swatch: Frame, stroke: UIStroke, text: TextLabel, price: TextLabel }
 	local keyRows: { KeyRow } = {}
@@ -987,6 +1040,38 @@ function CityMap.build(deps: Deps): MapApi
 		ownerSwatches[index] = chip
 	end
 
+	-- ── LTY-30: the key's collapse state ─────────────────────────────────────────────────
+	-- Everything the key shows (the six district bands, the three tile states, the owner strip) keeps
+	-- its own absolute row layout inside `legend`; collapsing only hides the rows and gives their
+	-- pixels back to the board. `applyKeyState` is the single writer of the three heights involved
+	-- (the key, the board slot and the detail card's anchor), so they can never disagree.
+	local keyCollapsed = boardRoom < MIN_BOARD_H
+	local function applyKeyState(): ()
+		local keyHeight = if keyCollapsed then LEGEND_TOGGLE_H else LEGEND_H
+		legend.Size = UDim2.new(1, -PAD * 2, 0, keyHeight)
+		keyToggle.Size = UDim2.new(1, 0, 0, math.min(LEGEND_TOGGLE_H, keyHeight))
+		keyChevron.Text = if keyCollapsed then "SHOW KEY" else "HIDE KEY"
+		for _, keyRow in keyRows do
+			keyRow.row.Visible = not keyCollapsed
+		end
+		for _, sample in kindSamples do
+			sample.entry.Visible = not keyCollapsed
+		end
+		ownerRow.Visible = not keyCollapsed
+		detail.Position = UDim2.new(0, PAD, 1, -(PAD + keyHeight + GAP))
+		mapSlot.Size = UDim2.new(1, 0, 1, -(HEADER_H + detailHeight + keyHeight + GAP + PAD * 2))
+	end
+	applyKeyState()
+	keyToggle.Activated:Connect(function()
+		keyCollapsed = not keyCollapsed
+		applyKeyState()
+		print(
+			`[map] key {if keyCollapsed then "collapsed" else "expanded"} (card {math.floor(
+				cardSize.height
+			)} px)`
+		)
+	end)
+
 	-- ── Leaderboards section (LTY-20) ────────────────────────────────────────────────────
 	-- Read-only boards INSIDE this screen: the chip in the header swaps the map board for the two
 	-- leaderboards, which read the server's LeaderboardSync snapshot and nothing else (no invented
@@ -995,7 +1080,9 @@ function CityMap.build(deps: Deps): MapApi
 		parent = mapSlot,
 		chipParent = header,
 	})
-	boardsPanel.chip.Size = UDim2.fromOffset(BOARDS_CHIP_W, TAP - 8)
+	-- LTY-30: the Boards chip is a SELECTABLE control, so it carries the full 56 px touch target (§8).
+	-- It used to be 48 px tall, which the touch-target audit listed as undersized on every open.
+	boardsPanel.chip.Size = UDim2.fromOffset(BOARDS_CHIP_W, TAP)
 	boardsPanel.chip.AnchorPoint = Vector2.new(1, 0)
 	boardsPanel.chip.Position = UDim2.new(1, -(space.md + TAP + space.sm), 0, space.sm)
 	boardsPanel.chip.ZIndex = 30

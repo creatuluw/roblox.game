@@ -71,6 +71,10 @@ export type ThemeModule = {
 	Radius: { chip: number, card: number, panel: number, pill: number },
 	Space: { xs: number, sm: number, md: number, lg: number, xl: number },
 	Touch: number,
+	-- LTY-30 mobile pass: the pure viewport -> layout math lives in Theme (tests/mobile_layout.spec),
+	-- so the HUD owns no breakpoints of its own. `layout` is the slice this file reads.
+	hudLayout: (viewport: Viewport?) -> MobileLayout,
+	viewportSize: () -> Viewport,
 	-- Round-04 typography: BuilderSans for words, RobotoMono for every number (Theme.fonts).
 	fonts: {
 		FAMILIES: { sans: string, mono: string },
@@ -84,6 +88,53 @@ export type ThemeModule = {
 type FormatModule = {
 	compact: (value: number) -> string,
 }
+
+--- LTY-30: the slice of `Theme.hudLayout` the HUD strip uses (Theme returns a superset; the extra
+--- right-hand-button-column fields belong to CityMap/SettingsPanel). Declared here so a wrong field
+--- name is a type error instead of a silent nil at 390 px.
+export type Viewport = {
+	width: number,
+	height: number,
+}
+
+export type MobileLayout = {
+	phone: boolean,
+	short: boolean,
+	insets: { top: number, bottom: number, left: number, right: number },
+	cashTop: number,
+	cashWidth: number,
+	cashHeight: number,
+	rowTop: number,
+	clockWidth: number,
+	clockHeight: number,
+	streakWidth: number,
+	manageWidth: number,
+	manageHeight: number,
+	manageBottom: number,
+	advisorBottom: number,
+	advisorWidth: number,
+	-- The right-hand button column (CityMap's Map button + minimap, SettingsPanel's entry). The HUD
+	-- never reads these, but they are declared because this type MIRRORS Theme.Layout: the theme is
+	-- injected (never required) so its types cannot be imported, and luau-lsp checks that the two
+	-- definitions agree — an undeclared field here would be a type error at the call site instead.
+	mapButtonTop: number,
+	mapButtonWidth: number,
+	minimapTop: number,
+	minimapWidth: number,
+	minimapHeight: number,
+	showMinimap: boolean,
+	entryTop: number,
+	entryWidth: number,
+	entryFromRight: number,
+}
+
+--- One string per layout, so a rotation only repaints when the numbers actually moved.
+local function layoutSignature(layout: MobileLayout): string
+	return `{layout.insets.left}:{layout.insets.right}:{layout.cashTop}:{layout.cashWidth}`
+		.. `:{layout.cashHeight}:{layout.rowTop}:{layout.clockWidth}:{layout.clockHeight}`
+		.. `:{layout.streakWidth}:{layout.manageWidth}:{layout.manageHeight}`
+		.. `:{layout.manageBottom}:{layout.advisorBottom}:{layout.advisorWidth}`
+end
 
 --- What the clock chip needs to render, already decided (see Hud.clock).
 export type ClockFace = {
@@ -305,6 +356,8 @@ function Hud.build(deps: Deps): HudApi
 	local text = theme.Text
 	local space = theme.Space
 	local radius = theme.Radius
+	-- LTY-30: one pure layout for this viewport (§13's 390x844 phone, a desktop, or a rotation).
+	local layout = theme.hudLayout(theme.viewportSize())
 
 	local root = Instance.new("Frame")
 	root.Name = "Hud"
@@ -316,8 +369,7 @@ function Hud.build(deps: Deps): HudApi
 	-- Cash: top centre, the largest thing on screen after the 3D city itself.
 	local cashPanel = panel(root, "CashPanel", colours.cream)
 	cashPanel.AnchorPoint = Vector2.new(0.5, 0)
-	cashPanel.Position = UDim2.new(0.5, 0, 0, space.lg)
-	cashPanel.Size = UDim2.fromOffset(200, 80)
+	cashPanel.Size = UDim2.fromOffset(layout.cashWidth, layout.cashHeight)
 	cashPanel.ZIndex = 6
 	round(cashPanel, radius.panel)
 	outline(cashPanel, colours.brass, 2)
@@ -338,18 +390,25 @@ function Hud.build(deps: Deps): HudApi
 	)
 	cashLabel.Position = UDim2.fromOffset(0, 20)
 	cashLabel.Size = UDim2.new(1, 0, 1, -20)
+	-- LTY-30: the amount SCALES instead of clipping. A fixed 34 px face clipped "$1.25M" on a 390 px
+	-- phone once the panel narrowed, and a shrunk-to-fit label is the one thing §8 allows to move as
+	-- long as it never drops under `Theme.Text.min` (18 px) — the constraint is the floor, not a hint.
+	cashLabel.TextScaled = true
+	local cashTextLimit = Instance.new("UITextSizeConstraint")
+	cashTextLimit.Name = "TextLimit"
+	cashTextLimit.MinTextSize = text.min
+	cashTextLimit.MaxTextSize = text.title
+	cashTextLimit.Parent = cashLabel
 
 	-- Streak chips: left of the second row, one chip per business the SERVER has told us about.
 	local streakPanel = panel(root, "StreakPanel", colours.cream)
 	streakPanel.BackgroundTransparency = 1
 	streakPanel.AnchorPoint = Vector2.new(0, 0)
-	streakPanel.Position = UDim2.fromOffset(space.lg, 100)
 	-- ROUND-06: the chip carries a name AND a detail line now ("streak 2, last +$48"), so it wants
 	-- ~264 px on a desktop — but it shares this row with the 196 px clock chip, and a 390 px phone
 	-- leaves only ~158 px for it. The panel therefore takes exactly the room that is free and a
 	-- UISizeConstraint caps it at 264: the two panels can never overlap on any screen width, and the
 	-- detail line truncates instead (§8 mobile-first; a 220 px chip overlapped the clock even before).
-	streakPanel.Size = UDim2.new(1, -(196 + space.lg * 3), 0, 0)
 	local chipWidth = Instance.new("UISizeConstraint")
 	chipWidth.Name = "MaxWidth"
 	chipWidth.MaxSize = Vector2.new(264, 100000)
@@ -370,8 +429,6 @@ function Hud.build(deps: Deps): HudApi
 	-- without needing an icon glyph (bug 1).
 	local clockPanel = panel(root, "ClockPanel", colours.cream)
 	clockPanel.AnchorPoint = Vector2.new(1, 0)
-	clockPanel.Position = UDim2.new(1, -space.lg, 0, 100)
-	clockPanel.Size = UDim2.fromOffset(196, 100)
 	clockPanel.ZIndex = 6
 	round(clockPanel, radius.panel)
 	outline(clockPanel, colours.slate, 1)
@@ -403,6 +460,9 @@ function Hud.build(deps: Deps): HudApi
 	settlementCaption.Position = UDim2.fromOffset(space.lg, 26)
 	settlementCaption.Size = UDim2.new(1, -space.xl, 0, 22)
 	settlementCaption.TextXAlignment = Enum.TextXAlignment.Left
+	-- A narrower phone chip must TRUNCATE the caption, never wrap it into the countdown row.
+	settlementCaption.TextWrapped = false
+	settlementCaption.TextTruncate = Enum.TextTruncate.AtEnd
 
 	local clockLabel = label(
 		clockPanel,
@@ -415,9 +475,17 @@ function Hud.build(deps: Deps): HudApi
 	clockLabel.Position = UDim2.fromOffset(space.lg, 48)
 	clockLabel.Size = UDim2.new(1, -space.xl, 0, 30)
 	clockLabel.TextXAlignment = Enum.TextXAlignment.Left
-	-- One line, never wrapped or truncated: the whole bug was a clipped countdown.
+	-- One line, never wrapped or truncated: the whole bug was a clipped countdown. LTY-30: the chip
+	-- narrows with the viewport, so the countdown also SCALES between 18 px (the §8 floor) and 20 px
+	-- rather than overflowing the chip it was given.
 	clockLabel.TextWrapped = false
 	clockLabel.TextTruncate = Enum.TextTruncate.None
+	clockLabel.TextScaled = true
+	local clockTextLimit = Instance.new("UITextSizeConstraint")
+	clockTextLimit.Name = "TextLimit"
+	clockTextLimit.MinTextSize = text.min
+	clockTextLimit.MaxTextSize = text.body
+	clockTextLimit.Parent = clockLabel
 
 	-- Business tracker: bottom right, 64 px tall so it clears the 56 px touch minimum.
 	local manageButton = Instance.new("TextButton")
@@ -431,8 +499,15 @@ function Hud.build(deps: Deps): HudApi
 	manageButton.AutoButtonColor = true
 	manageButton.Selectable = true
 	manageButton.AnchorPoint = Vector2.new(1, 1)
-	manageButton.Position = UDim2.new(1, -space.lg, 1, -space.xl)
-	manageButton.Size = UDim2.fromOffset(200, 64)
+	manageButton.Size = UDim2.fromOffset(layout.manageWidth, layout.manageHeight)
+	-- LTY-30: the label scales inside the (now viewport-sized) button instead of clipping "My
+	-- Business" on a 148 px phone target — floored at the 18 px §8 minimum.
+	manageButton.TextScaled = true
+	local manageTextLimit = Instance.new("UITextSizeConstraint")
+	manageTextLimit.Name = "TextLimit"
+	manageTextLimit.MinTextSize = text.min
+	manageTextLimit.MaxTextSize = 22
+	manageTextLimit.Parent = manageButton
 	manageButton.ZIndex = 7
 	manageButton.Parent = root
 	round(manageButton, radius.panel)
@@ -441,8 +516,7 @@ function Hud.build(deps: Deps): HudApi
 	-- FTUE / advisor card: bottom centre, above the tracker button (§9: one line, no popups).
 	local advisorCard = panel(root, "AdvisorCard", colours.cream)
 	advisorCard.AnchorPoint = Vector2.new(0.5, 1)
-	advisorCard.Position = UDim2.new(0.5, 0, 1, -96)
-	advisorCard.Size = UDim2.fromOffset(320, 0)
+	advisorCard.Size = UDim2.fromOffset(layout.advisorWidth, 0)
 	advisorCard.AutomaticSize = Enum.AutomaticSize.Y
 	advisorCard.Visible = false
 	advisorCard.ZIndex = 8
@@ -504,6 +578,50 @@ function Hud.build(deps: Deps): HudApi
 	stackLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	stackLayout.Padding = UDim.new(0, 2)
 	stackLayout.Parent = advisorStack
+
+	-- ── LTY-30: one place that places every floating strip ────────────────────────────────────────
+	-- The HUD used to bake y = 12/96/100/208 into each frame at construction, which is why nothing
+	-- could react to a phone notch, a rotation or a 148 px manage button. `placeLayout` is now the
+	-- ONLY writer of these positions/sizes: it runs once for the boot viewport and again whenever the
+	-- root's AbsoluteSize changes (device rotation, window resize, Studio's device emulator switching
+	-- to 390x844 mid-session), so the strip is always inside the safe area it was measured against.
+	local currentLayout = layout
+	local function placeLayout(target: MobileLayout): ()
+		cashPanel.Position = UDim2.new(0.5, 0, 0, target.cashTop)
+		cashPanel.Size = UDim2.fromOffset(target.cashWidth, target.cashHeight)
+		streakPanel.Position = UDim2.fromOffset(target.insets.left, target.rowTop)
+		streakPanel.Size = UDim2.fromOffset(target.streakWidth, 0)
+		clockPanel.Position = UDim2.new(1, -target.insets.right, 0, target.rowTop)
+		clockPanel.Size = UDim2.fromOffset(target.clockWidth, target.clockHeight)
+		manageButton.Position = UDim2.new(1, -target.insets.right, 1, -target.manageBottom)
+		manageButton.Size = UDim2.fromOffset(target.manageWidth, target.manageHeight)
+		advisorCard.Position = UDim2.new(0.5, 0, 1, -target.advisorBottom)
+		advisorCard.Size = UDim2.fromOffset(target.advisorWidth, 0)
+	end
+	placeLayout(currentLayout)
+
+	local currentSignature = layoutSignature(currentLayout)
+	local relayoutConnection = root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		local size = root.AbsoluteSize
+		if size.X < 240 or size.Y < 240 then
+			return -- the first frame, before the ScreenGui has been laid out
+		end
+		local nextLayout = theme.hudLayout({ width = size.X, height = size.Y })
+		local nextSignature = layoutSignature(nextLayout)
+		if nextSignature == currentSignature then
+			return
+		end
+		currentSignature = nextSignature
+		currentLayout = nextLayout
+		placeLayout(nextLayout)
+		print(
+			`[hud] layout {math.floor(size.X)}x{math.floor(size.Y)} phone={tostring(
+				nextLayout.phone
+			)}`
+				.. ` short={tostring(nextLayout.short)} manage={nextLayout.manageWidth}x{nextLayout.manageHeight}`
+				.. ` clock={nextLayout.clockWidth}x{nextLayout.clockHeight}`
+		)
+	end)
 
 	local phaseColours: { [string]: Color3 } = {
 		brass = colours.brass,
@@ -645,6 +763,7 @@ function Hud.build(deps: Deps): HudApi
 
 	function api.destroy(): ()
 		advisorToken += 1
+		relayoutConnection:Disconnect()
 		root:Destroy()
 	end
 

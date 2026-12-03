@@ -286,7 +286,13 @@ function ManagePanel.build(deps: Deps): PanelApi
 	card.BorderSizePixel = 0
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.Position = UDim2.fromScale(0.5, 0.5)
-	card.Size = UDim2.fromScale(0.94, 0.9)
+	-- LTY-30: explicit pixels from Theme.cardSize — 94% x 90% of the screen, capped at 560x780 for a
+	-- desktop, and clamped so the card can never be taller than the viewport it is drawn on (the old
+	-- 360 px MinSize out-voted the 0.9 scale on a 390 px-tall landscape phone, so the ledger's last
+	-- row and the scroll bar both left the screen). The body is already a ScrollingFrame with
+	-- `AutomaticCanvasSize`, so a shorter card scrolls instead of clipping.
+	local cardSize = Theme.cardSize(Theme.viewportSize(), 560, 780)
+	card.Size = UDim2.fromOffset(cardSize.width, cardSize.height)
 	card.ZIndex = 21
 	card.Parent = scrim
 	round(card, radius.panel)
@@ -295,7 +301,7 @@ function ManagePanel.build(deps: Deps): PanelApi
 	-- Phone-first, but never a 1000 px card on a desktop monitor.
 	local sizeLimit = Instance.new("UISizeConstraint")
 	sizeLimit.MaxSize = Vector2.new(560, 780)
-	sizeLimit.MinSize = Vector2.new(300, 360)
+	sizeLimit.MinSize = Vector2.new(math.min(300, cardSize.width), math.min(360, cardSize.height))
 	sizeLimit.Parent = card
 
 	-- Header: business name, identity line, 56 px close.

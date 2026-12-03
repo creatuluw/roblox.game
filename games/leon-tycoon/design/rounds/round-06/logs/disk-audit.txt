@@ -1,0 +1,50 @@
+ROUND-06 DISK-SIDE PRE-AUDIT (before playtest; machine was lock-screened so no Studio verdicts yet)
+Verified by the critic directly from disk + own gate run, 2026-12-03 ~03:15 local.
+
+GATE (independently re-run by critic):
+  tools/check.cmd leon-tycoon -> tests: 481 passed, 0 failed, 20 files; GATE GREEN; EXIT=0.
+  Log: logs/gate-run.txt
+
+CLAIM vs DISK:
+1. Lighting rubric change: LightingSystem.luau:74 GOLDEN_TINT_STRENGTH = 0 with the user-decision
+   comment ("NO custom golden-hour grade; normal MT-style daylight"). VERIFIED ON DISK.
+2. Streak chips (B8): commit 7c22ad4 — ASCII glyphs "OK"/"X"/"-" (Hud.chipGlyph, theme glyph font
+   removed); CitySync + SettlementDigest carry `streaks` (slabId -> ManageViewModel.StreakEntry)
+   built by ManageViewModel.streakEntryForRecord; three-state chip (up/down/fresh). VERIFIED ON DISK.
+3. Horizon ring (A1): WorldGenPlan round-05/06 section — ridge radius 480-620, height 60-120
+   (AERIAL_RIDGE_HEIGHT_SPREAD=60), 40 masses over the 115..345 deg arc, frustum math recomputed for
+   the 1366x728 aspect (1.876, halfHFOV 52.72 deg); CanalBoat x3 (8 parts each, one per timber
+   pier), RailTrain 2-car consist (5 parts/car), BridgeLanding/BridgeQuay continuity pieces with
+   per-tag counts. VERIFIED ON DISK (pixel judgment still pending).
+4. Crosswalk bug (A4): CROSSWALK_COLOR = PALETTE.cream (WorldGenPlan:872); tint pass is tag-scoped
+   (`owner-carpet`/`kerb` only) and every RoadMarking part is re-applied to its §7 colour
+   (enforceRoadPaint). VERIFIED ON DISK.
+5. Life beats (A5): LifePlan ROUND-06 frames — judged street poses (business-row, old-town-lane)
+   get a dedicated `frames` ring; night base collapse now leaves ~30% of the crowd clustering under
+   lit windows (NIGHT_SPREAD); avenue deliberately excluded from the extra boost. VERIFIED ON DISK.
+6. QA drives: QACommandSet has 32 canonical commands incl. Map.counts / Manage.open /
+   Offline.rejoin / Campaign.drive / Upgrade.drive; QACommands.luau implements each with prints.
+   VERIFIED ON DISK. NOTE: live Studio boot still printed 26/26 -> the LIVE TREE WAS ROUND-05 at
+   last boot (see blocker below).
+7. Map/Manage truth: CitySystem round-06 — Map.counts compares registry vs the exact CitySync
+   payload the client received; streaks added to the CitySync contract. VERIFIED ON DISK.
+
+BLOCKER (why there is no verdict yet):
+- The workstation was lock-screened (Windows Spotlight, clock 03:11-03:14) during the attempt:
+  no GUI interaction possible, PrintWindow returned stale frames, BitBlt captured the lock screen,
+  CopyFromScreen failed (handle invalid), synthetic clicks land on the lock screen.
+- Rojo live-sync status: serve healthy on 127.0.0.1:34872 (rojo 7.7.1, project default.project.json,
+  cwd games/leon-tycoon); Studio plugin has reconnected (ESTABLISHED socket), but the DataModel is
+  STILL round-05: script_grep live shows LightingSystem GOLDEN_TINT_STRENGTH = 0.35 (disk = 0) and
+  finds NO "CanalBoat" anywhere (round-06-only symbol). Boot showed [QA] handler coverage 26/26
+  (round-05 count); disk canonical count is 32. The round-06 code has NOT been delivered to Studio
+  through the live sync; the plugin's initial-sync may be failing on foreign (non-Rojo-managed)
+  instances — its error output is only visible in the Rojo panel, which cannot be read while locked.
+
+WHAT IS NEEDED FROM THE USER:
+1. Unlock the workstation and leave it unlocked (Studio must stay visible, not minimized).
+2. In Studio: click the red Rojo toolbar button (left rail, under the ribbon) and press Connect to
+   the serve on port 34872; the Rojo panel will show any sync errors that the connection logs hide.
+3. Then restart the playtest (or tell me and I will restart it) — boot must print
+   "[QA] handler coverage 32/32"; I will re-probe GOLDEN_TINT_STRENGTH = 0 + CanalBoat before
+   trusting any capture.

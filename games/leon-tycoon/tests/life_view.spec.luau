@@ -385,4 +385,30 @@ return function(t, m)
 		assert(cache.decodeErrors == 1, `decode errors {cache.decodeErrors}`)
 		assert(cache.batches == 30, "a rejected batch advanced the tick counter")
 	end)
+
+	-- ── LTY-30: the perf range filter (PerfGuard's first degradation step) ────────────────────────
+	-- Pure: a 2D disc around the camera, where 0 means "no filter" so every existing behaviour (and
+	-- every test above) is unchanged unless somebody asks for a range.
+	t:test(
+		"LifeView.withinRange: 0 draws everything, otherwise a 2D disc around the origin",
+		function()
+			assert(LifeView.withinRange(9999, 9999, 0, 0, 0), "range 0 must draw the whole city")
+			assert(LifeView.withinRange(0, 0, 0, 0, 5), "the origin is always inside its own disc")
+			assert(LifeView.withinRange(3, 4, 0, 0, 5), "3-4-5 sits exactly on the boundary")
+			assert(not LifeView.withinRange(4, 4, 0, 0, 5), "5.7 studs is outside a 5 stud disc")
+			assert(not LifeView.withinRange(0, 0, 100, 100, 50), "the disc follows the camera")
+			assert(LifeView.withinRange(100, 100, 100, 100, 50), "an actor at the camera is inside")
+		end
+	)
+
+	t:test("LifeView.clampRange: nil/0/NaN mean everything, a real request is sane", function()
+		assert(LifeView.clampRange(nil) == 0, "no request = no filter")
+		assert(LifeView.clampRange(0) == 0, "0 = no filter")
+		assert(LifeView.clampRange(-25) == 0, "a negative range cannot hide the whole city")
+		assert(LifeView.clampRange(0 / 0) == 0, "NaN is not a range")
+		assert(LifeView.clampRange(10) == 40, "a sub-street range snaps up to one street")
+		assert(LifeView.clampRange(260) == 260, "a real range is taken as given")
+		assert(LifeView.clampRange(99999) == 4000, "an absurd range is capped at the whole city")
+		assert(LifeView.viewRange() == 0, "nothing is filtered until a caller asks for it")
+	end)
 end

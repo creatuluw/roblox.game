@@ -226,6 +226,13 @@ local hud = Hud.build({
 	end,
 })
 
+-- LTY-27 (§9 FTUE): the tutorial controller. ONE wiring line — it registers the FtueSync consumer
+-- itself, owns the HUD-edge arrow and the coach card (starter card / three levers / ledger), and
+-- speaks through the Hud card this file just built. A returning player's sync says "done" and it
+-- stays asleep, so nothing here changes the M2 return flow.
+local FtueController = require(script:WaitForChild("ftue"):WaitForChild("FtueController"))
+FtueController.start({ parent = screenGui, hud = hud })
+
 -- Adapter: only the catalog surface the panel needs (its Deps type is deliberately narrow).
 local catalogAdapter: ManagePanel.CatalogModule = {
 	get = Catalog.get,

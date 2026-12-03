@@ -34,7 +34,8 @@
   },
   "Workspace": {
    "$properties": {
-    "FilteringEnabled": true
+    "FilteringEnabled": true,
+    "StreamingEnabled": true
    },
    "$ignoreUnknownInstances": true
   },

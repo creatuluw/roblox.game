@@ -149,6 +149,232 @@ Theme.Space = { xs = 4, sm = 6, md = 10, lg = 12, xl = 16 } :: Spacing
 --- §8 input: minimum touch target in pixels.
 Theme.Touch = 56
 
+--- ── MOBILE LAYOUT (LTY-30) ─────────────────────────────────────────────────────────────────────
+--- §13 targets ≥ 30 FPS at 390×844 with the UI legible; §8 wants ≥ 56 px touch targets and ≥ 18 px
+--- text on the same screen. On a 390 px phone the HUD strip, the right-hand button column and every
+--- card have to be laid out from the VIEWPORT, not from desktop constants — so the arithmetic lives
+--- here, pure numbers in / pure numbers out, and every screen reads the same answer. Before this
+--- block `Hud`, `CityMap` and `SettingsPanel` each hard-coded y = 100/208/272/398, which meant the
+--- right-hand strip walked off the bottom of a landscape phone the moment one number moved.
+---
+--- Nothing here touches an Instance or a service until `Theme.viewportSize()` is CALLED, so the file
+--- still loads headless and `tests/mobile_layout.spec.luau` asserts the floors: a clock chip that
+--- fits, a manage button inside the safe area, a card that can never be taller than its screen.
+export type Viewport = {
+	width: number,
+	height: number,
+}
+
+--- Device safe-area padding in px. A phone has a notch/status bar at the top, a home indicator at
+--- the bottom and rounded corners at the sides; the HUD's ScreenGui sets `IgnoreGuiInset = true` (so
+--- the 3D city fills the screen), which means nothing is inset for us and we have to do it here.
+export type Insets = {
+	top: number,
+	bottom: number,
+	left: number,
+	right: number,
+}
+
+--- Everything the HUD strip and the right-hand button column need, computed once per viewport.
+export type Layout = {
+	-- True for a phone-class screen (narrow OR short): the compact strip, safe-area insets apply.
+	phone: boolean,
+	-- True when there is not enough vertical room for the full stack (landscape phone, split screen).
+	short: boolean,
+	insets: Insets,
+	-- Cash chip: top centre.
+	cashTop: number,
+	cashWidth: number,
+	cashHeight: number,
+	-- Second row: streak chips (left) + clock chip (right).
+	rowTop: number,
+	clockWidth: number,
+	clockHeight: number,
+	streakWidth: number,
+	-- Business tracker: bottom right, inside the bottom safe area.
+	manageWidth: number,
+	manageHeight: number,
+	manageBottom: number,
+	-- Advisor card: above the tracker button.
+	advisorBottom: number,
+	advisorWidth: number,
+	-- Right-hand button column, shared by CityMap (Map button + minimap) and SettingsPanel (its own
+	-- entry button) so the three can never overlap or drift apart.
+	mapButtonTop: number,
+	mapButtonWidth: number,
+	minimapTop: number,
+	minimapWidth: number,
+	minimapHeight: number,
+	showMinimap: boolean,
+	entryTop: number,
+	entryWidth: number,
+	-- Distance from the viewport's right edge to the entry button's right edge.
+	entryFromRight: number,
+}
+
+export type CardSize = {
+	width: number,
+	height: number,
+}
+
+--- Phone thresholds and the safe-area constants. `SAFE_*` are physical maxima; `Theme.insets` also
+--- caps each one at a share of the viewport so a short (landscape) screen cannot hand a quarter of
+--- its height to padding.
+Theme.Mobile = {
+	PHONE_MAX_WIDTH = 700,
+	SHORT_MAX_HEIGHT = 700,
+	SAFE_TOP = 44,
+	SAFE_BOTTOM = 34,
+	SAFE_SIDE = 12,
+	MIN_CLOCK_WIDTH = 156,
+	MAX_CLOCK_WIDTH = 196,
+	MIN_MANAGE_WIDTH = 148,
+	MAX_MANAGE_WIDTH = 200,
+	MANAGE_HEIGHT = 64,
+	MINIMAP_WIDTH = 152,
+	MINIMAP_HEIGHT = 118,
+	MAP_BUTTON_WIDTH = 76,
+	ENTRY_WIDTH = 152,
+}
+
+--- The engine's current viewport, with a desktop default when there is no camera yet (a headless
+--- caller or the first frame). The ONLY engine read in this file, and only when called.
+function Theme.viewportSize(): Viewport
+	local camera = workspace.CurrentCamera
+	if camera ~= nil then
+		local size = camera.ViewportSize
+		if size.X > 0 and size.Y > 0 then
+			return { width = size.X, height = size.Y }
+		end
+	end
+	return { width = 1280, height = 720 }
+end
+
+--- A viewport that has not been measured yet (AbsoluteSize 0x0 on the first frame) must not produce a
+--- 0-px layout, so every entry point normalises through here.
+function Theme.normaliseViewport(viewport: Viewport?): Viewport
+	if viewport == nil then
+		return { width = 1280, height = 720 }
+	end
+	local width = if viewport.width > 0 then viewport.width else 1280
+	local height = if viewport.height > 0 then viewport.height else 720
+	return { width = width, height = height }
+end
+
+--- True for anything that is not a desktop-class screen: a 390 px phone in portrait (narrow) and a
+--- 390 px tall phone in landscape (short) both take the compact layout.
+function Theme.isPhone(viewport: Viewport?): boolean
+	local size = Theme.normaliseViewport(viewport)
+	return size.width <= Theme.Mobile.PHONE_MAX_WIDTH
+		or size.height <= Theme.Mobile.SHORT_MAX_HEIGHT
+end
+
+--- The device safe area for this viewport, in px: zero on a desktop, and on a phone the smaller of
+--- the physical constant and a share of the screen.
+function Theme.insets(viewport: Viewport?): Insets
+	local size = Theme.normaliseViewport(viewport)
+	if not Theme.isPhone(size) then
+		return { top = 0, bottom = 0, left = 0, right = 0 }
+	end
+	local mobile = Theme.Mobile
+	local side = math.min(mobile.SAFE_SIDE, math.floor(size.width * 0.04))
+	return {
+		top = math.min(mobile.SAFE_TOP, math.floor(size.height * 0.1)),
+		bottom = math.min(mobile.SAFE_BOTTOM, math.floor(size.height * 0.08)),
+		left = side,
+		right = side,
+	}
+end
+
+--- A panel card: 94% x 90% of the screen (the shape every screen already uses), floored to a
+--- readable minimum, capped by the caller's desktop maxima — and NEVER larger than the screen plus
+--- its safe area. That last clamp is what used to push a 560 px-tall map card off a 390 px landscape
+--- viewport (UISizeConstraint.MinSize wins over a 0.9 scale factor).
+function Theme.cardSize(viewport: Viewport?, maxWidth: number, maxHeight: number): CardSize
+	local size = Theme.normaliseViewport(viewport)
+	local insets = Theme.insets(size)
+	local usableWidth = math.max(280, size.width - insets.left - insets.right - 8)
+	local usableHeight = math.max(280, size.height - insets.top - insets.bottom - 8)
+	return {
+		width = math.min(math.clamp(math.floor(size.width * 0.94), 280, maxWidth), usableWidth),
+		height = math.min(math.clamp(math.floor(size.height * 0.9), 280, maxHeight), usableHeight),
+	}
+end
+
+--- The HUD strip and the right-hand button column for one viewport: every value is a pure function of
+--- the viewport and the tokens above, so a spec can assert a 390x844 phone and a 1366x728 desktop
+--- without an engine.
+function Theme.hudLayout(viewport: Viewport?): Layout
+	local size = Theme.normaliseViewport(viewport)
+	local mobile = Theme.Mobile
+	local space = Theme.Space
+	local insets = Theme.insets(size)
+	local phone = Theme.isPhone(size)
+	local short = size.height <= mobile.SHORT_MAX_HEIGHT
+
+	local edge = insets.left
+	local cashHeight = if short then 64 else 80
+	local cashTop = insets.top + (if short then 6 else space.lg)
+	local cashWidth = math.clamp(math.floor(size.width * 0.54), 168, 240)
+	local rowTop = cashTop + cashHeight + (if short then 4 else 8)
+	local clockWidth =
+		math.clamp(math.floor(size.width * 0.42), mobile.MIN_CLOCK_WIDTH, mobile.MAX_CLOCK_WIDTH)
+	-- The clock chip's three internal rows need 26 + 22 + 30 = 78 px plus 6 px of padding, so a short
+	-- screen gets 90 px (78 clipped the countdown row, which is the round-00 bug all over again).
+	local clockHeight = if short then 90 else 100
+	-- The chip column takes exactly what the clock chip and the two safe edges leave, never less than
+	-- 120 px (below that a chip cannot show a business name at all).
+	local streakWidth = math.max(120, size.width - edge * 2 - clockWidth - space.lg * 2)
+	local manageWidth =
+		math.clamp(math.floor(size.width * 0.46), mobile.MIN_MANAGE_WIDTH, mobile.MAX_MANAGE_WIDTH)
+	-- The tracker button also has to clear Roblox's OWN touch controls: on a phone the thumbstick sits
+	-- bottom-left and the jump button bottom-right, drawn above every ScreenGui, so a button pinned to
+	-- the corner is a button half-covered by a jump arrow. 72 px + the home-indicator inset puts the
+	-- whole 64 px target clear of that zone (§8: a target you cannot hit is not a target).
+	local manageBottom = insets.bottom + space.xl + (if phone then 72 else 0)
+	local advisorWidth = math.clamp(size.width - edge * 2 - 24, 240, 320)
+
+	local mapButtonTop = rowTop + clockHeight + space.sm + 2
+	local minimapTop = mapButtonTop + Theme.Touch + 8
+	-- The always-on minimap is dropped when it would not fit above the tracker button: on a landscape
+	-- phone the Map button IS the map entry, and a clipped minimap proves nothing.
+	local minimapBottom = minimapTop + mobile.MINIMAP_HEIGHT
+	local showMinimap = not short and minimapBottom <= size.height - (manageBottom + 80)
+	local entryWidth = math.min(mobile.ENTRY_WIDTH, size.width - edge * 2)
+	local entryTop = if showMinimap then minimapBottom + 8 else mapButtonTop
+	-- Sideways placement when the minimap is gone: the Settings entry sits to the LEFT of the Map
+	-- button instead of below it, so the two 56 px rows stay clear of each other on a short screen.
+	local entryFromRight = if showMinimap then edge else edge + mobile.MAP_BUTTON_WIDTH + space.sm
+
+	return {
+		phone = phone,
+		short = short,
+		insets = insets,
+		cashTop = cashTop,
+		cashWidth = cashWidth,
+		cashHeight = cashHeight,
+		rowTop = rowTop,
+		clockWidth = clockWidth,
+		clockHeight = clockHeight,
+		streakWidth = streakWidth,
+		manageWidth = manageWidth,
+		manageHeight = mobile.MANAGE_HEIGHT,
+		manageBottom = manageBottom,
+		advisorBottom = manageBottom + mobile.MANAGE_HEIGHT + space.lg,
+		advisorWidth = advisorWidth,
+		mapButtonTop = mapButtonTop,
+		mapButtonWidth = mobile.MAP_BUTTON_WIDTH,
+		minimapTop = minimapTop,
+		minimapWidth = mobile.MINIMAP_WIDTH,
+		minimapHeight = mobile.MINIMAP_HEIGHT,
+		showMinimap = showMinimap,
+		entryTop = entryTop,
+		entryWidth = entryWidth,
+		entryFromRight = entryFromRight,
+	}
+end
+--- ── end mobile layout ────────────────────────────────────────────────────────────────────────────
+
 local palette: Palette? = nil
 
 --- The §7 palette as Color3. Built once and shared: treat the returned table as read-only.

@@ -19,6 +19,8 @@ local ORDER = {
 	"PlazaSystem",
 	"AuctionSystem",
 	"LeaderboardSystem",
+	"FTUESystem",
+	"CosmeticsSystem",
 	"AnalyticsSystem",
 	"AudioSystem",
 }
@@ -48,4 +50,4 @@ end
 
 print("[server] LeonTycoon boot complete")
 
-print("[sync] code state round-05-2026-12-02")
+print("[sync] code state round-07-2026-12-02")
