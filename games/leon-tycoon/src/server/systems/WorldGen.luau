@@ -13,18 +13,20 @@
 -- destroyed and rebuilt, so a layout change self-heals on boot instead of leaving half a city.
 --
 -- Workspace.City holds the city; Workspace.Horizon (round-03, extended in round-04) holds both
--- distant rings — the 1,200-1,600-stud far horizon and the 700-900-stud near aerial ridge the
--- critic's aerial pose actually sees — in a Model marked ModelStreamingMode.Persistent, because
--- they are past the streaming radius and a horizon that streams out is a horizon nobody ever sees.
--- The ground apron, the field patches, the city-edge promenades and the canal quays stay in the
--- city folder: they are the city's own ground.
+-- distant rings — the 1,200-1,600-stud far horizon and the near aerial ridge the critic's aerial
+-- pose actually sees — in a Model marked ModelStreamingMode.Persistent, because they are past the
+-- streaming radius and a horizon that streams out is a horizon nobody ever sees. ROUND-05 moved
+-- that near ridge in to 480-620 studs and 60-120 studs tall: still well past the streaming radius,
+-- still Persistent, and now 33..78 px tall in the critic's own frame instead of 21.
+-- The ground apron, the field patches, the city-edge promenades, the canal quays, the moored boats
+-- and the train stay in the city folder: they are the city's own ground and its own life.
 --
 -- Cost (round-04 two-band walls + street-first ambience + the aerial composition pass, on top of
 -- the round-03 aerial pass, design/DECISIONS.md 2026-12-01b): the city's cost depends on which rung
 -- of the kit ladder answers. The CEILING is 20,000 parts (tests/world_gen_plan.spec.luau asserts it,
 -- planCapacity in WorldGenPlan sizes for it). It was raised 18,000 -> 20,000 in round-04 with the
 -- accounting below.
---   * box fallback (no BuildingKit, or every kit call failed): 8,038 anchored parts — 2,352 slabs
+--   * box fallback (no BuildingKit, or every kit call failed): 8,104 anchored parts — 2,352 slabs
 --     + 16 roads + canal/bridges/plaza + 626 street-paint parts (218 lane dashes + 408 zebra bars)
 --     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 14 canal shoreline rims +
 --     192 ownership carpet strips + 528 lot-line kerbs + 1,913 for-sale plates + 2,074 ambience
@@ -32,15 +34,13 @@
 --     bands, 238 roof caps and 1,046 cluster parts — round-04 grew every cluster to 3-5 parts of at
 --     least 1.5 studs so a parapet/AC/chimney survives aerial zoom) + 55 landmark parts (4 x
 --     44..48-stud towers + the 39-part clock tower) + 48 sunk block outlines + 32 far horizon
---     masses + 42 round-04 context parts (24 near aerial-ridge masses, the 3,400-stud ground apron
---     and 10 field patches, 3 city-edge promenade rims, 4 canal quays).
+--     masses + 108 round-05 context parts (40 near aerial-ridge masses at 480-620 studs, the
+--     3,400-stud ground apron and 10 field patches, 3 city-edge promenades, 4 canal quays, 24 boat
+--     parts [3 x 8], 10 train parts [2 cars x 5], 4 bridge landings, 4 parapets, 8 bridge quays).
 --   * kit buildings (the live game — BuildingKit.planFor when it exists, else BuildingKit.plan):
---     18,804 parts. Same city, but each of the 238 ambience slabs carries a real shopfront (~48
+--     18,870 parts. Same city, but each of the 238 ambience slabs carries a real shopfront (~48
 --     parts each) whose flat Body this draw's plan replaces with the same three-part §7 elevation,
 --     under the round-04 roof dressing, and each of the 4 quadrant landmarks a 48-stud Hotel tower.
--- The +296 parts over the round-04 baseline are the round-04b aerial pass: roof clusters 3 -> 3-5
--- (+238), the near aerial ridge (+24), the ground apron + field patches (+11), the clock tower's
--- quarter ticks and bigger dial (+16), the city-edge promenades (+3) and the canal quays (+4).
 -- Either way the city is created once at server start and never touched again. Physics is idle
 -- (anchored; decoration parts are CanCollide false) and StreamingEnabled lets clients stream it in.
 -- Labels: 1 SurfaceGui per street-name carpet strip (96) + 2 on the station plate, never extra

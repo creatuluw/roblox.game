@@ -1,5 +1,9 @@
 --!strict
 -- tests/city_logic.spec.luau
+-- ROUND-06 additions: the ownership tint harmony (a 35% blend towards a luminance-matched pastel in
+-- the WORLD, full saturation on the MAP), the un-owned carpet receding into the asphalt (the round-05
+-- "violet crosswalk" band) and the road-paint invariant (tag-scoped tinting: owner carpets and kerbs
+-- only, crosswalk cream / dash brass for ever).
 -- Layout contract for src/shared/CityLogic.luau: 8x6 blocks of 7x7 slabs (2,352 slabs), the
 -- district map from design/GAME_SPEC.md §3 (Docks 8 / Old Town 12 / Midtown 12 / Uptown 10 /
 -- Parkside 6), id parsing and world placement. Runs headless via
@@ -858,6 +862,229 @@ return function(t, m)
 		assert(
 			not pcall(CityLogic.signageCapHeightStuds, 100, 0),
 			"a zero px/stud face was accepted"
+		)
+	end)
+
+	-- ── round-06: ownership tint harmony (world) vs the map legend ─────────────────────────────
+
+	local function l1(
+		a: { r: number, g: number, b: number },
+		b: { r: number, g: number, b: number }
+	): number
+		return math.abs(a.r - b.r) + math.abs(a.g - b.g) + math.abs(a.b - b.b)
+	end
+
+	t:test("owned tints are harmonised in the world and stay saturated on the map", function()
+		-- round-05 critic: the owned strips read as "garish magenta" and blinded two of four blind
+		-- colour pairs on colour. The blend is a real one (0.35 towards a luminance-matched pastel),
+		-- so both halves are measured: neon DOWN in the world, the map legend and the 8-slot
+		-- distinctness UP (ownership still has to be identifiable at a glance).
+		local mix = CityLogic.OWNER_PASTEL_MIX
+		assert(mix == 0.35, `pastel mix is {mix}, expected the round-05 35% blend`)
+
+		local world: { { r: number, g: number, b: number } } = {}
+		local map: { { r: number, g: number, b: number } } = {}
+		for _, case in ownerTints() do
+			local raw = case.rgb
+			local pastel = CityLogic.pastelTone(raw)
+			checkRgb(pastel, `pastelTone({case.label})`)
+			-- The pastel keeps the VALUE: that is what makes it a pastel and not a wash.
+			local pastelShift = math.abs(CityLogic.luminance(pastel) - CityLogic.luminance(raw))
+			assert(
+				pastelShift <= 2,
+				`{case.label} pastel moved luminance by {pastelShift} (expected <= 2)`
+			)
+			assert(
+				CityLogic.saturation(pastel) < CityLogic.saturation(raw),
+				`{case.label} pastel is not calmer than the owner colour`
+			)
+
+			local tint = CityLogic.ownerWorldTint(raw)
+			checkRgb(tint, `ownerWorldTint({case.label})`)
+			local shift = math.abs(CityLogic.luminance(tint) - CityLogic.luminance(raw))
+			assert(shift <= 2, `{case.label} world tint moved luminance by {shift} (expected <= 2)`)
+			local worldSat = CityLogic.saturation(tint)
+			-- Neon out: no slot may sit at the raw palette's 0.69-0.90 any more...
+			assert(worldSat <= 0.76, `{case.label} world tint is still {worldSat} saturation`)
+			-- ...and ownership in: every slot stays a clearly saturated tint, far above the 0.35
+			-- un-owned ceiling (the two must not measure the same chroma).
+			assert(
+				worldSat >= 0.5,
+				`{case.label} world tint is only {worldSat} saturation — ownership faded`
+			)
+
+			-- The MAP path is the untouched palette colour (the legend / the outline plates).
+			local legend = CityLogic.ownerMapTint(raw)
+			checkRgb(legend, `ownerMapTint({case.label})`)
+			assert(sameRgb(legend, raw), `{case.label} map tint was blended`)
+			assert(
+				CityLogic.saturation(legend) >= 0.68,
+				`{case.label} map tint is only {CityLogic.saturation(legend)} saturation`
+			)
+			assert(
+				CityLogic.saturation(legend) > worldSat,
+				`{case.label} map tint is not more saturated than the world tint`
+			)
+
+			-- The composite is what a player sees (25% transparent carpet over asphalt).
+			local seen = CityLogic.carpetComposite(tint)
+			checkRgb(seen, `{case.label} carpet composite`)
+			local seenSat = CityLogic.saturation(seen)
+			assert(
+				seenSat >= CityLogic.OWNED_CARPET_MIN_SATURATION,
+				`{case.label} owned carpet composites to {seenSat}, below the ownership floor`
+			)
+			assert(
+				seenSat <= 0.70,
+				`{case.label} owned carpet composites to {seenSat} — still neon`
+			)
+
+			table.insert(world, tint)
+			table.insert(map, legend)
+		end
+
+		-- Distinctness survives the blend: every pair of the 8 slots still separates by a wide
+		-- margin (world tints >= 60 in L1, composites >= 45), so two neighbours can never be
+		-- confused for each other just because their neon was toned down.
+		for a = 1, #world do
+			for b = a + 1, #world do
+				assert(l1(world[a], world[b]) >= 60, `world tints {a} and {b} are too close`)
+				assert(l1(map[a], map[b]) >= 60, `map tints {a} and {b} are too close`)
+				local seenA = CityLogic.carpetComposite(world[a])
+				local seenB = CityLogic.carpetComposite(world[b])
+				assert(l1(seenA, seenB) >= 45, `owned carpets {a} and {b} are too close`)
+			end
+		end
+
+		-- Determinism + copy semantics: a caller cannot write through the map accessor.
+		local raw = CityLogic.ownerColor(1000)
+		local legend = CityLogic.ownerMapTint(raw)
+		legend.r = 0
+		assert(raw.r ~= 0, "ownerMapTint returned a reference into the owner palette")
+	end)
+
+	t:test("un-owned carpets recede into the asphalt and cannot read as road paint", function()
+		-- round-05: an un-owned Uptown strip (muted plum, 25% over asphalt) still read as a VIOLET
+		-- band across the avenue — "a violet crosswalk". Saturation alone did not fix it: the tint
+		-- now also recedes into the road it is painted on, so an empty block recedes behind a bought
+		-- one AND a violet district can never be mistaken for cream paint.
+		local asphalt = CityLogic.PALETTE.asphalt
+		local cream = CityLogic.ROAD_PAINT.crosswalk
+		assert(sameRgb(cream, CityLogic.PALETTE.cream), "crosswalk paint is not §7 cream")
+
+		for _, case in districtTints() do
+			local muted = CityLogic.unownedWorldTint(case.rgb)
+			local tint = CityLogic.unownedCarpetTint(case.rgb)
+			checkRgb(tint, `unownedCarpetTint({case.label})`)
+			local seen = CityLogic.carpetComposite(tint)
+			checkRgb(seen, `{case.label} un-owned carpet composite`)
+			local sat = CityLogic.saturation(seen)
+			assert(sat <= 0.30, `{case.label} un-owned carpet composites to {sat}, still loud`)
+			-- Receded: strictly closer to the road than the plain round-04 muting, and never
+			-- brighter than road furniture — a strip that carries the asphalt's value cannot read
+			-- as bright paint the way the round-05 violet band did.
+			local before = CityLogic.carpetComposite(muted)
+			assert(
+				l1(seen, asphalt) <= l1(before, asphalt),
+				`{case.label} un-owned carpet did not recede`
+			)
+			local seenLuminance = CityLogic.luminance(seen)
+			-- At most 70 luminance steps above the asphalt (the palest district lot line measures
+			-- 126 against the asphalt's 62 — a pale glass line, not a violet band; the cream
+			-- crossing below is 232, i.e. far brighter than anything here).
+			assert(
+				seenLuminance <= CityLogic.luminance(asphalt) + 70,
+				`{case.label} un-owned carpet composites to luminance {seenLuminance}`
+			)
+			assert(
+				seenLuminance <= CityLogic.luminance(cream) - 100,
+				`{case.label} un-owned carpet is as bright as cream road paint`
+			)
+			-- And it cannot be mistaken for paint: cream is a different world entirely.
+			assert(
+				l1(seen, cream) >= 150,
+				`{case.label} un-owned carpet is only {l1(seen, cream)} from the cream crossing`
+			)
+		end
+
+		-- The two ends are separated by construction, on the same asphalt: an empty strip recedes,
+		-- a bought one does not.
+		local emptySeen = CityLogic.carpetComposite(CityLogic.unownedCarpetTint(cream))
+		for _, case in ownerTints() do
+			local ownedSeen = CityLogic.carpetComposite(CityLogic.ownerWorldTint(case.rgb))
+			assert(
+				l1(ownedSeen, asphalt) >= 90,
+				`{case.label} owned carpet is only {l1(ownedSeen, asphalt)} from the asphalt`
+			)
+			assert(
+				l1(ownedSeen, emptySeen) >= 60,
+				`{case.label} owned and un-owned carpets are {l1(ownedSeen, emptySeen)} apart`
+			)
+		end
+	end)
+
+	t:test("road paint is never a tint surface: crosswalks stay cream, dashes brass", function()
+		-- round-05 defect: violet crosswalk bands on avenue-a. The contract: the look pass is
+		-- TAG-SCOPED (owner carpets + kerbs only), road paint has its own scope, and a marking is
+		-- repaired to its §7 colour rather than tinted — whatever owner or district stands beside it.
+		local crosses = { "CrosswalkH_2_3_A1", "CrosswalkV_7_5_B3", "CrosswalkH_8_6_B3" }
+		for _, name in crosses do
+			assert(CityLogic.isRoadPaint(name, { "RoadMarking" }), `{name} is not road paint`)
+			assert(
+				CityLogic.tintSurface(name, { "RoadMarking" }) == "road-paint",
+				`{name} classified as a tint surface`
+			)
+			-- The marking wins over any other tag: paint that reads as a crossing is never owned.
+			for _, extra in { "OwnerCarpet", "PlotKerb", "Slab", "StreetSign" } do
+				assert(
+					CityLogic.tintSurface(name, { "RoadMarking", extra }) == "road-paint",
+					`{name} + {extra} escaped the road-paint scope`
+				)
+			end
+			local paint = CityLogic.roadPaintTint(name)
+			assert(paint ~= nil, `{name} has no paint colour`)
+			assert(
+				paint ~= nil and sameRgb(paint, CityLogic.PALETTE.cream),
+				`{name} is not painted §7 cream`
+			)
+		end
+
+		local dashes = { "DashH_0_0_1", "DashV_8_6_2" }
+		for _, name in dashes do
+			assert(CityLogic.tintSurface(name, { "RoadMarking" }) == "road-paint", `{name} tinted`)
+			local paint = CityLogic.roadPaintTint(name)
+			assert(
+				paint ~= nil and sameRgb(paint, CityLogic.PALETTE.brass),
+				`{name} is not painted §7 brass`
+			)
+		end
+
+		-- Only paint comes back from roadPaintTint: a carpet, a slab or a kit part is nil, so the
+		-- repair pass can never write a §7 paint colour onto a tinted surface.
+		for _, name in
+			{ "OwnerCarpet_B36_W", "B11:S11", "PlotKerb_B11_Z1", "Filler_B11:S12_Amb_Roof" }
+		do
+			assert(CityLogic.roadPaintTint(name) == nil, `${name} was treated as road paint`)
+		end
+
+		-- The two tint scopes, and nothing else: exactly what CitySystem is allowed to repaint.
+		assert(
+			CityLogic.tintSurface("OwnerCarpet_B36_W", { "OwnerCarpet" }) == "owner-carpet",
+			"a carpet is not an ownership surface"
+		)
+		assert(
+			CityLogic.tintSurface("B11:S11", { "Slab" }) == "kerb",
+			"slab paving is not kerb scope"
+		)
+		assert(
+			CityLogic.tintSurface("PlotKerb_B11_Z1", { "PlotKerb" }) == "kerb",
+			"a lot line is not kerb scope"
+		)
+		assert(CityLogic.tintSurface("Filler_B11:S12_Amb_Roof", {}) == "none", "a kit part tinted")
+		assert(
+			CityLogic.tintSurface("OwnerCarpet_B36_W", { "OwnerCarpet", "RoadMarking" })
+				== "road-paint",
+			"a carpet that is also a marking kept the ownership scope"
 		)
 	end)
 end

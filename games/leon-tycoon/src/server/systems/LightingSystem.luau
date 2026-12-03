@@ -71,7 +71,7 @@ local FOG_END = 1600
 -- Anything faster would only burn bandwidth: every Lighting write replicates.
 local UPDATE_INTERVAL = 0.25
 -- How far a colour is pulled towards brass while the light is golden.
-local GOLDEN_TINT_STRENGTH = 0.35
+local GOLDEN_TINT_STRENGTH = 0 -- user decision 2026-12-02: NO custom golden-hour grade; normal MT-style daylight + standard Roblox patterns (refs are neutral bright daylight). Keep the warmthAt plumbing for HUD only.
 -- Brass accent #D9A441 warmed towards the brick-red end of the palette for sunset light.
 local GOLDEN_TINT = Color3.fromRGB(226, 138, 64)
 -- The six stock engine skybox faces: the neutral bright day sky, no external asset to fail on.

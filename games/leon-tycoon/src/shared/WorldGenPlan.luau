@@ -94,8 +94,9 @@
 -- critic's own frame: eye (636,420,508) -> target (336,0,208)):
 --   * THE RING IS NOW IN THE FRAME. The round-03 ring sat 1,200-1,600 studs out and the critic saw
 --     "completely flat, featureless teal plane"; at that radius most of the circle is behind the
---     camera or outside a 70-deg / 16:9 frustum. A NEAR ridge (24 masses, 30-80 studs, dark park
---     green) now lies on the 162..292 deg arc at 700-900 studs, i.e. beyond the city's X>560 / Z>416
+--     camera or outside a 70-deg / 16:9 frustum. A NEAR ridge (ROUND-05: 40 masses, 60-120 studs,
+--     dark blue-green) lies on the 115..345 deg arc at 480-620 studs, i.e. beyond the city's
+--     X>560 / Z>416
 --     edges and inside the frame — every corner of every mass, asserted through the exported
 --     aerialView(). The far ring stays as the horizon behind it.
 --   * GROUND. A 3,400-stud apron (top 0.72, three centimetres under the 0.75 street and flush with
@@ -112,6 +113,29 @@
 --     four quarter ticks and two hands, and the tower grows to 65.6 studs so the dial (y 55.4) sits
 --     above every roofline in the city. At the aerial's 740-stud range the old 4-stud dial was ~5 px
 --     — the critic's "small pale patch".
+--
+-- ROUND-05 AERIAL COMPOSITION, third demand (round-05 critic, A1 7/10: "horizon ring STILL absent
+-- — featureless plane in the aerial and shallow poses; fog swallows the frame edges; zero life
+-- visible from aerial height; bridge gap in the shallow shot"):
+--   * WHY THE ROUND-04 RIDGE STILL DID NOT READ. It was in the frame (the round-04 maths was right)
+--     but it was ~21 px tall: a 55-stud mass at 1,333 studs on a 728-px frame subtends 2.4 deg.
+--     Against a Density 0.35 Atmosphere that is a pale smudge on a paler ground, i.e. exactly the
+--     "featureless fog plane" the critic reported. Distance was the wrong lever; SIZE and
+--     CONTRAST are. The ridge therefore moves IN to 480-620 studs, grows to 60-120 studs of hill
+--     (a 110-stud mass at 1,120 studs is 45 px, 2.1x the round-04 read), goes from 24 to 40 masses
+--     on the 115..345 deg arc so neighbouring silhouettes overlap by 86+ studs (the merged span is
+--     112 deg, WIDER than the 105.4-deg frame), and turns from
+--     bright park green to a dark desaturated blue-green that survives the haze instead of matching
+--     it. aerialRidgeBand() exports the same numbers so the spec re-derives the containment.
+--   * AERIAL LIFE. 1-stud citizens are invisible from 420 studs up, so life reads at MASS scale:
+--     three moored canal boats alongside the timber piers (8 parts each, tag CanalBoat) and a
+--     two-car train standing at the station platform (5 parts per car, tag RailTrain). Both sit
+--     inside the critic's frame (the boats at px 944/908/801, the train at px 1017) and read as
+--     colour beats against teal water and cream platform.
+--   * BRIDGE ENDS. The deck bears 4 studs on each bank and sits 0.5 proud of the street with
+--     nothing under it: from a shallow camera the deck's end floated over the water's edge, reading
+--     as a broken span. Four stone abutments now fill the deck-underside-to-bank seam and eight
+--     quay pieces continue the bank's built edge past both decks (tags BridgeLanding / BridgeQuay).
 --
 -- Palette: GAME_SPEC §7 / ADR-014 — brick #B5482F, cream #F2E8D5, slate #4A5568, canal teal
 -- #2E8B8B, park green #5A8F4C, brass #D9A441, asphalt #3A3F46.
@@ -267,7 +291,7 @@ export type PlanMeta = {
 	-- Horizon context (distant hills / tree-line ring) and the canal shoreline rim.
 	horizonCount: number,
 	shorelineCount: number,
-	-- Round-04 aerial composition: the NEAR ridge (the ring the aerial camera actually sees, 700-900
+	-- Round-04 aerial composition: the NEAR ridge (the ring the aerial camera actually sees, 480-620
 	-- studs out inside its frustum), the ground apron + field patches the city stands on, the
 	-- promenade that closes the three open city edges, and the stone quays along the canal
 	-- extension. Also the fourth roof family (verdigris copper).
@@ -276,6 +300,15 @@ export type PlanMeta = {
 	cityEdgeCount: number,
 	canalQuayCount: number,
 	roofCopperCount: number,
+	-- Round-05 aerial life + bridge continuity: three moored canal boats, the two-car train standing
+	-- at the station, the four abutments under the bridge ends and the eight quay pieces that carry
+	-- each bank's built edge past them.
+	canalBoatCount: number,
+	railTrainCount: number,
+	bridgeLandingCount: number,
+	bridgeParapetCount: number,
+	bridgeQuayCount: number,
+	bridgePartCount: number,
 	total: number,
 }
 
@@ -359,6 +392,13 @@ local AERIAL_RIDGE_TAG = "AerialRidge"
 local TERRAIN_TAG = "Terrain"
 local CITY_EDGE_TAG = "CityEdge"
 local CANAL_QUAY_TAG = "CanalQuay"
+-- Round-05: aerial-scale life (the boats moored at the piers and the train at the station) and the
+-- bridge continuity pieces. Four more tags, so each piece stays countable on its own.
+local CANAL_BOAT_TAG = "CanalBoat"
+local RAIL_TRAIN_TAG = "RailTrain"
+local BRIDGE_LANDING_TAG = "BridgeLanding"
+local BRIDGE_PARAPET_TAG = "BridgeParapet"
+local BRIDGE_QUAY_TAG = "BridgeQuay"
 
 local PALETTE: { [string]: Rgb } = {
 	brick = { r = 181, g = 72, b = 47 }, -- #B5482F
@@ -614,15 +654,19 @@ local SHORELINE_MATERIALS: { string } = { "Sand", "Ground" }
 --   right         = normalize(forward x worldUp) = (0.7071, 0, -0.7071)
 --   up            = right x forward = (-0.4975, 0.7107, -0.4975)   (so +vertical really is up)
 --   halfVertical  = 70 / 2 = 35.0 deg
---   halfHorizontal= atan(tan(35 deg) * 16 / 9) = 51.22 deg
+--   halfHorizontal= atan(tan(35 deg) * 1366 / 728) = 52.72 deg   (round-04 assumed exactly 16:9;
+--                  the critic's viewport is 1366 x 728 = 1.876, and the difference is what lets the
+--                  ridge reach the frame's left and right edges)
 --   for v = p - eye: p is in frame when dot(v, forward) > 0 and
 --     |atan(dot(v, right) / along)| <= halfHorizontal and |atan(dot(v, up) / along)| <= halfVertical
 -- Sweeping a ring of radius 700..900 studs around the city centre (280, 208) with a 220 x 140-stud
 -- mass — all 8 corners, not just the centre — the whole mass fits the frame only between 159 and
 -- 294 deg of the ring (135 deg is behind the frustum's near shoulder, 300 deg has left it across
--- the far side). The near ridge is therefore built on the 162..292 deg ARC: 24 masses, 5.65 deg
--- apart, hash-jittered in radius (700..900), height (30..80), width (140..220) and depth (80..140),
--- so every one of them is inside the aerial frame by construction. aerialView() below is the same
+-- the far side). Round-04 built the ridge on the 162..292 deg arc at 700-900 studs. ROUND-05 moved
+-- it in to 480-620 studs and 60-120 studs tall (see AERIAL_RIDGE_* for the pixel maths that forced
+-- it): at that radius the fully-in-frame arc is ~130..345 deg (R 480) down to ~150..300 deg (R 620),
+-- and the ring is built over the WIDER 115..345 deg span on purpose, so its two ends run off the
+-- left and right edges of the frame instead of stopping inside it. aerialView() below is the same
 -- maths, exported so tests/world_gen_plan.spec.luau re-derives it and asserts the containment
 -- instead of trusting this comment. The old 1,200-1,600 ring stays as the far horizon behind it.
 export type AerialPoint = { x: number, y: number, z: number }
@@ -641,7 +685,12 @@ export type AerialView = {
 local AERIAL_EYE: AerialPoint = { x = 636, y = 420, z = 508 }
 local AERIAL_TARGET: AerialPoint = { x = 336, y = 0, z = 208 }
 local AERIAL_FOV_DEGREES = 70
-local AERIAL_ASPECT = 16 / 9
+-- The critic's own frame (design/rounds/round-05/shots/after-aerial-45deg.jpg is a 1366 x 728
+-- viewport capture). The aspect is therefore 1.876, not 16:9 — half the horizontal FOV is 52.72
+-- deg instead of 51.22, which is 3% more of the world in frame at every depth.
+local AERIAL_VIEWPORT_WIDTH = 1366
+local AERIAL_VIEWPORT_HEIGHT = 728
+local AERIAL_ASPECT = AERIAL_VIEWPORT_WIDTH / AERIAL_VIEWPORT_HEIGHT
 
 local function normalize3(x: number, y: number, z: number): (number, number, number)
 	local length = math.sqrt(x * x + y * y + z * z)
@@ -667,18 +716,56 @@ local AERIAL_UX, AERIAL_UY, AERIAL_UZ = normalize3(
 local AERIAL_HALF_VERTICAL = math.rad(AERIAL_FOV_DEGREES / 2)
 local AERIAL_HALF_HORIZONTAL = math.atan(math.tan(AERIAL_HALF_VERTICAL) * AERIAL_ASPECT)
 
--- Near ridge (see the maths above). 24 parts on the 162..292 deg arc, 700-900 studs out.
-local AERIAL_RIDGE_COUNT = 24
-local AERIAL_RIDGE_ARC_START = 162
-local AERIAL_RIDGE_ARC_END = 292
-local AERIAL_RIDGE_RADIUS_MIN = 700
-local AERIAL_RIDGE_RADIUS_SPREAD = 200
-local AERIAL_RIDGE_HEIGHT_MIN = 30
-local AERIAL_RIDGE_HEIGHT_SPREAD = 50
-local AERIAL_RIDGE_WIDTH_MIN = 140
-local AERIAL_RIDGE_WIDTH_SPREAD = 80
-local AERIAL_RIDGE_DEPTH_MIN = 80
+-- Near ridge (see the maths above). ROUND-05: 40 parts on the 115..345 deg arc, 480-620 studs out.
+--
+-- WHY THESE NUMBERS, in pixels (the round-05 critic still saw "a featureless fog plane" over the
+-- round-04 ridge, and the geometry was not at fault — the SIZE was):
+--
+--   * A mass's projected height on the critic's 1366 x 728 frame is
+--         py = H * studs / (2 * tan(35 deg) * range)      (range = studs from the EYE, not the centre)
+--     Round-04: a 55-stud mean mass at 1,333 studs (R 800 on the far arc) -> 21 px, on a 0.35
+--     Density Atmosphere, i.e. a pale smudge. Round-05: a 110-stud mass at ~1,120 studs -> 45 px,
+--     and the 60-stud minimum at the nearest 480-stud radius still reads 34 px. Every one of the 40
+--     masses is >= 33 px tall with its own top edge, which is what a silhouette needs.
+--   * THE GROUND BAND. For a ground point (y = 0) both `along` and `up` are functions of s = x + z
+--     alone, so the frame's vertical edges are two DIAGONALS of constant s. Solving up/along =
+--     tan(35 deg) puts the frame's TOP edge on the ground at s = -2,327, i.e. 2,492 studs from the
+--     eye: ground farther than that is ABOVE the frame and the horizon itself is never in the shot.
+--     Everything the critic sees in the top third of the aerial therefore lies between the city and
+--     that line, and a ridge has to be inside it — 480-620 studs around (280, 208) is s = -390 to
+--     +1,365, comfortably inside.
+--   * THE ARC. Sweeping a 200 x 120 x 100-stud mass around (280, 208) with all 8 corners tested
+--     (aerialView) leaves a fully-in-frame arc from ~130 to ~345 deg at R 480 and ~150 to ~300 at
+--     R 620. The ring is built over 115..345 deg, whose merged horizontal span is 112 deg, so the two
+--     ENDS deliberately run past the frame's left/right edges (a ridge that stops inside the shot
+--     reads as an island; one that leaves the frame reads as a horizon). 32 of the 40 masses are
+--     fully in frame and all 40 have their foot inside it.
+--   * CONTRAST. Bright park green (52..110 per channel) is the same value as the hazed field green
+--     behind it, so it dissolved. These are dark, desaturated BLUE-greens (max channel <= 74): even
+--     at 60% haze toward the pale haze colour the mass lands ~30 RGB darker than the field behind
+--     it, and the blue lift keeps it from reading as a black cutout.
+local AERIAL_RIDGE_COUNT = 40
+local AERIAL_RIDGE_ARC_START = 115
+local AERIAL_RIDGE_ARC_END = 345
+local AERIAL_RIDGE_RADIUS_MIN = 480
+local AERIAL_RIDGE_RADIUS_SPREAD = 140 -- 480..620 studs from the city centre
+local AERIAL_RIDGE_HEIGHT_MIN = 60
+local AERIAL_RIDGE_HEIGHT_SPREAD = 60 -- 60..120 studs of hill: 33..78 px on the aerial frame
+local AERIAL_RIDGE_WIDTH_MIN = 150
+local AERIAL_RIDGE_WIDTH_SPREAD = 80 -- 150..230 studs of long axis, i.e. 11..26 deg of arc
+local AERIAL_RIDGE_DEPTH_MIN = 90
 local AERIAL_RIDGE_DEPTH_SPREAD = 60
+-- 115..345 deg in 40 steps is 5.9 deg of bearing, i.e. 49..64 studs of arc between neighbours:
+-- every mass overlaps the next by at least 86 studs, so the ridge has no gaps in it at all.
+-- Dark desaturated blue-green. Deep enough to hold an edge through the haze, blue enough that it
+-- reads as distance rather than as a shadow.
+local AERIAL_RIDGE_COLORS: { Rgb } = {
+	{ r = 38, g = 58, b = 60 }, -- deep teal-slate
+	{ r = 46, g = 66, b = 66 }, -- dusk blue-green
+	{ r = 32, g = 50, b = 54 }, -- far blue
+	{ r = 52, g = 74, b = 70 }, -- the lightest of the four, still <= 74 per channel
+	{ r = 30, g = 44, b = 48 }, -- the darkest, for the deep folds
+}
 
 -- THE GROUND. One plate under everything: with the city standing on a teal void, no amount of
 -- ring fixes the "floating diorama" read. Its top is 0.72 — three centimetres under the 0.75 road
@@ -1040,6 +1127,72 @@ local LAMP_POLE_HEIGHT = 8.5
 local LAMP_HEAD_SIZE = 1.4
 local LAMP_GLOW: Rgb = { r = 255, g = 214, b = 150 } -- #FFD696 warm lamp
 
+--- ── Round-05 aerial life ──────────────────────────────────
+---
+--- The round-05 critic: "zero life visible from the aerial". Peds are ~1 stud wide, i.e. 2 px at the
+--- aerial's 500-1,000-stud range, so life at that height reads only at MASS scale: a moored boat is
+--- 8 x 18 studs by ~9 studs of freeboard, mast and cabin (~18 x 14 px of saturated colour against
+--- teal water) and a train car is 6.4 x 18 x ~5 tall (~18 x 5 px of brick red against the cream
+--- platform and the dark asphalt pad). Both are static, anchored decoration.
+local CANAL_BOAT_PARTS = 8 -- hull, bow, deck, cabin, glass band, cabin roof, mast, lamp
+local CANAL_BOAT_COUNT = 3 -- one per timber pier
+local CANAL_BOAT_BEAM = 8 -- across the water (x)
+local CANAL_BOAT_LENGTH = 18 -- along the canal (z): ~18 px long from the aerial's 520 studs
+local BOAT_WATERLINE_Y = 0.75 -- the canal's own water surface
+local CANAL_BOAT_DRAFT = 0.4 -- how far the hull sits INTO the water
+local CANAL_BOAT_FREEBOARD = 0.8 -- hull above the waterline
+local BOAT_DECK_HEIGHT = 0.25
+local BOAT_CABIN_HEIGHT = 2.2
+local BOAT_CABIN_LENGTH = 7
+local BOAT_ROOF_HEIGHT = 0.35
+local BOAT_MAST_HEIGHT = 6
+local BOAT_LAMP_SIZE = 0.9
+-- Moored just downstream of each pier's centreline, in the 20 studs of open water the 12-stud pier
+-- planks leave (the water is x 576..608 and the planks reach 588).
+local BOAT_Z_OFFSET = 5
+local BOAT_X_OFFSET = 20
+local BOAT_HULL_COLOR: Rgb = PIER_WOOD
+local BOAT_DECK_COLOR: Rgb = { r = 168, g = 134, b = 94 } -- sun-bleached planking
+local BOAT_GLASS_COLOR: Rgb = { r = 217, g = 232, b = 242 } -- the city's own window tint
+
+-- The train standing at the station platform: two cars on the existing track pair (x 614 / 618,
+-- rails 0.6..0.8 on the 0.6-high forecourt pad). Brick-red livery, because the §7 brick reads
+-- against both the cream platform and the asphalt pad at aerial distance.
+local RAIL_TRAIN_COUNT = 2
+local RAIL_TRAIN_CAR_PARTS = 5 -- body, window band, roof, underframe, livery stripe
+local TRAIN_CAR_LENGTH = 18
+local TRAIN_CAR_BEAM = 6.4
+local TRAIN_CAR_GAP = 2
+local TRAIN_BODY_BOTTOM_Y = 1.4 -- clear of the 0.8 rail head
+local TRAIN_BODY_HEIGHT = 3.2
+local TRAIN_WINDOW_HEIGHT = 0.9
+local TRAIN_ROOF_HEIGHT = 0.5
+local TRAIN_ROOF_OVERHANG = 0.4
+local TRAIN_SKIRT_HEIGHT = 0.9
+local TRAIN_STRIPE_HEIGHT = 0.45
+local TRAIN_LIVERY: Rgb = PALETTE.brick
+
+-- Bridge continuity (round-05: "the exit bridge shows a possibly-broken mid-span gap"). The deck is
+-- 40 long over a 32-stud canal, so it bears only 4 studs on each bank and floats half a stud above
+-- the street with nothing under it, while the bank's built edge (the shoreline rims) stops dead at
+-- both decks. Three pieces per bridge close that read: stone LANDINGS under the deck ends, cream
+-- PARAPETS along the deck edges (a bridge needs a silhouette above the water line), and QUAY pieces
+-- that carry each bank's kerb past the deck on both sides.
+local BRIDGE_LANDING_COUNT = 2 -- per bridge
+local BRIDGE_PARAPET_COUNT = 2 -- per bridge, one per deck edge
+local BRIDGE_QUAY_COUNT = 4 -- per bridge: two banks x two sides of the deck
+local BRIDGE_LANDING_TOP_Y = 1.2 -- 0.05 under the deck top (1.25): the deck stays the walking surface
+local BRIDGE_LANDING_BOTTOM_Y = 0.2 -- below both banks, so no daylight shows underneath
+local BRIDGE_LANDING_WIDTH_WEST = 22 -- 556..578: covers the deck end and 10 studs of quay
+local BRIDGE_LANDING_WIDTH_EAST = 8 -- 604..612: the water's edge to the first rail at 614
+local BRIDGE_LANDING_LENGTH = 20 -- deck (16) + 2 studs proud on each side
+local BRIDGE_PARAPET_HEIGHT = 0.6
+local BRIDGE_PARAPET_THICKNESS = 0.4
+local BRIDGE_QUAY_WIDTH = 4.2 -- wider than the 3.4-stud shoreline rim, so the two never share a face
+local BRIDGE_QUAY_HEIGHT = 0.6
+local BRIDGE_QUAY_TOP_Y = 1.15 -- kerb height: 0.4 above the 0.75 street, 0.35 under the deck top
+local BRIDGE_QUAY_LENGTH = 16
+
 -- Block outlines: 56 x 56, one thin plate per block. Round-01 read them as "a hovering slab" and
 -- "a glowing pink curb", so they are sunk onto the block floor and faded to a map hint: the road
 -- carpet (OwnerCarpet) now carries the ownership colour at street level.
@@ -1069,7 +1222,11 @@ local CANAL_WIDTH = 32
 local CANAL_HEIGHT = 1
 local CANAL_CENTER_Y = 0.25
 
-local BRIDGE_LENGTH = 48
+-- ROUND-05: 40, not 48. A 48-stud deck ran 8 studs over each bank and — on the north bridge —
+-- straight over the station's rail pair (x 614 / 618), so the deck and any train standing there
+-- interpenetrated. 40 studs still spans the 32-stud canal with a 4-stud bearing on each quay and
+-- stops at x 612, 1.7 studs short of the first rail.
+local BRIDGE_LENGTH = 40
 local BRIDGE_WIDTH = 16
 local BRIDGE_HEIGHT = 1
 -- Half a stud above the road top (0.75) — a raised deck, and no z-fighting with the canal.
@@ -1519,6 +1676,11 @@ local function planCapacity(layout: CityLayout): number
 		+ TERRAIN_PATCH_COUNT
 		+ 3
 		+ 4
+		-- Round-05 aerial life + bridge continuity: the boats at the piers, the train at the station
+		-- and the three bridge pieces per bridge row.
+		+ CANAL_BOAT_COUNT * CANAL_BOAT_PARTS
+		+ RAIL_TRAIN_COUNT * RAIL_TRAIN_CAR_PARTS
+		+ #BRIDGE_ROWS * (BRIDGE_LANDING_COUNT + BRIDGE_PARAPET_COUNT + BRIDGE_QUAY_COUNT)
 	-- Plots-first composition: a for-sale plate per plot, a box fallback per ambience slab (three
 	-- wall bands, a window band, the roof cap and up to five cluster parts + a skylight), and a
 	-- generous kit ceiling so a real BuildingKit building never reallocates the table.
@@ -3924,11 +4086,15 @@ end
 
 --- ── Round-04 aerial composition ────────────────────────────────────────────────────────────
 
---- The near ridge: 24 hills and tree-lines on the 162..292 deg arc, 700..900 studs out. This is the
+--- The near ridge: 40 hills and tree-lines on the 115..345 deg arc, 480..620 studs out. This is the
 --- ring the aerial camera actually SEES (see the frustum maths next to AERIAL_EYE) — the round-03
---- 1,200-1,600 ring is still built, as the far horizon behind it. Same look as the far ring: a dark
---- park-green mass, base on the ground plane, never colliding, long axis tangential to the arc so
---- the 24 masses overlap into a continuous ridge instead of 24 scattered blocks.
+--- 1,200-1,600 ring is still built, as the far horizon behind it. ROUND-05 moved the ridge in, made
+--- it 2x taller and turned it dark blue-green: at 480-620 studs every mass is 33..78 px tall on the
+--- critic's 1366 x 728 frame instead of the 21 px a 55-stud mass read at round-04's 1,333 studs, and
+--- 40 masses 6.15 deg apart (52..67 studs of arc) overlap each other by at least 83 studs, so the
+--- silhouette is continuous. Long axis tangential to the arc, base on the ground plane, never
+--- colliding — 32 of the 40 masses are wholly inside the aerial frame and the other 8 are the two
+--- ends that run off the frame's left and right edges.
 local function buildAerialRidge(metrics: Metrics, parts: { PartSpec }): number
 	local steps = math.max(AERIAL_RIDGE_COUNT - 1, 1)
 	for index = 1, AERIAL_RIDGE_COUNT do
@@ -3950,12 +4116,13 @@ local function buildAerialRidge(metrics: Metrics, parts: { PartSpec }): number
 		table.insert(parts, {
 			name = `AerialRidge_{index}`,
 			x = metrics.centerX + math.cos(angle) * radius,
+			-- Stands on the ground plane: base at y 0, top at y = height.
 			y = height / 2,
 			z = metrics.centerZ + math.sin(angle) * radius,
 			sx = width,
 			sy = height,
 			sz = depth,
-			color = HORIZON_COLORS[colorSeed % #HORIZON_COLORS + 1],
+			color = AERIAL_RIDGE_COLORS[colorSeed % #AERIAL_RIDGE_COLORS + 1],
 			material = if height >= HORIZON_HILL_MIN_HEIGHT then "Grass" else "LeafyGrass",
 			tags = { AERIAL_RIDGE_TAG },
 			collide = false,
@@ -3963,6 +4130,318 @@ local function buildAerialRidge(metrics: Metrics, parts: { PartSpec }): number
 		})
 	end
 	return AERIAL_RIDGE_COUNT
+end
+
+--- Three boats alongside the timber piers (8 parts each): hull, bow wedge, deck, cabin, glazed band,
+--- cabin roof, mast and a brass lamp. Moored east of the pier planks, in the 20 studs of open water
+--- the piers leave (x 588..608). Everything is anchored and static, so nothing can drift into a
+--- slab, and nothing collides (the canal is decoration, not a route).
+local function buildCanalBoats(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): number
+	local westBankX = metrics.spanX + layout.ROAD_STUDS -- 576: the canal's city-side bank
+	-- Pier planks reach x 576..588, so the water a boat can float in starts at 588 and ends at 608.
+	local boatX = westBankX + BOAT_X_OFFSET -- 596: 592.5..599.5 of hull in 588..608 of water
+	local count = 0
+	for index = 1, CANAL_BOAT_COUNT do
+		local z = PIER_Z[index] + BOAT_Z_OFFSET
+		-- Hull top at the freeboard, bottom CANAL_BOAT_DRAFT under the waterline, so the hull
+		-- genuinely straddles y 0.75 instead of sitting on top of it.
+		local hullTopY = BOAT_WATERLINE_Y + CANAL_BOAT_FREEBOARD
+		local hullCentreY = (hullTopY + (BOAT_WATERLINE_Y - CANAL_BOAT_DRAFT)) / 2
+		-- 1. Hull.
+		table.insert(parts, {
+			name = `CanalBoat{index}_Hull`,
+			x = boatX,
+			y = hullCentreY,
+			z = z,
+			sx = CANAL_BOAT_BEAM,
+			sy = CANAL_BOAT_DRAFT + CANAL_BOAT_FREEBOARD,
+			sz = CANAL_BOAT_LENGTH,
+			color = BOAT_HULL_COLOR,
+			material = "WoodPlanks",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+		})
+		-- 2. Bow: a wedge reads as a point from above, which is the whole aerial cue.
+		table.insert(parts, {
+			name = `CanalBoat{index}_Bow`,
+			x = boatX,
+			y = hullCentreY,
+			z = z + CANAL_BOAT_LENGTH / 2 - 1,
+			sx = CANAL_BOAT_BEAM * 0.72,
+			sy = CANAL_BOAT_DRAFT + CANAL_BOAT_FREEBOARD,
+			sz = CANAL_BOAT_BEAM * 0.72,
+			color = BOAT_HULL_COLOR,
+			material = "WoodPlanks",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+			ry = 45,
+		})
+		-- 3. Deck planking: the pale top surface that makes the boat read from straight above.
+		table.insert(parts, {
+			name = `CanalBoat{index}_Deck`,
+			x = boatX,
+			y = hullTopY + BOAT_DECK_HEIGHT / 2,
+			z = z,
+			sx = CANAL_BOAT_BEAM - 0.6,
+			sy = BOAT_DECK_HEIGHT,
+			sz = CANAL_BOAT_LENGTH - 1,
+			color = BOAT_DECK_COLOR,
+			material = "WoodPlanks",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+		})
+		-- 4. Cabin + 5. glazed band + 6. roof: one cream cabin with a glass stripe and an overhanging
+		-- slate roof, the same read as the city's own two-band walls.
+		local cabinBaseY = hullTopY + BOAT_DECK_HEIGHT
+		table.insert(parts, {
+			name = `CanalBoat{index}_Cabin`,
+			x = boatX,
+			y = cabinBaseY + BOAT_CABIN_HEIGHT / 2,
+			z = z - 1.5,
+			sx = CANAL_BOAT_BEAM - 2.4,
+			sy = BOAT_CABIN_HEIGHT,
+			sz = BOAT_CABIN_LENGTH,
+			color = PALETTE.cream,
+			material = "SmoothPlastic",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+		})
+		table.insert(parts, {
+			name = `CanalBoat{index}_CabinGlass`,
+			x = boatX,
+			y = cabinBaseY + BOAT_CABIN_HEIGHT * 0.62,
+			z = z - 1.5,
+			sx = CANAL_BOAT_BEAM - 2.2,
+			sy = BOAT_CABIN_HEIGHT * 0.42,
+			sz = BOAT_CABIN_LENGTH + 0.2,
+			color = BOAT_GLASS_COLOR,
+			material = "Glass",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+		})
+		table.insert(parts, {
+			name = `CanalBoat{index}_CabinRoof`,
+			x = boatX,
+			y = cabinBaseY + BOAT_CABIN_HEIGHT + BOAT_ROOF_HEIGHT / 2,
+			z = z - 1.5,
+			sx = CANAL_BOAT_BEAM - 1.8,
+			sy = BOAT_ROOF_HEIGHT,
+			sz = BOAT_CABIN_LENGTH + 1.2,
+			color = PALETTE.slate,
+			material = "Slate",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+		})
+		-- 7. Mast + 8. brass lamp at its head: the one vertical that reads over the water.
+		local mastBaseY = hullTopY + BOAT_DECK_HEIGHT
+		table.insert(parts, {
+			name = `CanalBoat{index}_Mast`,
+			x = boatX,
+			y = mastBaseY + BOAT_MAST_HEIGHT / 2,
+			z = z + CANAL_BOAT_LENGTH / 2 - 2.5,
+			sx = 0.4,
+			sy = BOAT_MAST_HEIGHT,
+			sz = 0.4,
+			color = PALETTE.slate,
+			material = "Metal",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+		})
+		table.insert(parts, {
+			name = `CanalBoat{index}_Lamp`,
+			x = boatX,
+			y = mastBaseY + BOAT_MAST_HEIGHT + BOAT_LAMP_SIZE / 2,
+			z = z + CANAL_BOAT_LENGTH / 2 - 2.5,
+			sx = BOAT_LAMP_SIZE,
+			sy = BOAT_LAMP_SIZE,
+			sz = BOAT_LAMP_SIZE,
+			color = PALETTE.brass,
+			material = "Neon",
+			tags = { CANAL_BOAT_TAG },
+			collide = false,
+			shape = "Ball",
+		})
+		count += CANAL_BOAT_PARTS
+	end
+	return count
+end
+
+--- The two-car train standing at the station platform (5 parts a car): brick body, a glazed band, a
+--- slate roof, an underframe and a cream livery stripe. It is built ON the existing track pair, so
+--- its centreline is derived from the same expression buildDocks uses for the rails (bankX + 2 +
+--- track * 4), and it stands inside the 44-stud track run (z 6..50) with 2 studs of coupling gap
+--- between the cars. Static: a moving consist would be an engine concern, and the tile only asks
+--- the aerial frame for a life beat.
+local function buildRailTrain(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): number
+	local westBankX = metrics.spanX + layout.ROAD_STUDS
+	local bankX = westBankX + CANAL_WIDTH
+	-- Mid-way between the two rails (track 1 at +6, track 2 at +10 from bankX).
+	local trainX = bankX + 8
+	local railTopY = STATION_PAD_HEIGHT + 0.2
+	local consist = RAIL_TRAIN_COUNT * TRAIN_CAR_LENGTH + (RAIL_TRAIN_COUNT - 1) * TRAIN_CAR_GAP
+	-- Start the consist at the south end of the track run so both cars stand over rail.
+	local firstZ = STATION_Z - consist / 2 + TRAIN_CAR_LENGTH / 2
+	local bodyCentreY = TRAIN_BODY_BOTTOM_Y + TRAIN_BODY_HEIGHT / 2
+	local count = 0
+	for car = 1, RAIL_TRAIN_COUNT do
+		local z = firstZ + (car - 1) * (TRAIN_CAR_LENGTH + TRAIN_CAR_GAP)
+		table.insert(parts, {
+			name = `RailTrain_Car{car}_Body`,
+			x = trainX,
+			y = bodyCentreY,
+			z = z,
+			sx = TRAIN_CAR_BEAM,
+			sy = TRAIN_BODY_HEIGHT,
+			sz = TRAIN_CAR_LENGTH,
+			color = TRAIN_LIVERY,
+			material = "SmoothPlastic",
+			tags = { RAIL_TRAIN_TAG },
+		})
+		table.insert(parts, {
+			name = `RailTrain_Car{car}_Windows`,
+			x = trainX,
+			y = bodyCentreY + TRAIN_BODY_HEIGHT / 2 - TRAIN_WINDOW_HEIGHT / 2 - 0.15,
+			z = z,
+			sx = TRAIN_CAR_BEAM + 0.2,
+			sy = TRAIN_WINDOW_HEIGHT,
+			sz = TRAIN_CAR_LENGTH - 3,
+			color = BOAT_GLASS_COLOR,
+			material = "Glass",
+			tags = { RAIL_TRAIN_TAG },
+			collide = false,
+		})
+		table.insert(parts, {
+			name = `RailTrain_Car{car}_Roof`,
+			x = trainX,
+			y = TRAIN_BODY_BOTTOM_Y + TRAIN_BODY_HEIGHT + TRAIN_ROOF_HEIGHT / 2,
+			z = z,
+			sx = TRAIN_CAR_BEAM + TRAIN_ROOF_OVERHANG,
+			sy = TRAIN_ROOF_HEIGHT,
+			sz = TRAIN_CAR_LENGTH + TRAIN_ROOF_OVERHANG,
+			color = PALETTE.slate,
+			material = "Slate",
+			tags = { RAIL_TRAIN_TAG },
+		})
+		table.insert(parts, {
+			name = `RailTrain_Car{car}_Underframe`,
+			x = trainX,
+			y = railTopY + TRAIN_SKIRT_HEIGHT / 2,
+			z = z,
+			sx = TRAIN_CAR_BEAM - 1,
+			sy = TRAIN_SKIRT_HEIGHT,
+			sz = TRAIN_CAR_LENGTH - 2,
+			color = PALETTE.asphalt,
+			material = "Metal",
+			tags = { RAIL_TRAIN_TAG },
+			collide = false,
+		})
+		table.insert(parts, {
+			name = `RailTrain_Car{car}_Stripe`,
+			x = trainX,
+			y = TRAIN_BODY_BOTTOM_Y + TRAIN_STRIPE_HEIGHT / 2 + 0.15,
+			z = z,
+			sx = TRAIN_CAR_BEAM + 0.2,
+			sy = TRAIN_STRIPE_HEIGHT,
+			sz = TRAIN_CAR_LENGTH - 0.4,
+			color = PALETTE.cream,
+			material = "SmoothPlastic",
+			tags = { RAIL_TRAIN_TAG },
+			collide = false,
+		})
+		count += RAIL_TRAIN_CAR_PARTS
+	end
+	return count
+end
+
+--- Bridge continuity: for every bridge row, two deck-edge parapets, a stone landing under each end
+--- and four quay pieces carrying each bank's kerb past the deck. All of it is decoration (no
+--- collision), so a player walking a bridge is never blocked by the fix.
+local function buildBridgeDetails(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): number
+	local canalX = metrics.spanX + layout.ROAD_STUDS + CANAL_WIDTH / 2
+	local westBankX = metrics.spanX + layout.ROAD_STUDS
+	local eastBankX = westBankX + CANAL_WIDTH
+	local deckTopY = BRIDGE_CENTER_Y + BRIDGE_HEIGHT / 2
+	local landingY = (BRIDGE_LANDING_TOP_Y + BRIDGE_LANDING_BOTTOM_Y) / 2
+	local landingHeight = BRIDGE_LANDING_TOP_Y - BRIDGE_LANDING_BOTTOM_Y
+	local quayY = BRIDGE_QUAY_TOP_Y - BRIDGE_QUAY_HEIGHT / 2
+	local count = 0
+	for _, row in BRIDGE_ROWS do
+		local deckZ = (row - 1) * metrics.blockPitch
+			+ (layout.SLABS_PER_SIDE * layout.SLAB_STUDS) / 2
+		-- 1. Landings: stone blocks straddling each bank's water line, so the deck end, the bank and
+		-- the water's edge meet in one solid piece instead of three planes meeting in a seam.
+		table.insert(parts, {
+			name = `Bridge{row}_LandingWest`,
+			x = westBankX,
+			y = landingY,
+			z = deckZ,
+			sx = BRIDGE_LANDING_WIDTH_WEST,
+			sy = landingHeight,
+			sz = BRIDGE_LANDING_LENGTH,
+			color = CANAL_QUAY_COLOR,
+			material = "Concrete",
+			tags = { BRIDGE_LANDING_TAG },
+			collide = false,
+		})
+		table.insert(parts, {
+			name = `Bridge{row}_LandingEast`,
+			x = eastBankX,
+			y = landingY,
+			z = deckZ,
+			sx = BRIDGE_LANDING_WIDTH_EAST,
+			sy = landingHeight,
+			sz = BRIDGE_LANDING_LENGTH,
+			color = CANAL_QUAY_COLOR,
+			material = "Concrete",
+			tags = { BRIDGE_LANDING_TAG },
+			collide = false,
+		})
+		count += BRIDGE_LANDING_COUNT
+		-- 2. Parapets: a cream balustrade on each deck edge, so the bridge has a silhouette above
+		-- the water line instead of reading as a floating plank.
+		for side = 1, 2 do
+			local direction = if side == 1 then -1 else 1
+			table.insert(parts, {
+				name = `Bridge{row}_Parapet{side}`,
+				x = canalX,
+				y = deckTopY + BRIDGE_PARAPET_HEIGHT / 2,
+				z = deckZ + direction * (BRIDGE_WIDTH / 2 - BRIDGE_PARAPET_THICKNESS / 2),
+				sx = BRIDGE_LENGTH,
+				sy = BRIDGE_PARAPET_HEIGHT,
+				sz = BRIDGE_PARAPET_THICKNESS,
+				color = PALETTE.cream,
+				material = "Concrete",
+				tags = { BRIDGE_PARAPET_TAG },
+				collide = false,
+			})
+		end
+		count += BRIDGE_PARAPET_COUNT
+		-- 3. Quays: each bank's kerb continues 16 studs past both deck edges (butting them exactly,
+		-- so the water's edge has no hole where the bridge cuts it).
+		local deckHalfZ = BRIDGE_WIDTH / 2
+		for side = 1, 2 do
+			local direction = if side == 1 then -1 else 1
+			local quayZ = deckZ + direction * (deckHalfZ + BRIDGE_QUAY_LENGTH / 2)
+			for bank = 1, 2 do
+				local bankX = if bank == 1 then westBankX else eastBankX
+				table.insert(parts, {
+					name = `Bridge{row}_Quay{bank}{side}`,
+					x = bankX,
+					y = quayY,
+					z = quayZ,
+					sx = BRIDGE_QUAY_WIDTH,
+					sy = BRIDGE_QUAY_HEIGHT,
+					sz = BRIDGE_QUAY_LENGTH,
+					color = CANAL_QUAY_COLOR,
+					material = CANAL_QUAY_MATERIAL,
+					tags = { BRIDGE_QUAY_TAG },
+					collide = false,
+				})
+			end
+		end
+		count += BRIDGE_QUAY_COUNT
+	end
+	return count
 end
 
 --- The ground the city stands on (one plate) plus up to 12 tonal field patches in the 600..740-stud ring
@@ -4144,6 +4623,9 @@ function WorldGenPlan.plan(
 	local dashCount, crosswalkCount = buildRoadMarkings(layout, metrics, parts)
 	local parkPartCount, treeCount, benchCount = buildPark(layout, metrics, parts)
 	local dockCount = buildDocks(layout, metrics, parts)
+	local canalBoatCount = buildCanalBoats(layout, metrics, parts)
+	local railTrainCount = buildRailTrain(layout, metrics, parts)
+	local bridgePartCount = buildBridgeDetails(layout, metrics, parts)
 	local shorelineCount = buildShoreline(layout, metrics, parts)
 	local carpetCount, carpetLabelCount = buildOwnerCarpets(layout, metrics, parts)
 	local kerbCount = buildPlotKerbs(layout, metrics, parts)
@@ -4188,6 +4670,14 @@ function WorldGenPlan.plan(
 			treeCount = treeCount,
 			benchCount = benchCount,
 			dockCount = dockCount,
+			canalBoatCount = canalBoatCount,
+			railTrainCount = railTrainCount,
+			-- Per bridge: 2 landings + 2 parapets + 4 quay pieces, so the counts are per-bridge
+			-- times the number of bridge rows.
+			bridgeLandingCount = #BRIDGE_ROWS * BRIDGE_LANDING_COUNT,
+			bridgeParapetCount = #BRIDGE_ROWS * BRIDGE_PARAPET_COUNT,
+			bridgeQuayCount = #BRIDGE_ROWS * BRIDGE_QUAY_COUNT,
+			bridgePartCount = bridgePartCount,
 			roofDetailCount = roofStats.caps + roofStats.clusters,
 			roofCapCount = roofStats.caps,
 			roofClusterCount = roofStats.clusters,
@@ -4288,6 +4778,89 @@ end
 --- Colour of a district's slabs (nil for an unknown district) — handy for UI legends.
 function WorldGenPlan.colorOfDistrict(district: string): Rgb?
 	return DISTRICT_COLORS[district]
+end
+
+--- The near aerial ridge's build band (round-05), exported so the spec re-derives the SVG-ish
+--- placement maths from the constants instead of copying numbers: the ring lives between radius
+--- `radiusMin` and `radiusMin + radiusSpread` of the city centre, on `arcStart`..`arcEnd` degrees,
+--- `count` masses, `heightMin`..`heightMin + heightSpread` studs tall.
+export type AerialRidgeBand = {
+	count: number,
+	arcStart: number,
+	arcEnd: number,
+	radiusMin: number,
+	radiusSpread: number,
+	heightMin: number,
+	heightSpread: number,
+	widthMin: number,
+	widthSpread: number,
+	depthMin: number,
+	depthSpread: number,
+	-- How many degrees of bearing a mass covers, i.e. how much the ring's silhouette is built out
+	-- of overlapping pieces rather than gaps.
+	bearingStep: number,
+}
+
+function WorldGenPlan.aerialRidgeBand(): AerialRidgeBand
+	local steps = math.max(AERIAL_RIDGE_COUNT - 1, 1)
+	return {
+		count = AERIAL_RIDGE_COUNT,
+		arcStart = AERIAL_RIDGE_ARC_START,
+		arcEnd = AERIAL_RIDGE_ARC_END,
+		radiusMin = AERIAL_RIDGE_RADIUS_MIN,
+		radiusSpread = AERIAL_RIDGE_RADIUS_SPREAD,
+		heightMin = AERIAL_RIDGE_HEIGHT_MIN,
+		heightSpread = AERIAL_RIDGE_HEIGHT_SPREAD,
+		widthMin = AERIAL_RIDGE_WIDTH_MIN,
+		widthSpread = AERIAL_RIDGE_WIDTH_SPREAD,
+		depthMin = AERIAL_RIDGE_DEPTH_MIN,
+		depthSpread = AERIAL_RIDGE_DEPTH_SPREAD,
+		bearingStep = (AERIAL_RIDGE_ARC_END - AERIAL_RIDGE_ARC_START) / steps,
+	}
+end
+
+--- The aerial frame in pixels for a point: where it lands on the critic's 1366 x 728 viewport, and
+--- how many pixels one stud spans at its depth. Exported so the spec (and a QA camera script) can
+--- prove "this silhouette is N px tall in the deliverable frame" instead of arguing about it.
+export type AerialPixel = {
+	-- Pixel coordinates on the 1366 x 728 frame, origin top-left.
+	x: number,
+	y: number,
+	-- Studs along the camera axis (> 0: in front of the camera).
+	along: number,
+	-- Pixels one world stud subtends at that depth.
+	pixelsPerStud: number,
+	inFrame: boolean,
+}
+
+WorldGenPlan.AERIAL_VIEWPORT_WIDTH = AERIAL_VIEWPORT_WIDTH
+WorldGenPlan.AERIAL_VIEWPORT_HEIGHT = AERIAL_VIEWPORT_HEIGHT
+
+function WorldGenPlan.aerialPixel(x: number, y: number, z: number): AerialPixel
+	local view = WorldGenPlan.aerialView(x, y, z)
+	local along = view.along
+	local halfWidth = math.tan(AERIAL_HALF_HORIZONTAL)
+	local halfHeight = math.tan(AERIAL_HALF_VERTICAL)
+	local pixelsPerStud = AERIAL_VIEWPORT_HEIGHT / (2 * halfHeight * math.max(along, 1e-6))
+	if along <= 0 then
+		-- Behind the camera: report the frustum's own answer, but no meaningful pixel.
+		return {
+			x = math.huge,
+			y = math.huge,
+			along = along,
+			pixelsPerStud = pixelsPerStud,
+			inFrame = false,
+		}
+	end
+	return {
+		x = AERIAL_VIEWPORT_WIDTH / 2
+			+ math.tan(math.rad(view.horizontal)) / halfWidth * (AERIAL_VIEWPORT_WIDTH / 2),
+		y = AERIAL_VIEWPORT_HEIGHT / 2
+			- math.tan(math.rad(view.vertical)) / halfHeight * (AERIAL_VIEWPORT_HEIGHT / 2),
+		along = along,
+		pixelsPerStud = pixelsPerStud,
+		inFrame = view.inFrame,
+	}
 end
 
 return WorldGenPlan

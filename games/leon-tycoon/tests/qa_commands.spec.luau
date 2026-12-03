@@ -566,7 +566,9 @@ return function(t, m)
 	-- registers exactly the canonical names this module advertises, and nothing else.
 	t:test("round-05: every advertised QA command has a registered handler", function()
 		local names = QACommandSet.names()
-		assert(#names == 26, `the surface advertises {#names} commands, expected 26`)
+		-- 26 through round-05 + the six round-06 commands (Map.counts, Map.open, Manage.open,
+		-- Offline.rejoin, Campaign.drive, Upgrade.drive).
+		assert(#names == 32, `the surface advertises {#names} commands, expected 32`)
 
 		-- The engine shell registers one handler per canonical name, so a full registry covers all.
 		local full = QACommandSet.handlerCoverage(names)
@@ -851,5 +853,308 @@ return function(t, m)
 	t:test("the asset scan id is the one the console has been reporting", function()
 		assert(QACommandSet.ASSET_SCAN_ID == 203785492, "the scan must hunt the real asset id")
 		assert(QACommandSet.ASSET_SCAN_ID % 1 == 0, "an asset id is whole")
+	end)
+
+	-- ── round-06 #1: the map header counts are live truth, and `Map.counts` proves it ──────────
+	-- ROUND-05 CRITIC: "map header says '1 business' with 2 live businesses". The header is a client
+	-- render, so the command has to compare a SERVER count with the count the header was rendered from -
+	-- and the comparison itself has to be one pure rule both sides call. That rule is compareCounts.
+	t:test(
+		"round-06: compareCounts proves a header against the registry, field by field",
+		function()
+			local registry = {
+				total = 48,
+				owned = 3,
+				yours = 2,
+				rivals = 1,
+				forSale = 41,
+				parks = 4,
+				businesses = 2,
+			}
+			local same = QACommandSet.compareCounts(registry, registry)
+			assert(same.match == true, "identical tallies must match")
+			assert(#same.drift == 0, "no drift on identical tallies")
+			assert(
+				same.header
+					== "48 blocks \u{00b7} 41 for sale \u{00b7} 2 yours \u{00b7} 2 businesses",
+				`the header line must be the map's: {same.header}`
+			)
+
+			-- No payload yet: the header cannot be live, and that is reported WITHOUT inventing a drift field.
+			local none = QACommandSet.compareCounts(registry, nil)
+			assert(none.match == false, "no CitySync means the header is not registry truth")
+			assert(#none.drift == 0, "a missing payload is not a field mismatch")
+			assert(
+				string.find(none.synced, "no CitySync", 1, true) ~= nil,
+				`the report must say what is missing: {none.synced}`
+			)
+
+			-- THE ROUND-05 BUG, reproduced: a header rendered from a cache that knew one business.
+			local stale = {
+				total = 48,
+				owned = 3,
+				yours = 2,
+				rivals = 1,
+				forSale = 41,
+				parks = 4,
+				businesses = 1,
+			}
+			local drift = QACommandSet.compareCounts(registry, stale)
+			assert(drift.match == false, "1 business vs 2 must not match")
+			assert(
+				#drift.drift == 1 and drift.drift[1] == "businesses",
+				"the drift names the field"
+			)
+			assert(
+				string.find(drift.synced, "1 business", 1, true) ~= nil,
+				`the synced line must show the stale number: {drift.synced}`
+			)
+
+			-- Every field is compared, in declaration order (so two runs print the same report).
+			local wrong = {
+				total = 47,
+				owned = 0,
+				yours = 0,
+				rivals = 0,
+				forSale = 0,
+				parks = 0,
+				businesses = 0,
+			}
+			local all = QACommandSet.compareCounts(registry, wrong)
+			assert(#all.drift == 7, `{`{#all.drift}`} drifted fields, expected 7`)
+			assert(all.drift[1] == "total", `drift[1] is {all.drift[1]}`)
+			assert(all.drift[7] == "businesses", `drift[7] is {all.drift[7]}`)
+
+			-- Junk in, a number out: NaN / +/-inf / negatives / fractions heal to whole counts.
+			local junk = QACommandSet.compareCounts({
+				total = 0 / 0,
+				owned = math.huge,
+				yours = -1,
+				rivals = 1.7,
+				forSale = 0,
+				parks = 0,
+				businesses = 0,
+			}, nil)
+			assert(string.find(junk.registry, "nan", 1, true) == nil, `no NaN: {junk.registry}`)
+			assert(string.find(junk.registry, "inf", 1, true) == nil, `no inf: {junk.registry}`)
+			assert(
+				string.find(junk.registry, "0 blocks", 1, true) == 1,
+				`NaN heals to 0: {junk.registry}`
+			)
+			assert(
+				string.find(junk.registry, "1 rival", 1, true) ~= nil,
+				`1.7 rivals floors to 1: {junk.registry}`
+			)
+		end
+	)
+
+	t:test("round-06: the header line is byte-for-byte what the map view model renders", function()
+		local MapViewModel = m["game/MapViewModel"]
+		local ownedSlabs = { "B11:S11", "B11:S12", "B12:S11" }
+		local businessSlabs = { "B11:S11", "B12:S11" }
+		local models = MapViewModel.blocks(CityLogic, {
+			ownedSlabs = ownedSlabs,
+			businessSlabs = businessSlabs,
+			ownerBlocks = nil,
+			localUserId = 7,
+		})
+		local owners = CityLogic.blockOwners({
+			["B11:S11"] = 7,
+			["B11:S12"] = 7,
+			["B12:S11"] = 7,
+		})
+		local tallies = CityLogic.cityTallies(owners, 7, businessSlabs)
+		assert(
+			tallies.businesses == 2,
+			`the fixture carries 2 businesses, got {tallies.businesses}`
+		)
+		assert(
+			QACommandSet.headerLine(tallies) == MapViewModel.subtitle(models),
+			`the QA header line must be the map's line: "{QACommandSet.headerLine(tallies)}" vs `
+				.. `"{MapViewModel.subtitle(models)}"`
+		)
+		-- ... and a city with no business does not mention businesses at all.
+		local empty = CityLogic.cityTallies({}, 7, {})
+		assert(empty.businesses == 0, "no businesses in an empty city")
+		assert(
+			string.find(QACommandSet.headerLine(empty), "business", 1, true) == nil,
+			`no business clause with 0 businesses: {QACommandSet.headerLine(empty)}`
+		)
+	end)
+
+	t:test(
+		"round-06: the panel capture commands are registered with their argument rules",
+		function()
+			local counts = QACommandSet.get("Map.counts")
+			assert(counts ~= nil, "Map.counts must exist")
+			assert(#counts.args == 0, "Map.counts takes no arguments")
+			assert(QACommandSet.parseArgs(counts, {}) ~= nil, "Map.counts parses {}")
+			assert(#counts.summary > 0 and #counts.example > 0, "Map.counts needs help text")
+			assert(
+				string.find(counts.summary, "registry", 1, true) ~= nil,
+				`the summary must promise the registry comparison: {counts.summary}`
+			)
+
+			local mapOpen = QACommandSet.get("Map.open")
+			assert(mapOpen ~= nil, "Map.open must exist")
+			assert(
+				#mapOpen.args == 1,
+				`Map.open takes one optional block, has {#mapOpen.args} args`
+			)
+			assert(
+				mapOpen.args[1].name == "blockId" and mapOpen.args[1].optional == true,
+				"the one argument is the optional blockId"
+			)
+			local bare = QACommandSet.parseArgs(mapOpen, {})
+			assert(bare ~= nil and bare.blockId == nil, "Map.open may pick its own block")
+			assert(QACommandSet.parseArgs(mapOpen, { blockId = "B12" }) ~= nil, "a block id parses")
+			assert(
+				QACommandSet.parseArgs(mapOpen, { blockId = "B12:S34" }) == nil,
+				"a slab id is not a block id"
+			)
+
+			local manage = QACommandSet.get("Manage.open")
+			assert(manage ~= nil, "Manage.open must exist")
+			assert(
+				#manage.args == 1,
+				`Manage.open takes one optional slab, has {#manage.args} args`
+			)
+			assert(
+				manage.args[1].name == "slabId" and manage.args[1].optional == true,
+				"the one argument is the optional slabId"
+			)
+			local manageBare = QACommandSet.parseArgs(manage, {})
+			assert(
+				manageBare ~= nil and manageBare.slabId == nil,
+				"the first business is the default"
+			)
+			assert(
+				QACommandSet.parseArgs(manage, { slabId = "B12:S34" }) ~= nil,
+				"a slab id parses"
+			)
+			assert(QACommandSet.parseArgs(manage, { slabId = "B12" }) == nil, "not a slab id")
+			assert(
+				QACommandSet.parseArgs(manage, { slabId = "b12:s34" }) == nil,
+				"slab ids are uppercase"
+			)
+		end
+	)
+
+	-- ── round-06 #3: the offline / campaign / upgrade re-drive ────────────────────────────────
+	t:test("round-06: the M2 drive commands carry the game's own bounds", function()
+		assert(
+			QACommandSet.MAX_UPGRADE_TIER == BusinessLogic.MAX_UPGRADE_TIER,
+			`the QA cap {QACommandSet.MAX_UPGRADE_TIER} must be the game's `
+				.. `{BusinessLogic.MAX_UPGRADE_TIER}`
+		)
+		assert(QACommandSet.MAX_UPGRADE_TIER == 3, "R13 caps a track at tier 3")
+
+		local rejoin = QACommandSet.get("Offline.rejoin")
+		assert(rejoin ~= nil, "Offline.rejoin must exist")
+		assert(#rejoin.args == 1 and rejoin.args[1].name == "hours", "one hours argument")
+		assert(QACommandSet.parseArgs(rejoin, { hours = 0 }) ~= nil, "a 0-hour rejoin is legal")
+		assert(QACommandSet.parseArgs(rejoin, { hours = 14 }) ~= nil, "14 hours parses")
+		assert(
+			QACommandSet.parseArgs(rejoin, { hours = QACommandSet.MAX_SIMULATE_HOURS }) ~= nil,
+			"the catch-up cap is inclusive"
+		)
+		assert(
+			QACommandSet.parseArgs(rejoin, { hours = QACommandSet.MAX_SIMULATE_HOURS + 1 }) == nil,
+			"beyond the catch-up cap must be refused"
+		)
+		assert(QACommandSet.parseArgs(rejoin, { hours = -1 }) == nil, "negative hours refused")
+		assert(QACommandSet.parseArgs(rejoin, { hours = 0 / 0 }) == nil, "NaN hours refused")
+		assert(QACommandSet.parseArgs(rejoin, {}) == nil, "hours is required")
+		-- One window for both offline commands: a rejoin cannot replay more than the catch-up does.
+		assert(QACommandSet.parseArgs(QACommandSet.get("Offline.simulate"), {
+			hours = QACommandSet.MAX_SIMULATE_HOURS,
+		}) ~= nil, "Offline.simulate shares the cap")
+
+		local campaign = QACommandSet.get("Campaign.drive")
+		assert(campaign ~= nil, "Campaign.drive must exist")
+		assert(#campaign.args == 1 and campaign.args[1].optional == true, "slabId is optional")
+		local campaignBare = QACommandSet.parseArgs(campaign, {})
+		assert(
+			campaignBare ~= nil and campaignBare.slabId == nil,
+			"the first business is the default"
+		)
+		assert(
+			QACommandSet.parseArgs(campaign, { slabId = "B12:S34" }) ~= nil,
+			"a named business parses"
+		)
+		assert(
+			QACommandSet.parseArgs(campaign, { slabId = "nope" }) == nil,
+			"a junk slab id is refused"
+		)
+
+		local upgrade = QACommandSet.get("Upgrade.drive")
+		assert(upgrade ~= nil, "Upgrade.drive must exist")
+		assert(#upgrade.args == 2, `Upgrade.drive takes slabId + tier, has {#upgrade.args} args`)
+		assert(
+			upgrade.args[2].name == "tier" and upgrade.args[2].optional == true,
+			"the second argument is the optional tier"
+		)
+		local upgradeBare = QACommandSet.parseArgs(upgrade, {})
+		assert(upgradeBare ~= nil and upgradeBare.tier == nil, "tier defaults to the cap")
+		assert(QACommandSet.parseArgs(upgrade, { tier = 1 }) ~= nil, "tier 1 parses")
+		assert(QACommandSet.parseArgs(upgrade, { tier = 3 }) ~= nil, "tier 3 parses")
+		assert(QACommandSet.parseArgs(upgrade, { tier = 4 }) == nil, "there is no tier 4")
+		assert(QACommandSet.parseArgs(upgrade, { tier = 0 }) == nil, "tier 0 is not buyable")
+		assert(QACommandSet.parseArgs(upgrade, { tier = 2.5 }) == nil, "tiers are whole")
+
+		-- The cap the command probes is the cap the guard enforces.
+		local capped = BusinessLogic.buyUpgrade({ track = "supplier", tier = 3, cash = 1e9 })
+		assert(capped.ok == false and capped.reason == "cap", "tier 3 is the cap")
+		local next = BusinessLogic.buyUpgrade({ track = "supplier", tier = 2, cash = 1e9 })
+		assert(next.ok == true and next.tier == 3, "tier 2 -> 3 is buyable")
+	end)
+
+	t:test("round-06: the rejoin and campaign stamps are quotable and heal junk", function()
+		assert(
+			QACommandSet.rejoinDayLine(305, 2, 1240, 2)
+				== "day 305: 2 settlement lines, net 1240, 2 profitable businesses",
+			`unexpected day line: {QACommandSet.rejoinDayLine(305, 2, 1240, 2)}`
+		)
+		assert(
+			QACommandSet.rejoinDayLine(305, 1, -40, 0)
+				== "day 305: 1 settlement line, net -40, 0 profitable businesses",
+			"one line is singular"
+		)
+		local junk = QACommandSet.rejoinDayLine(0 / 0, math.huge, math.huge, -3)
+		assert(string.find(junk, "day 0:", 1, true) == 1, `junk heals to day 0: {junk}`)
+		assert(string.find(junk, "nan", 1, true) == nil, `no NaN in the log: {junk}`)
+
+		local campaign = QACommandSet.campaignStamp("B12:S34", 3, 300, 1.25, 86370)
+		assert(
+			campaign == "campaign on B12:S34 (3\u{2605}): cost 300, demand x1.25, 86370s left",
+			`unexpected campaign line: {campaign}`
+		)
+		local flat = QACommandSet.campaignStamp("B12:S34", 0 / 0, 0 / 0, 0 / 0, 0 / 0)
+		assert(
+			string.find(flat, "demand x1.00", 1, true) ~= nil,
+			`a junk multiplier heals to x1.00: {flat}`
+		)
+		assert(string.find(flat, "nan", 1, true) == nil, `no NaN in the log: {flat}`)
+		assert(string.find(flat, "(1\u{2605})", 1, true) ~= nil, `junk stars heal to 1: {flat}`)
+	end)
+
+	t:test("round-06: the new commands are listed by help in registry order", function()
+		local help = QACommandSet.help(nil)
+		for _, name in
+			{
+				"Map.counts",
+				"Map.open",
+				"Manage.open",
+				"Offline.rejoin",
+				"Campaign.drive",
+				"Upgrade.drive",
+			}
+		do
+			local spec = QACommandSet.get(name)
+			assert(spec ~= nil, `{name} must be canonical`)
+			assert(string.find(help, `  {name} `, 1, true) ~= nil, `{name} must be listed by help`)
+			assert(#spec.aliases == 0, `{name} has no legacy alias`)
+			assert(#spec.summary > 0 and #spec.example > 0, `{name} needs help text`)
+		end
 	end)
 end

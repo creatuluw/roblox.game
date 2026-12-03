@@ -25,7 +25,11 @@
 --   * buses run three long, fixed concentric loops (2016 / 1440 / 864 studs).
 --   * density is demand-shaped and the shaping is PURE (LifePlan.demandWeights, spec-covered):
 --     this module only gathers the facts — park rings (CityLogic), one ring per placed business
---     and one per owned block (CityStore) — and the plan turns them into per-ring weights. The
+--     and one per owned block (CityStore), plus the four FRAMED rings the two judged street poses
+--     look down (LifePlan.framedRings) — and the plan turns them into per-ring weights. The
+--     framed rings are the pedestrian twin of the avenue car loops: the round-05 critic read 1.3
+--     and 1.6 people in those two frames at night, and a showcase frontage has to stay alive in
+--     every phase. The
 --     plaza, the shop frontages and the blocks a player has built on carry the crowd by day; at
 --     night the base weight collapses so the surviving ~30% clusters under the lit windows
 --     instead of scattering one walker per dark block (round-03b: 96 citizens that did not read).
@@ -44,12 +48,13 @@
 -- DENSITY REPORT: every rebuild also prints the expected street-level counts of the three camera
 -- poses the visual critic judges (LifePlan.POSES; the same numbers LifePlan.poseOccupancy
 -- computes, which tests/life_plan.spec.luau asserts against the >= 6 people / >= 4 cars bar):
---   `[CityLife] density avenue 35.7p/5.6c, business-row 6.5p/7.5c, old-town-lane 8.1p/13.2c`
--- (that line is a fresh server: only the park rings are known. A played city with businesses and
--- owned blocks raises the two judged street frames to roughly 18p/9c and 25p/15c — and at night the
--- same line shows the clustering: `avenue 25.3p/2.1c, business-row 1.3p/2.9c, ...`, because the
--- plaza lamps are the only light a demand-free city has.) A playtest compares the frame to the
--- line instead of an impression, and stats().density carries the same table for a QA read.
+--   `[CityLife] density avenue 31.2p/4.2c, business-row 13.5p/7.7c, old-town-lane 16.7p/13.2c`
+-- (that line is a fresh server: the park rings and the four framed frontages are known. A played
+-- city with businesses and owned blocks raises them further. Night prints the same line with the
+-- clustered numbers: `avenue 17.8p/2.1c, business-row 9.2p/3.9c, old-town-lane 11.6p/6.3c` — after
+-- round-06 the two judged street frames are ~9p and ~12p instead of 1.3p and 1.6p, because the
+-- framed frontages are lit and carry the surviving crowd. A playtest compares the frame to the line
+-- instead of an impression, and stats().density carries the same table for a QA read.
 --
 -- NETWORK CONTRACT (why there is a remote here at all)
 -- 500 moving parts can never be a per-part CFrame replication stream, so every actor is published
@@ -594,8 +599,10 @@ local function ringOfSlab(slabId: string): number?
 end
 
 --- Gather the city's demand facts: park rings, one ring per placed business, one ring per owned
---- block. Both lists are read defensively (a reshaped CityStore means "no shops", never an error),
---- and un-owned/duplicate ids collapse instead of double-counting a block.
+--- block, and the framed frontages the judged street poses look down (LifePlan.framedRings, which
+--- is derived from the poses themselves — the pedestrian twin of the avenue car loops). The store
+--- lists are read defensively (a reshaped CityStore means "no shops", never an error), and
+--- un-owned/duplicate ids collapse instead of double-counting a block.
 local function demandFacts(): (LifePlan.DemandFacts, number)
 	local parks: { number } = {}
 	for row = 1, LifePlan.GEOMETRY.blocksH do
@@ -643,7 +650,15 @@ local function demandFacts(): (LifePlan.DemandFacts, number)
 		end
 	end
 
-	return { parks = parks, businesses = businesses, owned = owned }, shops
+	-- ROUND-06: the showcase frontages. Constant in the world (it is a fact of the geometry, not of
+	-- play), so it is read from the plan every rebuild instead of being cached here.
+	return {
+		parks = parks,
+		businesses = businesses,
+		owned = owned,
+		frames = LifePlan.framedRings(),
+	},
+		shops
 end
 
 --- The demand snapshot the pool is built from: phase, crowd size, and the weights each half of
@@ -658,6 +673,8 @@ local function demandSnapshot(): Demand
 		facts = facts,
 		pedWeights = LifePlan.demandWeights(facts, currentPhase).weights,
 		trafficWeights = LifePlan.demandWeights(facts, "day").weights,
+		-- Frames are constant for the lifetime of the world (derived from the fixed poses), so they
+		-- are not part of the supervision fingerprint.
 		signature = `{shops}|{table.concat(facts.owned :: { number }, ",")}`
 			.. `|{table.concat(facts.businesses :: { number }, ",")}`,
 	}

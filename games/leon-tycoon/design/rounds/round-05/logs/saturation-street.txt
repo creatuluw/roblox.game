@@ -1,0 +1,36 @@
+image 1550x1082 shots/after-aerial-45deg.jpg
+  amber    n=  19005 meanSat=0.118 p50=0.087 p90=0.154 p95=0.304 p99=0.556 frac>0.35=0.0482
+  green    n=   5545 meanSat=0.116 p50=0.106 p90=0.202 p95=0.266 p99=0.328 frac>0.35=0.0027
+  olive    n=   2274 meanSat=0.087 p50=0.083 p90=0.119 p95=0.294 p99=0.297 frac>0.35=0.0000
+  purple   n=   2176 meanSat=0.157 p50=0.160 p90=0.230 p95=0.293 p99=0.387 frac>0.35=0.0188
+  teal     n= 281027 meanSat=0.386 p50=0.404 p90=0.454 p95=0.467 p99=0.586 frac>0.35=0.8490
+image 1550x1082 shots/after-street-avenue-a.jpg
+  amber    n=  27063 meanSat=0.164 p50=0.094 p90=0.456 p95=0.488 p99=0.649 frac>0.35=0.1486
+  green    n=  86539 meanSat=0.381 p50=0.414 p90=0.500 p95=0.573 p99=0.637 frac>0.35=0.7556
+  olive    n=   7107 meanSat=0.086 p50=0.083 p90=0.147 p95=0.256 p99=0.433 frac>0.35=0.0200
+  purple   n=   6954 meanSat=0.205 p50=0.216 p90=0.281 p95=0.314 p99=0.439 frac>0.35=0.0342
+  teal     n= 181903 meanSat=0.344 p50=0.354 p90=0.437 p95=0.449 p99=0.529 frac>0.35=0.5245
+image 1550x1082 shots/after-street-business-row.jpg
+  amber    n=  82114 meanSat=0.309 p50=0.304 p90=0.514 p95=0.602 p99=0.686 frac>0.35=0.4717
+  green    n=  20756 meanSat=0.080 p50=0.037 p90=0.167 p95=0.321 p99=0.624 frac>0.35=0.0438
+  olive    n=   7467 meanSat=0.180 p50=0.157 p90=0.412 p95=0.463 p99=0.560 frac>0.35=0.1516
+  purple   n=   3620 meanSat=0.211 p50=0.163 p90=0.523 p95=0.558 p99=0.711 frac>0.35=0.1710
+  teal     n= 168747 meanSat=0.341 p50=0.354 p90=0.454 p95=0.475 p99=0.610 frac>0.35=0.5156
+image 1550x1082 shots/after-street-bakery-corner.jpg
+  amber    n=  49660 meanSat=0.259 p50=0.180 p90=0.625 p95=0.691 p99=0.748 frac>0.35=0.2763
+  green    n=  27963 meanSat=0.085 p50=0.042 p90=0.148 p95=0.417 p99=0.665 frac>0.35=0.0548
+  olive    n=   3972 meanSat=0.088 p50=0.052 p90=0.226 p95=0.302 p99=0.434 frac>0.35=0.0342
+  purple   n=   4143 meanSat=0.206 p50=0.171 p90=0.425 p95=0.552 p99=0.704 frac>0.35=0.1489
+  teal     n= 188228 meanSat=0.307 p50=0.317 p90=0.444 p95=0.545 p99=0.646 frac>0.35=0.3565
+image 1550x1082 shots/after-plaza.jpg
+  amber    n= 119942 meanSat=0.360 p50=0.285 p90=0.745 p95=0.753 p99=0.769 frac>0.35=0.4905
+  green    n=  29371 meanSat=0.285 p50=0.298 p90=0.492 p95=0.554 p99=0.657 frac>0.35=0.4227
+  olive    n=  13794 meanSat=0.088 p50=0.048 p90=0.210 p95=0.371 p99=0.531 frac>0.35=0.0548
+  purple   n=   2370 meanSat=0.161 p50=0.160 p90=0.273 p95=0.338 p99=0.516 frac>0.35=0.0447
+  teal     n= 145331 meanSat=0.428 p50=0.445 p90=0.492 p95=0.502 p99=0.551 frac>0.35=0.8850
+image 1550x1082 shots/after-golden-17h.jpg
+  amber    n=  27574 meanSat=0.190 p50=0.107 p90=0.500 p95=0.654 p99=0.703 frac>0.35=0.1752
+  green    n=  89290 meanSat=0.427 p50=0.440 p90=0.627 p95=0.650 p99=0.693 frac>0.35=0.6887
+  olive    n=   2437 meanSat=0.118 p50=0.061 p90=0.303 p95=0.406 p99=0.571 frac>0.35=0.0710
+  purple   n=   7289 meanSat=0.268 p50=0.269 p90=0.412 p95=0.437 p99=0.542 frac>0.35=0.4095
+  teal     n= 162465 meanSat=0.345 p50=0.379 p90=0.509 p95=0.535 p99=0.552 frac>0.35=0.5832

@@ -745,6 +745,173 @@ end
 
 CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
 
+-- ── Round-06: ownership tint harmony (the WORLD blend) ───────────────────────────────────────
+--
+-- The round-05 critic measured the OWNED strips as "garish magenta" that "buzzes" and blinded two of
+-- four blind colour pairs: the ownership palette is deliberately vivid (round-04 keeps it at full
+-- saturation because that is the signal), and a 2.5-stud strip of #E0359B at 25% over asphalt is
+-- exactly the neon it complained about. The fix is a real, measured blend — not an eyeballed value:
+--
+--     world tint = 0.65 x owner colour + 0.35 x pastel(owner colour)
+--
+-- where `pastelTone(c)` is the SAME LUMINANCE as `c`, reached by first mixing half-way to white and
+-- then scaling every channel back down to the original luminance. That step is what makes the
+-- result a pastel of the same brightness instead of a wash: chroma falls, value is preserved, so an
+-- owned strip reads as a calm saturated tint rather than a neon bar.
+--
+-- THE MAP IS NOT TOUCHED. `ownerColor` (the 2D CityMap key, the floating outline plates and the
+-- CitySync `ownerBlockColors` payload) stays at full saturation: the map is the legend and has to be
+-- identifiable at a glance. `ownerMapTint` spells that contract out in code so a later pass cannot
+-- quietly blend the legend, and tests/city_logic.spec.luau pins every one of the 8 slots on both
+-- sides: world tints stay distinct from each other AND from the muted un-owned tint (which never
+-- exceeds 0.35 saturation), map colours stay >= 0.68.
+local OWNER_PASTEL_MIX = 0.35
+local PASTEL_WHITE_MIX = 0.5
+-- Carpets are 25% transparent over asphalt (WorldGenPlan CARPET_TRANSPARENCY 0.25), so 75% of what
+-- a player sees is the tint: every harmony floor below is measured on that composite, never on the
+-- bare Part.Color.
+local CARPET_COVERAGE = 0.75
+-- An OWNED carpet has to clear this on the composite: ownership must read at a glance. The lowest
+-- slot measures 0.507 after the blend (it was 0.620 before), so 0.45 is the guard, not the target.
+local OWNED_CARPET_MIN_SATURATION = 0.45
+-- An UN-OWNED carpet additionally recedes towards the asphalt (round-05: an un-owned Uptown plum
+-- strip still read as a VIOLET band lying across the avenue, which the critic mistook for a violet
+-- crosswalk). Saturation alone did not fix it — brightness contrast did: pulling the tint 45% of the
+-- way towards the road it is painted on makes an empty strip a faint district wash, while an owned
+-- strip stays a bold one.
+local UNOWNED_CARPET_ASPHALT_PULL = 0.45
+
+--- The pastel of `rgb` at the SAME luminance: half-way to white, then scaled back down so the
+--- Rec.601 luminance is preserved (+-2 from integer rounding). Pure and total.
+function CityLogic.pastelTone(rgb: Rgb): Rgb
+	local white: Rgb = { r = 255, g = 255, b = 255 }
+	local lifted = CityLogic.blend(rgb, white, PASTEL_WHITE_MIX)
+	local target = CityLogic.luminance(rgb)
+	local liftedLuminance = CityLogic.luminance(lifted)
+	if liftedLuminance <= 0 then
+		return lifted
+	end
+	local scale = target / liftedLuminance
+	return {
+		r = clampChannel(lifted.r * scale),
+		g = clampChannel(lifted.g * scale),
+		b = clampChannel(lifted.b * scale),
+	}
+end
+
+--- The ownership tint of a WORLD surface (an owned carpet): the owner colour pulled
+--- OWNER_PASTEL_MIX of the way towards its luminance-matched pastel. Saturation drops ~0.13-0.17 per
+--- slot while the luminance is preserved to +-0.3, which is what turns the neon into a calm,
+--- saturated ownership tint. Never call this for the map/legend — that is `ownerMapTint`.
+function CityLogic.ownerWorldTint(rgb: Rgb): Rgb
+	return CityLogic.blend(rgb, CityLogic.pastelTone(rgb), OWNER_PASTEL_MIX)
+end
+
+--- The ownership tint of a MAP surface (the 2D legend, the floating outline plates, the
+--- `ownerBlockColors` payload): the owner colour, untouched. Returns a copy so a caller cannot
+--- mutate the palette through it.
+function CityLogic.ownerMapTint(rgb: Rgb): Rgb
+	return { r = rgb.r, g = rgb.g, b = rgb.b }
+end
+
+--- The un-owned look of an ownership CARPET: the round-04 muting, then pulled
+--- UNOWNED_CARPET_ASPHALT_PULL of the way towards the asphalt the strip is painted on. The kerb
+--- families keep plain `unownedWorldTint` (they sit on paving, not on the road, and they are not 25%
+--- transparent), so this is the carpet-specific step of the same idea.
+function CityLogic.unownedCarpetTint(rgb: Rgb): Rgb
+	return CityLogic.blend(
+		CityLogic.unownedWorldTint(rgb),
+		PALETTE.asphalt,
+		UNOWNED_CARPET_ASPHALT_PULL
+	)
+end
+
+--- The colour a player actually sees for a carpet owed `rgb` (owned or un-owned alike): the tint
+--- composited over the asphalt at the strips' 75% coverage.
+function CityLogic.carpetComposite(rgb: Rgb): Rgb
+	return CityLogic.composite(rgb, PALETTE.asphalt, CARPET_COVERAGE)
+end
+
+CityLogic.OWNER_PASTEL_MIX = OWNER_PASTEL_MIX
+CityLogic.CARPET_COVERAGE = CARPET_COVERAGE
+CityLogic.OWNED_CARPET_MIN_SATURATION = OWNED_CARPET_MIN_SATURATION
+CityLogic.UNOWNED_CARPET_ASPHALT_PULL = UNOWNED_CARPET_ASPHALT_PULL
+
+-- ── Round-06: the road-paint invariant (what a tint pass may NEVER touch) ─────────────────────
+--
+-- Round-05 reported "violet crosswalk bands" on the avenue. The zebra bars themselves are world
+-- paint (WorldGenPlan CROSSWALK_COLOR, §7 cream) and are tagged RoadMarking — nothing may re-tint
+-- them, ever, whatever owner or district the block beside them has. This is that contract in code:
+-- ONE classifier decides which paint scope a part belongs to, CitySystem calls it before it writes a
+-- single Color, and road paint is not a tinted surface at all: it is paint with a fixed §7 colour
+-- that the look pass only ever REPAIRS back to (`roadPaintTint`).
+local ROAD_PAINT_TAG = "RoadMarking"
+local CROSSWALK_PREFIX = "Crosswalk"
+local DASH_PREFIX = "Dash"
+local CROSSWALK_COLOR: Rgb = PALETTE.cream -- #F2E8D5, GAME_SPEC §7
+local DASH_COLOR: Rgb = PALETTE.brass -- #D9A441, the warm road-paint yellow
+
+export type TintSurface = "owner-carpet" | "kerb" | "road-paint" | "none"
+
+local function hasTag(tags: { string }?, tag: string): boolean
+	if tags == nil then
+		return false
+	end
+	for _, value in tags do
+		if value == tag then
+			return true
+		end
+	end
+	return false
+end
+
+--- True for a part that is ROAD PAINT (a zebra bar or a lane dash): the tag WorldGenPlan puts on
+--- every marking, or — belt and braces after a rename — the name prefixes it uses.
+function CityLogic.isRoadPaint(name: string, tags: { string }?): boolean
+	if hasTag(tags, ROAD_PAINT_TAG) then
+		return true
+	end
+	return string.sub(name, 1, #CROSSWALK_PREFIX) == CROSSWALK_PREFIX
+		or string.sub(name, 1, #DASH_PREFIX) == DASH_PREFIX
+end
+
+--- The §7 colour of road paint by part name: cream for a crosswalk bar, brass for a lane dash, nil
+--- for anything that is not road paint. CitySystem re-applies this to every tagged marking, so a
+--- marking that was ever painted by something else heals back to the spec colour.
+function CityLogic.roadPaintTint(name: string): Rgb?
+	if string.sub(name, 1, #CROSSWALK_PREFIX) == CROSSWALK_PREFIX then
+		return CROSSWALK_COLOR
+	end
+	if string.sub(name, 1, #DASH_PREFIX) == DASH_PREFIX then
+		return DASH_COLOR
+	end
+	return nil
+end
+
+--- Which paint scope a part belongs to. The CitySystem look pass is TAG-SCOPED: an ownership or
+--- district tint may only ever be applied to an `"owner-carpet"` or `"kerb"` part. Road paint is its
+--- own scope and is never tinted, and `"none"` is anything else (building-kit parts, props, actors).
+--- A part carrying BOTH a carpet tag and a marking tag resolves to road paint — the marking wins,
+--- because paint that reads as a crossing is the one thing a critic can point at.
+function CityLogic.tintSurface(name: string, tags: { string }?): TintSurface
+	if CityLogic.isRoadPaint(name, tags) then
+		return "road-paint"
+	end
+	if hasTag(tags, "OwnerCarpet") then
+		return "owner-carpet"
+	end
+	if hasTag(tags, "PlotKerb") or CityLogic.parseSlabId(name) ~= nil then
+		return "kerb"
+	end
+	return "none"
+end
+
+CityLogic.ROAD_PAINT = {
+	crosswalk = CROSSWALK_COLOR,
+	dash = DASH_COLOR,
+	tag = ROAD_PAINT_TAG,
+} :: { crosswalk: Rgb, dash: Rgb, tag: string }
+
 -- ── Round-04: live city tallies ───────────────────────────────────────────────────────────────
 
 --- The city's counts as a payload prints them, computed from ONE ownership map. `owners` is

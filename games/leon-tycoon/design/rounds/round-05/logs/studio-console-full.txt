@@ -1,0 +1,142 @@
+[TRUNCATED DUE TO LENGTH LIMIT]
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.

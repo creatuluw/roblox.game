@@ -1049,12 +1049,40 @@ function ManagePanel.build(deps: Deps): PanelApi
 		end
 	end)
 
+	--- ROUND-06 capture aid: one line per open, naming the geometry and the labels the panel is actually
+	--- showing. A critic told to "shoot the panel open" needs the log to say it WAS open (the round-05
+	--- critic had no such shot, and a relay that silently failed looked identical to one that worked).
+	--- Deferred by one frame so AbsoluteSize/AbsolutePosition are the laid-out values, and silenced if the
+	--- panel was closed again in that frame.
+	local function reportCapture(record: State): ()
+		task.defer(function()
+			if not scrim.Visible then
+				return
+			end
+			local size = card.AbsoluteSize
+			local position = card.AbsolutePosition
+			local factor = string.format("%+.0f%%", (record.priceMult - 1) * 100)
+			print(
+				`[manage] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px at `
+					.. `({math.floor(position.X)},{math.floor(position.Y)}), `
+					.. `"{titleLabel.Text}" / "{subtitleLabel.Text}", `
+					.. `price x{string.format("%.2f", record.priceMult)} ({factor}), `
+					.. `staff {record.staff}, quality {record.quality}, `
+					.. `manager {tostring(record.manager)}, stock auto {tostring(record.stockAuto)}`
+			)
+		end)
+	end
+
 	function api.open(record: BusinessView): ()
 		current = toState(record)
 		pendingMult = nil
 		dragging = false
 		render()
 		scrim.Visible = true
+		local opened = current
+		if opened ~= nil then
+			reportCapture(opened)
+		end
 	end
 
 	function api.close(): ()

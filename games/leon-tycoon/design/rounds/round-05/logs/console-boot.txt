@@ -1,0 +1,18 @@
+ROUND-05 COMPLETION — BOOT LOG (fresh playtest #1, 2026-12-02; full console at studio-console-full.txt)
+
+[sync] code state round-05-2026-12-02                                   << canary VERIFIED (round-04 was stale)
+[QA] handler coverage 26/26 commands (0 missing, 0 orphaned)            << VERIFIED
+[QA] client relay ready (QAClientCommand: Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid ...)
+[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report
+[AuctionSystem] ready - 0 active auctions (AuctionStartRequest / AuctionBidRequest / AuctionReply / AuctionSync, R9)
+[QA] auction wiring: AuctionStartRequest=ok AuctionBidRequest=ok AuctionReply=ok AuctionSync=ok
+[SettlementSystem] ready - next settlement (day 1) in 8h 22m (catch-up + SettlementDigest)
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, district look, un-owned muting, carpet-name cap floor)
+[CityLife] 96 citizens, 54 cars, 3 buses (phase night, 1079 B/tick)
+[CityLife] density avenue 25.3p/2.1c, business-row 1.3p/2.9c, old-town-lane 1.6p/5.8c
+[LeaderboardSystem] OrderedDataStore unavailable (...) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW
+[asset-scan] rbxassetid://203785492: no consumer in DataModel (25644 instance(s) checked across 13 root(s), 20 content properties)
+[asset-scan] roots: Workspace 21830, Lighting 4, SoundService 5, StarterGui 1, StarterPlayer.StarterPlayerScripts 60, StarterPlayer.StarterCharacterScripts 1, PlayerGui 0, ReplicatedFirst 1, ReplicatedStorage 310, Players 1862, MaterialService 1, Clouds 0, DataModel (rest) 1569
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[LifeView] CityLife consumer draining batches - 153 actors, phase night, serverVisuals true
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   x3

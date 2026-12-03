@@ -17,6 +17,14 @@
 --   * round-03 SKYLINE: all five landmarks clear the 8..20-stud roofline by 20+ studs (44..56), a
 --     squat kit tower is refused rather than shrunk into the skyline, and the OldTown tower carries
 --     a real clock face on each side (black ring, 4-stud white dial, two black hands);
+--   * round-05 AERIAL VISIBILITY (added after the round-05 critic still called the horizon ring
+--     "a featureless fog plane"): the near ridge's radius/size/palette are now asserted against the
+--     critic's OWN frame — the ground band the 70 deg frustum can actually see (solved from
+--     aerialView), the projected pixel height of every mass (28+ px, was 21), the merged horizontal
+--     span reaching both frame edges with no gap, and the dark desaturated blue-green palette;
+--   * round-05 AERIAL LIFE + BRIDGE CONTINUITY: three 8-part boats moored in the canal, a two-car
+--     train on the station's track pair, and the landings / parapets / quays that make a bridge
+--     read as a bridge from a shallow camera;
 --   * round-03 CONTEXT: a 32-part hill/tree-line horizon ring 1,200-1,600 studs out and 14 sand/clay
 --     rims along both canal banks;
 --   * ~90% of the sellable slabs are EMPTY PLOTS: district paving, a district kerb grid, one
@@ -105,6 +113,13 @@ type PlanMeta = {
 	cityEdgeCount: number,
 	canalQuayCount: number,
 	roofCopperCount: number,
+	-- Round-05 aerial life + bridge continuity.
+	canalBoatCount: number,
+	railTrainCount: number,
+	bridgeLandingCount: number,
+	bridgeParapetCount: number,
+	bridgeQuayCount: number,
+	bridgePartCount: number,
 	total: number,
 }
 
@@ -270,7 +285,7 @@ return function(t, m)
 
 	local SLAB_LIMIT = 72 -- skyline ceiling: a 48-stud Hotel + crown, or the 65.6-stud clock tower
 
-	t:test("census: 8038 parts, 1913 plots, 238 shops, 5 landmarks, 96 street names", function()
+	t:test("census: 8104 parts, 1913 plots, 238 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
 		assert(plan.meta.roadCount == 16, `roadCount is {plan.meta.roadCount}, expected 16`)
 		assert(plan.meta.plotCount == 1913, `plotCount is {plan.meta.plotCount}, expected 1913`)
@@ -330,8 +345,8 @@ return function(t, m)
 			`horizonCount is {plan.meta.horizonCount}, expected 32`
 		)
 		assert(
-			plan.meta.aerialRidgeCount == 24,
-			`aerialRidgeCount is {plan.meta.aerialRidgeCount}, expected 24`
+			plan.meta.aerialRidgeCount == 40,
+			`aerialRidgeCount is {plan.meta.aerialRidgeCount}, expected 40`
 		)
 		assert(
 			plan.meta.terrainCount >= 8,
@@ -361,7 +376,10 @@ return function(t, m)
 		-- the ambience density bump (216 -> 238 shops), the round-04b aerial pass (roof clusters 3 ->
 		-- 3-5, the near aerial ridge, the ground apron and field patches, the clock tower's quarter
 		-- ticks, the city-edge promenades and the canal quays) are the whole delta from round-03's 7,121.
-		assert(plan.meta.total == 8038, `total is {plan.meta.total}, expected 8038`)
+		-- Round-05: 8,104 parts. The delta from the round-04 baseline (8,038) is the visible-horizon
+		-- pass: 16 more ridge masses (24 -> 40), 24 boat parts (3 boats x 8), 10 train parts (2 cars
+		-- x 5), 4 bridge landings, 4 parapets and 8 bridge quays = +66.
+		assert(plan.meta.total == 8104, `total is {plan.meta.total}, expected 8104`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
 
 		-- The filler carpet is gone: no part may be tagged Filler any more.
@@ -423,6 +441,34 @@ return function(t, m)
 			"CanalQuay-tagged parts disagree with meta"
 		)
 		assert(#tagged("RailStation") == 18, "rail station parts disagree with dockCount")
+		-- Round-05 aerial life and bridge continuity: every tag agrees with its own counter.
+		assert(
+			#tagged("CanalBoat") == plan.meta.canalBoatCount,
+			"CanalBoat-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("RailTrain") == plan.meta.railTrainCount,
+			"RailTrain-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("BridgeLanding") == plan.meta.bridgeLandingCount,
+			"BridgeLanding-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("BridgeParapet") == plan.meta.bridgeParapetCount,
+			"BridgeParapet-tagged parts disagree with meta"
+		)
+		assert(
+			#tagged("BridgeQuay") == plan.meta.bridgeQuayCount,
+			"BridgeQuay-tagged parts disagree with meta"
+		)
+		assert(
+			plan.meta.bridgePartCount
+				== plan.meta.bridgeLandingCount
+					+ plan.meta.bridgeParapetCount
+					+ plan.meta.bridgeQuayCount,
+			"bridgePartCount is not landings + parapets + quays"
+		)
 
 		-- The plot city (8,038 parts) is still far below the 20,000 ceiling in WorldGen.luau's header,
 		-- even with the round-04 two-band walls, the roof dressing, both horizon rings and the ground.
@@ -2058,103 +2104,514 @@ return function(t, m)
 		assert(WorldGenPlan.aerialView(280, 1, 208).inFrame, "the city centre is out of frame")
 	end)
 
-	t:test("aerial ridge: 24 near hills, every corner inside the aerial frame", function()
-		-- Round-03b's biggest gap: "the horizon ring is not in any frame". The near ridge sits at
-		-- 700-900 studs from the city centre — BEYOND the X>560 / Z>416 city edges and INSIDE the
-		-- critic's frustum — so the aerial camera cannot miss it.
-		local ridge = tagged("AerialRidge")
-		assert(
-			#ridge == plan.meta.aerialRidgeCount,
-			`{#ridge} ridge parts, meta says {plan.meta.aerialRidgeCount}`
-		)
-		assert(#ridge >= 24 and #ridge <= 40, `{#ridge} ridge parts, expected 24..40`)
-
-		-- The frame is split into thirds horizontally; the ridge has to reach all three, or it
-		-- frames one corner of the shot instead of the horizon.
-		local bandWidth = 17.1 -- 51.22 deg half-FOV / 3
-		local bands: { [number]: number } = {}
-		local near, far = math.huge, 0
-		for _, part in ridge do
-			assert(part.collide == false, `ridge part "{part.name}" collides`)
+	t:test(
+		"aerial ridge: inside the frame's ground band, 480-620 studs out, 60-120 tall",
+		function()
+			-- ROUND-05 (third demand). Round-03b: "the horizon ring is not in any frame". Round-04 moved
+			-- the ridge to 700-900 studs on the 162..292 deg arc and proved every corner was inside the
+			-- frustum — and the round-05 critic still reported "a featureless fog plane". The geometry
+			-- was never the problem: a 55-stud mass at 1,333 studs is 21 px on a 728-px frame, and the
+			-- 0.35-Density Atmosphere turned that into a smudge. This test therefore asserts the two
+			-- things that make a silhouette READ — the band it sits in (where the frame's ground is) and
+			-- its size in PIXELS — not just that some corner lands inside some frustum plane.
+			local band = WorldGenPlan.aerialRidgeBand()
+			assert(band ~= nil, "the ridge band is not exported")
+			local width = WorldGenPlan.AERIAL_VIEWPORT_WIDTH
+			local height = WorldGenPlan.AERIAL_VIEWPORT_HEIGHT
 			assert(
-				#part.tags == 1 and hasTag(part, "AerialRidge"),
-				`"{part.name}" carries extra tags`
+				width == 1366 and height == 728,
+				`the aerial frame is {width}x{height}, expected the critic's 1366x728`
 			)
-			-- 30..80 studs of ridge standing on the ground plane.
+			assert(band.count == 40, `the ridge is {band.count} masses, expected 40`)
 			assert(
-				part.sy >= 30 and part.sy <= 80,
-				`ridge part "{part.name}" is {part.sy} studs tall, expected 30..80`
+				band.radiusMin == 480 and band.radiusMin + band.radiusSpread == 620,
+				`the ridge band is {band.radiusMin}..{band.radiusMin + band.radiusSpread} studs, expected 480..620`
 			)
 			assert(
-				math.abs(part.y - part.sy / 2) < 1e-9,
-				`ridge part "{part.name}" does not stand on the ground plane`
-			)
-			-- Dark park green, never a bright block.
-			assert(
-				part.color.g > part.color.r and part.color.g > part.color.b,
-				`ridge part "{part.name}" is not green`
-			)
-			assert(
-				part.color.g <= 130,
-				`ridge part "{part.name}" is too bright for a distant ridge`
-			)
-			assert(
-				part.material == "Grass" or part.material == "LeafyGrass",
-				`ridge part "{part.name}" is {part.material}`
+				band.heightMin == 60 and band.heightMin + band.heightSpread == 120,
+				`the ridge is {band.heightMin}..{band.heightMin + band.heightSpread} studs tall, expected 60..120`
 			)
 
-			-- 700..900 studs from the city centre: outside the built city and close enough to read.
-			local dx, dz = part.x - 280, part.z - 208
-			local radius = math.sqrt(dx * dx + dz * dz)
-			assert(
-				radius >= 700 - 1 and radius <= 900 + 1,
-				`ridge part "{part.name}" is {radius} studs out, expected 700..900`
-			)
-			near = math.min(near, radius)
-			far = math.max(far, radius)
-
-			-- EVERY corner of the mass — not just its centre — is inside the aerial frustum, with
-			-- the mass's own tangential yaw applied.
-			local radians = math.rad(part.ry or 0)
-			local cos, sin = math.cos(radians), math.sin(radians)
-			-- Beyond the city's own footprint (x 0..560, z 0..416) — the ticket's "beyond the X>560 /
-			-- Z>416 city edges": the whole mass, not just its centre.
-			local halfX = (part.sx * math.abs(cos) + part.sz * math.abs(sin)) / 2
-			local halfZ = (part.sx * math.abs(sin) + part.sz * math.abs(cos)) / 2
-			assert(
-				part.x - halfX > 560
-					or part.x + halfX < 0
-					or part.z - halfZ > 416
-					or part.z + halfZ < 0,
-				`ridge part "{part.name}" stands inside the city footprint`
-			)
-			for _, dy in { -part.sy / 2, 0, part.sy / 2 } do
-				for _, sx in { -1, 1 } do
-					for _, sz in { -1, 1 } do
-						local lx, lz = sx * part.sx / 2, sz * part.sz / 2
-						local wx = lx * cos + lz * sin
-						local wz = -lx * sin + lz * cos
-						local view = WorldGenPlan.aerialView(part.x + wx, part.y + dy, part.z + wz)
-						assert(
-							view.inFrame,
-							`ridge part "{part.name}" has a corner {math.floor(view.horizontal)} deg sideways and {math.floor(
-								view.vertical
-							)} deg up, outside the aerial frame`
-						)
-					end
+			-- ── THE FRUSTUM'S GROUND BAND ──────────────────────────────────────────────────────────
+			-- For a ground point (y = 0) both `along` and `up` are functions of s = x + z alone, so the
+			-- frame's top edge cuts the ground along a diagonal of constant s. Solve up/along = tan(35)
+			-- numerically: everything with a LARGER s (i.e. nearer the camera on that diagonal) is in
+			-- the band, everything beyond is above the top of the frame. That is the "fog" the critic
+			-- described: the frame's top third is ground 2,000-3,400 studs away, and a ridge at 480-620
+			-- has to sit inside the band, not behind it.
+			local lowS, highS = -2400, -2200
+			for _ = 1, 60 do
+				local midS = (lowS + highS) / 2
+				local probe = WorldGenPlan.aerialView(midS / 2, 0, midS / 2)
+				if probe.vertical > 35 then
+					lowS = midS
+				else
+					highS = midS
 				end
 			end
-
-			local centreView = WorldGenPlan.aerialView(part.x, part.y, part.z)
-			local band = math.min(math.floor(math.abs(centreView.horizontal) / bandWidth), 2)
-			bands[band] = (bands[band] or 0) + 1
-		end
-		assert(near >= 699, `the nearest ridge mass is {near} studs out`)
-		assert(far <= 901, `the farthest ridge mass is {far} studs out`)
-		for band = 0, 2 do
+			local topS = (lowS + highS) / 2
 			assert(
-				(bands[band] or 0) >= 5,
-				`horizontal third {band} of the aerial frame holds only {bands[band] or 0} ridge masses`
+				topS > -2400 and topS < -2250,
+				`the frame's top edge meets the ground at x+z={topS}, expected about -2327`
+			)
+			-- The horizon itself is never in the shot: the far ground at x+z = -16,000 reads far above
+			-- the 35-deg half-FOV, which is why every pixel of the aerial is ground or sky/haze.
+			local farGround = WorldGenPlan.aerialView(-8000, 0, -8000)
+			assert(
+				farGround.vertical > 35,
+				`ground 16,000 studs out reads {farGround.vertical} deg up, expected above the frame`
+			)
+
+			-- Every ridge mass sits INSIDE that band: its foot is in front of the top-edge diagonal and
+			-- behind the camera's own ground position.
+			local ridge = tagged("AerialRidge")
+			assert(
+				#ridge == plan.meta.aerialRidgeCount,
+				`{#ridge} ridge parts, meta says {plan.meta.aerialRidgeCount}`
+			)
+			assert(#ridge == band.count, `{#ridge} ridge parts, band says {band.count}`)
+
+			-- Silhouette continuity is measured in HORIZONTAL DEGREES of the frame: each mass's angular
+			-- span, merged, must reach both frame edges with no hole in it between neighbours.
+			local spans: { { number } } = {}
+			local fullyInFrame = 0
+			local shortestPixels = math.huge
+			local highestTop = math.huge
+			local baseSpread = { low = math.huge, high = -math.huge }
+			for _, part in ridge do
+				assert(part.collide == false, `ridge part "{part.name}" collides`)
+				assert(
+					#part.tags == 1 and hasTag(part, "AerialRidge"),
+					`"{part.name}" carries extra tags`
+				)
+				-- 60..120 studs of ridge standing on the ground plane.
+				assert(
+					part.sy >= band.heightMin and part.sy <= band.heightMin + band.heightSpread,
+					`ridge part "{part.name}" is {part.sy} studs tall, expected 60..120`
+				)
+				assert(
+					math.abs(part.y - part.sy / 2) < 1e-9,
+					`ridge part "{part.name}" does not stand on the ground plane`
+				)
+				-- DARK DESATURATED BLUE-GREEN, not bright park green: every channel <= 74 (the round-04
+				-- ridge went up to 110 and was the same value as the hazed field behind it), blue lifted
+				-- at least to green-8 so it reads as distance rather than as a black cutout, and low
+				-- saturation (max channel - min channel <= 30) so it never reads as a bright block.
+				assert(
+					part.color.r <= 60 and part.color.g <= 90 and part.color.b <= 90,
+					`ridge part "{part.name}" is too bright for a hazed ridge`
+				)
+				assert(
+					part.color.g >= part.color.r and part.color.b >= part.color.g - 8,
+					`ridge part "{part.name}" is not a blue-green`
+				)
+				local maxChannel = math.max(part.color.r, math.max(part.color.g, part.color.b))
+				local minChannel = math.min(part.color.r, math.min(part.color.g, part.color.b))
+				assert(
+					maxChannel - minChannel <= 30,
+					`ridge part "{part.name}" is saturated ({maxChannel - minChannel}) — it will read as a coloured block`
+				)
+				assert(
+					part.material == "Grass" or part.material == "LeafyGrass",
+					`ridge part "{part.name}" is {part.material}`
+				)
+
+				-- 480..620 studs from the city centre: inside the frame AND close enough that 60-120
+				-- studs of hill is 33+ px tall.
+				local dx, dz = part.x - 280, part.z - 208
+				local radius = math.sqrt(dx * dx + dz * dz)
+				assert(
+					radius >= band.radiusMin - 1
+						and radius <= band.radiusMin + band.radiusSpread + 1,
+					`ridge part "{part.name}" is {radius} studs out, expected 480..620`
+				)
+				-- Beyond the city's own footprint (x 0..560, z 0..416): the whole mass, not just its
+				-- centre, so no hill ever grows out of a street.
+				local radians = math.rad(part.ry or 0)
+				local cos, sin = math.cos(radians), math.sin(radians)
+				local halfX = (part.sx * math.abs(cos) + part.sz * math.abs(sin)) / 2
+				local halfZ = (part.sx * math.abs(sin) + part.sz * math.abs(cos)) / 2
+				assert(
+					part.x - halfX > 560
+						or part.x + halfX < 0
+						or part.z - halfZ > 416
+						or part.z + halfZ < 0,
+					`ridge part "{part.name}" stands inside the city footprint`
+				)
+				-- The whole mass is in FRONT of the frame's top-edge diagonal (its foot is inside the
+				-- visible ground band), and its centre is inside the frustum.
+				local footAndTop = { 0, part.sy / 2, part.sy }
+				for _, cornerZ in { -1, 1 } do
+					for _, cornerX in { -1, 1 } do
+						local lx, lz = cornerX * part.sx / 2, cornerZ * part.sz / 2
+						local wx = lx * cos + lz * sin
+						local wz = -lx * sin + lz * cos
+						for _, dy in footAndTop do
+							local px, pz = part.x + wx, part.z + wz
+							assert(
+								px + pz > topS,
+								`ridge part "{part.name}" stands behind the frame's top-edge line`
+							)
+							local view = WorldGenPlan.aerialView(px, dy, pz)
+							assert(
+								view.along > 0,
+								`ridge part "{part.name}" has a corner behind the camera`
+							)
+							local pixel = WorldGenPlan.aerialPixel(px, dy, pz)
+							if dy == 0 and cornerX == -1 and cornerZ == -1 then
+								baseSpread.low = math.min(baseSpread.low, view.vertical)
+								baseSpread.high = math.max(baseSpread.high, view.vertical)
+							end
+							-- The frame is 105.4 deg wide; a mass may run off the left/right edge (that
+							-- is how a horizon continues off-frame) but never out of it vertically.
+							assert(
+								math.abs(view.vertical) <= 35,
+								`ridge part "{part.name}" has a corner {view.vertical} deg up — outside the vertical frame`
+							)
+							if dy == part.sy then
+								highestTop = math.min(highestTop, pixel.y)
+							end
+						end
+					end
+				end
+
+				-- Count the mass as fully in frame only when all 8 corners are inside it.
+				local allIn = true
+				local leftSpan, rightSpan = math.huge, -math.huge
+				local topPixel = math.huge
+				for _, dy in { 0, part.sy / 2, part.sy } do
+					for _, sxSign in { -1, 1 } do
+						for _, szSign in { -1, 1 } do
+							local lx, lz = sxSign * part.sx / 2, szSign * part.sz / 2
+							local wx = lx * cos + lz * sin
+							local wz = -lx * sin + lz * cos
+							local view = WorldGenPlan.aerialView(part.x + wx, dy, part.z + wz)
+							if not view.inFrame then
+								allIn = false
+							end
+							leftSpan = math.min(leftSpan, view.horizontal)
+							rightSpan = math.max(rightSpan, view.horizontal)
+							topPixel = math.min(
+								topPixel,
+								WorldGenPlan.aerialPixel(part.x + wx, dy, part.z + wz).y
+							)
+						end
+					end
+				end
+				if allIn then
+					fullyInFrame += 1
+				end
+				table.insert(spans, { leftSpan, rightSpan })
+				-- THE VISIBILITY MATH: a mass's projected height in pixels. 60 studs at 620 studs is
+				-- already 33 px on this frame; round-04's 21 px was the whole failure.
+				local base = WorldGenPlan.aerialPixel(part.x, 0, part.z)
+				local top = WorldGenPlan.aerialPixel(part.x, part.sy, part.z)
+				shortestPixels = math.min(shortestPixels, base.y - top.y)
+				assert(
+					base.y - top.y >= 28,
+					`ridge part "{part.name}" projects to {math.floor(base.y - top.y)} px — too small to read`
+				)
+			end
+			assert(
+				fullyInFrame >= 30,
+				`only {fullyInFrame} of {#ridge} ridge masses are wholly inside the aerial frame`
+			)
+			assert(shortestPixels >= 30, `the shortest ridge mass projects to {shortestPixels} px`)
+			-- The tallest ridge runs ABOVE the city's skyline: the clock tower's top (y 55) projects to
+			-- py 170, so at least one ridge top has to be higher in the frame than that.
+			assert(
+				highestTop < 130,
+				`the highest ridge point is at py {highestTop}, below the 130 needed to clear the skyline`
+			)
+			-- The ridge's feet cover the frame's upper band rather than one corner of it.
+			assert(
+				baseSpread.high - baseSpread.low > 20,
+				`the ridge's feet span only {baseSpread.high - baseSpread.low} deg of the frame`
+			)
+
+			-- CONTINUITY: sort the masses by their left edge and merge the angular spans. The merged
+			-- run has to be at least 100 deg wide (the frame is 105.4) and has to reach both edges, so
+			-- the horizon is a ridge from the left edge to the right edge, not an island.
+			table.sort(spans, function(a, b)
+				return a[1] < b[1]
+			end)
+			local mergedLow = spans[1][1]
+			local mergedHigh = spans[1][2]
+			local worstGap = 0
+			for index = 2, #spans do
+				local span = spans[index]
+				worstGap = math.max(worstGap, span[1] - mergedHigh)
+				mergedHigh = math.max(mergedHigh, span[2])
+			end
+			local frameHalf = math.deg(math.atan(math.tan(math.rad(35)) * width / height))
+			assert(
+				mergedLow <= -frameHalf + 1,
+				`the ridge starts at {mergedLow} deg — it does not reach the frame's left edge`
+			)
+			assert(
+				mergedHigh >= frameHalf - 1,
+				`the ridge ends at {mergedHigh} deg — it does not reach the frame's right edge`
+			)
+			assert(
+				mergedHigh - mergedLow >= 100,
+				`the ridge covers only {mergedHigh - mergedLow} deg of the 105.4-deg frame`
+			)
+			assert(
+				worstGap <= 2,
+				`the ridge has a {worstGap} deg gap between two masses — that is a hole in the horizon`
+			)
+		end
+	)
+
+	t:test("aerial life: three moored canal boats, each 8 parts, in the water by a pier", function()
+		-- Round-05: "zero life visible from the aerial". A citizen is ~1 stud, i.e. 2 px from 500
+		-- studs up, so life has to be built at MASS scale: a 7x14-stud boat is a saturated block of
+		-- colour on teal water, and three of them are a recognisable marina from the critic's pose.
+		local boats = tagged("CanalBoat")
+		assert(
+			#boats == plan.meta.canalBoatCount,
+			`{#boats} boat parts, meta says {plan.meta.canalBoatCount}`
+		)
+		assert(#boats == 24, `{#boats} boat parts, expected 3 boats x 8 parts`)
+
+		-- The water the boats may float in: the canal is x 576..608 and the pier planks reach 588,
+		-- so the open water is 588..608 (x) over the canal's whole run (z -308..544).
+		local WATER_WEST, WATER_EAST = 588, 608
+		local PER_BOAT: { [number]: number } = {}
+		local boatsSeen: { [number]: boolean } = {}
+		local masts, lamps, hulls = 0, 0, 0
+		for _, part in boats do
+			assert(part.collide == false, `boat part "{part.name}" collides`)
+			assert(
+				#part.tags == 1 and hasTag(part, "CanalBoat"),
+				`"{part.name}" carries extra tags`
+			)
+			local index = tonumber(string.match(part.name, "^CanalBoat(%d+)_"))
+			assert(index ~= nil, `boat part "{part.name}" has no boat index`)
+			local boatIndex = index :: number
+			boatsSeen[boatIndex] = true
+			PER_BOAT[boatIndex] = (PER_BOAT[boatIndex] or 0) + 1
+
+			-- Inside the open water, whichever way the part is turned (the bow is at 45 deg).
+			local halfX, _ = halfExtents(part)
+			assert(
+				part.x - halfX >= WATER_WEST - 1e-6 and part.x + halfX <= WATER_EAST + 1e-6,
+				`boat part "{part.name}" spans x {part.x - halfX}..{part.x + halfX}, outside the 588..608 water`
+			)
+			-- Floating, not sunk and not flying: every part of a moored boat sits between the canal
+			-- bed and the top of its own mast.
+			assert(
+				part.y - part.sy / 2 > 0 and part.y + part.sy / 2 < 10,
+				`boat part "{part.name}" sits at y {part.y}`
+			)
+			-- Moored at a pier: within 14 studs of one of the three pier centrelines. The piers are
+			-- 7.2 studs deep in z and a boat is 18 long, so it lies ALONGSIDE the pier and its bow
+			-- and stern reach past it; 14 studs keeps each boat tied to one pier, not to none.
+			local nearestPier = math.huge
+			for _, pierZ in { 96, 168, 336 } do
+				nearestPier = math.min(nearestPier, math.abs(part.z - pierZ))
+			end
+			assert(
+				nearestPier <= 14,
+				`boat part "{part.name}" is {nearestPier} studs from any pier`
+			)
+			if string.find(part.name, "_Mast$") ~= nil then
+				masts += 1
+			elseif string.find(part.name, "_Lamp$") ~= nil then
+				lamps += 1
+				assert(part.material == "Neon", `boat lamp "{part.name}" is {part.material}`)
+			elseif string.find(part.name, "_Hull$") ~= nil then
+				hulls += 1
+				-- The hull has to straddle the waterline, or the boat reads as a box on the water.
+				assert(
+					part.y - part.sy / 2 < 0.75 and part.y + part.sy / 2 > 0.75,
+					`boat hull "{part.name}" does not sit in the water`
+				)
+			end
+		end
+		assert(countOf(boatsSeen) == 3, `${countOf(boatsSeen)} boats, expected 3`)
+		for index = 1, 3 do
+			assert(
+				(PER_BOAT[index] or 0) == 8,
+				`boat {index} has {PER_BOAT[index] or 0} parts, expected 8`
+			)
+		end
+		assert(masts == 3, `{masts} masts, expected 3`)
+		assert(lamps == 3, `{lamps} lamps, expected 3`)
+		assert(hulls == 3, `{hulls} hulls, expected 3`)
+	end)
+
+	t:test("aerial life: a two-car train standing on the station's track pair", function()
+		-- The station is at the frame's right edge (px 1,017 of 1,366), so a train there is the one
+		-- piece of aerial life that reads as a deliberate colour beat rather than as texture.
+		local train = tagged("RailTrain")
+		assert(
+			#train == plan.meta.railTrainCount,
+			`{#train} train parts, meta says {plan.meta.railTrainCount}`
+		)
+		assert(#train == 10, `{#train} train parts, expected 2 cars x 5 parts`)
+
+		-- The rails buildDocks draws: bankX + 2 + track * 4 with bankX = 608.
+		local RAIL_ONE, RAIL_TWO = 614, 618
+		local PER_CAR: { [number]: number } = {}
+		local carsSeen: { [number]: boolean } = {}
+		local bodies, roofs, windows = 0, 0, 0
+		local lowest, highest = math.huge, 0
+		for _, part in train do
+			assert(
+				#part.tags == 1 and hasTag(part, "RailTrain"),
+				`"{part.name}" carries extra tags`
+			)
+			local match = string.match(part.name, "^RailTrain_Car(%d+)_")
+			assert(match ~= nil, `train part "{part.name}" has no car index`)
+			local car = tonumber(match) :: number
+			carsSeen[car] = true
+			PER_CAR[car] = (PER_CAR[car] or 0) + 1
+			-- Every car straddles BOTH rails, which is what makes it sit on the track rather than
+			-- beside it.
+			local halfX = part.sx / 2
+			assert(
+				part.x - halfX <= RAIL_ONE + 0.3 and part.x + halfX >= RAIL_TWO - 0.3,
+				`train part "{part.name}" spans x {part.x - halfX}..{part.x + halfX}, not both rails`
+			)
+			-- Inside the station's 44-stud track run (z 6..50) and inside the 64x48 forecourt pad.
+			local halfZ = part.sz / 2
+			assert(
+				part.z - halfZ >= 6 - 1e-6 and part.z + halfZ <= 50 + 1e-6,
+				`train part "{part.name}" spans z {part.z - halfZ}..{part.z + halfZ}, outside the track run`
+			)
+			assert(
+				part.x - halfX >= 608 and part.x + halfX <= 672,
+				`train part "{part.name}" is off the station's forecourt pad`
+			)
+			if string.find(part.name, "_Body$") ~= nil then
+				bodies += 1
+				-- Brick livery: the §7 brick reads against cream platform and asphalt pad.
+				assert(
+					isRgb(part.color, 181, 72, 47),
+					`train body "{part.name}" is not brick livery`
+				)
+				assert(part.sz >= 12, `train body "{part.name}" is only {part.sz} studs long`)
+			elseif string.find(part.name, "_Roof$") ~= nil then
+				roofs += 1
+			elseif string.find(part.name, "_Windows$") ~= nil then
+				windows += 1
+				assert(part.material == "Glass", `train windows "{part.name}" is {part.material}`)
+			end
+			lowest = math.min(lowest, part.y - part.sy / 2)
+			highest = math.max(highest, part.y + part.sy / 2)
+		end
+		assert(countOf(carsSeen) == 2, `${countOf(carsSeen)} train cars, expected 2`)
+		for car = 1, 2 do
+			assert((PER_CAR[car] or 0) == 5, `car {car} has {PER_CAR[car] or 0} parts, expected 5`)
+		end
+		assert(
+			bodies == 2 and roofs == 2 and windows == 2,
+			"each car needs a body, roof and windows"
+		)
+		-- Above the rails (0.8) and tall enough to be a solid block from 500 studs up.
+		assert(lowest >= 0.8, `the train's lowest part is at y {lowest}, inside the rails`)
+		assert(highest >= 4, `the train tops out at y {highest}, too low to read from the aerial`)
+	end)
+
+	t:test("bridge continuity: landings under the deck ends, parapets and quays", function()
+		-- Round-05: "the exit bridge shows a possibly-broken mid-span gap in the shallow shot". The
+		-- deck bears only 4 studs on each bank and sits at y 0.25..1.25 against a 0.75 street and a
+		-- 0.75 water surface, so from a low camera it read as a plank floating over the water's edge.
+		local landings = tagged("BridgeLanding")
+		local parapets = tagged("BridgeParapet")
+		local quays = tagged("BridgeQuay")
+		assert(
+			#landings == plan.meta.bridgeLandingCount,
+			`{#landings} landings, meta says {plan.meta.bridgeLandingCount}`
+		)
+		assert(#landings == 4, `{#landings} landings, expected 2 per bridge`)
+		assert(
+			#parapets == plan.meta.bridgeParapetCount,
+			`{#parapets} parapets, meta says {plan.meta.bridgeParapetCount}`
+		)
+		assert(#parapets == 4, `{#parapets} parapets, expected 2 per bridge`)
+		assert(
+			#quays == plan.meta.bridgeQuayCount,
+			`{#quays} bridge quays, meta says {plan.meta.bridgeQuayCount}`
+		)
+		assert(#quays == 8, `{#quays} bridge quays, expected 4 per bridge`)
+
+		local deckTopY = 1.25 -- BRIDGE_CENTER_Y (0.75) + height / 2
+		local deckWest, deckEast = 572, 612 -- canal centre 592 +- 20
+		for _, part in landings do
+			assert(part.collide == false, `landing "{part.name}" collides`)
+			assert(#part.tags == 1, `landing "{part.name}" carries extra tags`)
+			-- A stone block in the bank: it has to cross the water's edge (576 west / 608 east)
+			-- and stop under the deck's top, or the deck would no longer be the walking surface.
+			local westBank, eastBank = 576, 608
+			local straddlesWest = part.x - part.sx / 2 < westBank
+				and part.x + part.sx / 2 > westBank
+			local straddlesEast = part.x - part.sx / 2 < eastBank
+				and part.x + part.sx / 2 > eastBank
+			assert(
+				straddlesWest or straddlesEast,
+				`landing "{part.name}" does not straddle a canal bank`
+			)
+			-- It bays 10 studs ONTO the bank past the deck end (that is the point) and never
+			-- reaches past the deck's far end.
+			assert(
+				part.x - part.sx / 2 >= deckWest - 10 - 1e-6
+					and part.x + part.sx / 2 <= deckEast + 1e-6,
+				`landing "{part.name}" runs {deckWest - (part.x - part.sx / 2)} studs past the deck end`
+			)
+			local top = part.y + part.sy / 2
+			assert(
+				top <= deckTopY + 1e-6 and top > 0.75,
+				`landing "{part.name}" tops out at {top}, not just under the 1.25 deck top`
+			)
+			assert(part.y - part.sy / 2 < 0.72, `landing "{part.name}" floats above the ground`)
+			-- It must not swallow the station's first rail (x 614, 0.6 wide): the north bridge ends
+			-- 1.7 studs short of it on purpose.
+			assert(
+				part.x + part.sx / 2 <= 613.7 + 1e-6,
+				`landing "{part.name}" reaches the station's rail pair`
+			)
+		end
+		for _, part in parapets do
+			assert(part.collide == false, `parapet "{part.name}" collides`)
+			assert(
+				math.abs(part.x - 592) < 1e-6,
+				`parapet "{part.name}" is not centred on the canal`
+			)
+			assert(
+				part.sx == 40,
+				`parapet "{part.name}" is {part.sx} studs long, expected the 40-stud deck`
+			)
+			-- Above the deck: a bridge needs a silhouette above the water line.
+			assert(
+				part.y - part.sy / 2 >= deckTopY - 1e-6,
+				`parapet "{part.name}" is not standing on the deck`
+			)
+			assert(part.sy >= 0.5, `parapet "{part.name}" is only {part.sy} studs tall`)
+		end
+		-- Quays butt the deck's z edges exactly (deck z 20..36 on row 1, 236..252 on row 4), so the
+		-- water's edge has no hole where the bridge cuts it.
+		local deckEdges: { number } = { 20, 36, 236, 252 }
+		for _, part in quays do
+			assert(part.collide == false, `bridge quay "{part.name}" collides`)
+			local near = math.huge
+			for _, edge in deckEdges do
+				near = math.min(
+					near,
+					math.abs(part.z - edge - part.sz / 2),
+					math.abs(part.z + part.sz / 2 - edge)
+				)
+			end
+			assert(near <= 1e-6, `bridge quay "{part.name}" does not butt a deck edge`)
+			-- On a canal bank (the shoreline rim's own centre lines) and above the water surface.
+			assert(
+				math.abs(part.x - 576) < 1e-6 or math.abs(part.x - 608) < 1e-6,
+				`bridge quay "{part.name}" is not on a canal bank`
+			)
+			assert(
+				part.y + part.sy / 2 > 0.8,
+				`bridge quay "{part.name}" is not proud of the 0.75 water`
 			)
 		end
 	end)
@@ -2922,6 +3379,12 @@ return function(t, m)
 				and firstMeta.terrainCount == secondMeta.terrainCount
 				and firstMeta.cityEdgeCount == secondMeta.cityEdgeCount
 				and firstMeta.canalQuayCount == secondMeta.canalQuayCount
+				and firstMeta.canalBoatCount == secondMeta.canalBoatCount
+				and firstMeta.railTrainCount == secondMeta.railTrainCount
+				and firstMeta.bridgeLandingCount == secondMeta.bridgeLandingCount
+				and firstMeta.bridgeParapetCount == secondMeta.bridgeParapetCount
+				and firstMeta.bridgeQuayCount == secondMeta.bridgeQuayCount
+				and firstMeta.bridgePartCount == secondMeta.bridgePartCount
 				and firstMeta.total == secondMeta.total,
 			"meta differs between calls"
 		)

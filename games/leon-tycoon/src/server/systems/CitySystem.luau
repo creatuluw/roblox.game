@@ -45,6 +45,20 @@
 --     mutations that happen outside this system (auction settlements, R7 releases), and every path
 --     that already calls refreshBlockOutlines (purchases, QA grants, the 15 s reconcile) broadcasts
 --     in the SAME frame as the change.
+-- ROUND-06 (round-05 critic):
+--   * OWNED TINTS ARE HARMONISED IN THE WORLD, NEVER ON THE MAP. The owned carpet strips were the
+--     "garish magenta" that blinded two of four blind colour pairs, so the WORLD surface now wears
+--     CityLogic.ownerWorldTint (the owner colour pulled 35% towards its luminance-matched pastel:
+--     chroma down ~0.15, brightness preserved) while the MAP keeps the untouched CityLogic.
+--     ownerMapTint — the `ownerBlockColors` payload a legend paints has to stay identifiable at a
+--     glance. Un-owned carpets additionally recede into the asphalt they are painted on
+--     (CityLogic.unownedCarpetTint): an un-owned Uptown plum strip used to read as a VIOLET band
+--     lying across the avenue, which is what the critic described as a "violet crosswalk".
+--   * ROAD PAINT IS NEVER A TINT SURFACE. Every paint write in this file is gated on
+--     CityLogic.tintSurface (tag-scoped: `owner-carpet` and `kerb` only, `road-paint` never), and
+--     every part tagged RoadMarking is re-applied to its §7 colour (`enforceRoadPaint`): crosswalk
+--     bars cream (#F2E8D5), lane dashes brass (#D9A441), whatever owner or district stands next to
+--     them. That is the belt-and-braces half of the round-05 "violet crosswalk" defect.
 -- One outline/carpet repaint pass (`refreshBlockOutlines`) is idempotent and cheap (48 + 192 parts,
 -- no allocation beyond the owner map), so every purchase, release and the 15 s reconcile drive it.
 -- Nothing here creates or destroys parts: every change is a Material/Color/Transparency/attribute
@@ -73,10 +87,12 @@
 -- Remotes:
 --   CityBuySlabRequest(slabId)        server validates, then replies
 --   CityBuySlabReply({ok, reason?})   { ok = false, reason = <code> } on refusal
---   CitySync({slabs = {[slabId]: true}, cash, ownerBlockColors, ownerBlocks, counts, slabCount,
---   released, revision, streaks}) — the receiving player's owned-slab snapshot plus the city's block
---   ownership map (LTY-26), the city tallies counted from the live registry (round-04) and, since
---   round-06, the streak truth for every business he owns (`streaks`, ManageViewModel.StreakEntry).
+--   CitySync({slabs = {[slabId]: true}, cash, ownerBlockColors, ownerBlocks, counts, businessSlabs,
+--   slabCount, released, revision, streaks}) — the receiving player's owned-slab snapshot plus the
+--   city's block ownership map (LTY-26), the city tallies counted from the live registry (round-04),
+--   the slab ids those tallies counted as businesses (`businessSlabs`, round-06: the map paints what
+--   the header counts) and, since round-06, the streak truth for every business he owns (`streaks`,
+--   ManageViewModel.StreakEntry).
 --   Sent on join, after each claim, and to every player after every registry change; the full-city
 --   slab sync is M2 scope (one authoritative server per city).
 --
@@ -130,6 +146,8 @@ local CARPET_TAG = "OwnerCarpet"
 local STREET_SIGN_TAG = "StreetSign"
 -- The in-block lot lines (WorldGenPlan buildPlotKerbs): the second kerb family a district wears.
 local KERB_TAG = "PlotKerb"
+-- ROUND-06: street paint (WorldGenPlan MARKING_TAGS). Not a tint surface — see `enforceRoadPaint`.
+local ROAD_MARK_TAG = "RoadMarking"
 -- The SurfaceGui/TextLabel WorldGen builds on a labelled face (WorldGen.createPart).
 local LABEL_SURFACE_NAME = "Nameplate"
 local LABEL_TEXT_NAME = "StreetName"
@@ -183,6 +201,12 @@ export type SyncPayload = {
 	-- Round-04: the city's counts counted from the registry ON THIS SEND (CityLogic.cityTallies).
 	-- A header binds these instead of counting a client cache that can lag a QA grant or a release.
 	counts: CityLogic.CityTallies,
+	-- ROUND-06: WHICH slabs carry a business (CityStore.allBusinesses, city-wide). The counts below say
+	-- how many BUSINESSES the city has; this list says where they stand, so the map's brass dots and its
+	-- header come from the same payload. Before this a client painted only the businesses it had seen
+	-- placed in ITS OWN session (BusinessPlaceReply), which is exactly why a rejoin could print
+	-- "1 business" over two live businesses.
+	businessSlabs: { string },
 	-- Number of claimed slabs in the registry (the city-wide twin of #slabs, which is this player's).
 	slabCount: number,
 	-- Slab ids this player held in the previous snapshot and no longer holds: a client that keeps a
@@ -206,6 +230,10 @@ type CitySystemModule = {
 	-- Re-tint every block outline from the city registry (owner colour vs district tint) and push a
 	-- CitySync to every player when the registry fingerprint moved.
 	refreshBlockOutlines: () -> (),
+	-- ROUND-06: the tallies this player was LAST synced with, or nil before his first payload. QA's
+	-- `Map.counts` compares it with a freshly counted registry, so "the header is stale" is provable
+	-- instead of argued: a registry change that never reached a CitySync shows up as drift.
+	lastSentCounts: (player: Player) -> CityLogic.CityTallies?,
 	-- R8 / LTY-14: route one settled day's rent to landlords / the city treasury. Idempotent per day.
 	settleBlockRent: (day: number) -> RentReport,
 }
@@ -253,6 +281,32 @@ local function materialFor(name: string): Enum.Material
 	return MATERIALS[name] or Enum.Material.Concrete
 end
 
+--- ROUND-06 paint contract: the scope a part belongs to, decided by CityLogic.tintSurface from its
+--- name AND its live tags. The look pass below writes a Color only when this says so, which is what
+--- makes "never a crosswalk" a rule instead of a habit:
+---   * "owner-carpet" — the 192 ownership strips: the ONLY parts that wear an owner tint;
+---   * "kerb"        — slab paving + both kerb families: district tints only;
+---   * "road-paint"  — crosswalk bars and lane dashes: NEVER tinted, repaired to their §7 colour;
+---   * "none"        — everything else (kit parts, props, actors): untouched.
+local function tintSurfaceOf(part: BasePart): CityLogic.TintSurface
+	return CityLogic.tintSurface(part.Name, CollectionService:GetTags(part))
+end
+
+--- ROUND-06 road-paint invariant (round-05: "crosswalk bands render violet on avenue-a"). Street
+--- paint is §7 paint with a fixed colour, not an ownership surface: a zebra bar is cream and a lane
+--- dash is brass for ever, whichever block they lie beside. Idempotent — it rewrites the same colour,
+--- so it is free on every re-tag — and it REPAIRS a marking that something else ever painted.
+local function enforceRoadPaint(part: BasePart): ()
+	local rgb = CityLogic.roadPaintTint(part.Name)
+	if rgb == nil then
+		return
+	end
+	local color = colorOf(rgb)
+	if part.Color ~= color then
+		part.Color = color
+	end
+end
+
 --- blockId of an outline plate: its `blockId` attribute once prepared, else the name suffix.
 local function outlineBlock(part: BasePart): string?
 	local attribute = part:GetAttribute(BLOCK_ATTRIBUTE)
@@ -277,6 +331,11 @@ end
 --- the district's architectural paving (brick, plaster, timber): that is the district's material
 --- character, not an ownership marker.
 local function themeSlab(part: BasePart): ()
+	-- Tag-scoped (round-06): the paving/kerb pass paints `kerb` parts and nothing else, so a marking
+	-- that ever shares a name with a slab can never be repainted by it.
+	if tintSurfaceOf(part) ~= "kerb" then
+		return
+	end
 	local row, col, x, y = CityLogic.parseSlabId(part.Name)
 	if row == nil or col == nil or x == nil or y == nil then
 		return
@@ -324,6 +383,9 @@ end
 --- grid therefore read as a saturated district flag. The lot line is un-owned paving, so it wears the
 --- same muted tint as the carpet above it. Park blocks have no lot lines (WorldGenPlan skips them).
 local function muteKerb(part: BasePart): ()
+	if tintSurfaceOf(part) ~= "kerb" then
+		return
+	end
 	local block = kerbBlock(part)
 	if block == nil then
 		return
@@ -499,11 +561,21 @@ end
 --- paintOutline — MT refs print the ownership colour straight onto the road — so the two always use
 --- the same CityLogic mapping (ownerColor / blockOutlineColor).
 ---
---- Round-04: the UN-OWNED tint is CityLogic.unownedWorldTint of that district tint, NOT the raw
---- tint. This strip is 25% transparent over asphalt, and the critic measured the composited result
---- at 0.47-0.70 saturation: the muted value is what makes an empty road recede behind a bought one.
---- The OWNED tint stays at full saturation — ownership is the signal, and nothing mutes it.
+--- Round-04: the UN-OWNED tint is the muted district tint, NOT the raw one. This strip is 25%
+--- transparent over asphalt, and the critic measured the composited result at 0.47-0.70 saturation:
+--- the muted value is what makes an empty road recede behind a bought one.
+---
+--- Round-06: it now recedes one step FURTHER, into the asphalt (CityLogic.unownedCarpetTint): a
+--- muted Uptown plum strip still read as a violet band across the avenue. And the OWNED tint is
+--- CityLogic.ownerWorldTint — the owner colour blended 35% towards its luminance-matched pastel —
+--- which keeps ownership vivid and identifiable while dropping the neon the round-05 critic dinged.
+--- The MAP keeps the untouched owner colour (ownerBlockColors below), on purpose.
 local function paintCarpet(part: BasePart, owner: number?): ()
+	-- Tag-scoped (round-06): ownership paint is for ownership carpets. Road paint is never a carpet,
+	-- whatever tags a future WorldGen pass might put on it — that is the violet-crosswalk guard.
+	if tintSurfaceOf(part) ~= "owner-carpet" then
+		return
+	end
 	local block = carpetBlock(part)
 	if block == nil then
 		return
@@ -514,9 +586,10 @@ local function paintCarpet(part: BasePart, owner: number?): ()
 	end
 	local tint: CityLogic.Rgb
 	if owner ~= nil then
-		tint = CityLogic.ownerColor(owner)
+		-- WORLD surface: the harmonised owner tint (the map/legend keeps the raw colour).
+		tint = CityLogic.ownerWorldTint(CityLogic.ownerColor(owner))
 	else
-		tint = CityLogic.unownedWorldTint(CityLogic.blockOutlineColor(row, col))
+		tint = CityLogic.unownedCarpetTint(CityLogic.blockOutlineColor(row, col))
 	end
 	local color = colorOf(tint)
 	if part.Color ~= color then
@@ -624,10 +697,15 @@ local function refreshBlockOutlines(): ()
 end
 
 --- blockId -> owner colour, for the CitySync payload (blocks with no owner are absent).
+---
+--- ROUND-06: this is the MAP half of the ownership tint, so it goes through CityLogic.ownerMapTint
+--- and keeps the palette's FULL saturation — the harmony blend (ownerWorldTint) belongs to the world
+--- surfaces only, because a legend swatch has to stay identifiable at a glance while a 2.5-stud road
+--- strip does not.
 local function ownerBlockColors(byBlock: { [string]: number }): { [string]: CityLogic.Rgb }
 	local colors: { [string]: CityLogic.Rgb } = {}
 	for block, owner in byBlock do
-		colors[block] = CityLogic.ownerColor(owner)
+		colors[block] = CityLogic.ownerMapTint(CityLogic.ownerColor(owner))
 	end
 	return colors
 end
@@ -651,6 +729,11 @@ local function onPartTagged(instance: Instance): ()
 		paintCarpet(instance, if block ~= nil then lastBlockOwners[block] else nil)
 	elseif CollectionService:HasTag(instance, KERB_TAG) then
 		muteKerb(instance)
+	end
+	-- ROUND-06: street paint is repaired to its §7 colour and never tinted (independent check: a
+	-- marking that is also tagged something else still resolves to road paint in CityLogic.tintSurface).
+	if CollectionService:HasTag(instance, ROAD_MARK_TAG) then
+		enforceRoadPaint(instance)
 	end
 	-- A labelled carpet carries BOTH OwnerCarpet and StreetSign, so this is a second, independent
 	-- check rather than another branch: the tint and the cap-height floor are different concerns.
@@ -812,6 +895,10 @@ end
 -- Round-04: the previous `slabs` snapshot per player, kept ONLY to build the `released` prune list.
 -- Keyed by the player instance and cleared on PlayerRemoving, so it cannot outlive the session.
 local lastSnapshots: { [Player]: { [string]: true } } = {}
+-- Round-06: the tallies that went out with that snapshot - the exact record a client's map header is
+-- rendered from. Same lifetime rule as lastSnapshots: an entry dies with the player's session, so the
+-- QA comparison can never read a counts record left behind by a player who already left.
+local lastCounts: { [Player]: CityLogic.CityTallies } = {}
 
 --- The city half of a snapshot: everything in a CitySync that is the SAME for every player. A
 --- broadcast builds it once and reuses it, so a wave of syncs costs one registry pass, not one per
@@ -880,14 +967,19 @@ local function sendSync(player: Player, state: CityState): ()
 	end
 	lastSnapshots[player] = slabs
 
+	-- Counted from the registry on THIS send (never from a cache), so a header bound to these cannot
+	-- print "1 yours" over four owned blocks - or "1 business" over two live ones (round-05 critic).
+	local counts = CityLogic.cityTallies(state.byBlock, player.UserId, state.businessSlabs)
+	lastCounts[player] = counts
 	local payload: SyncPayload = {
 		slabs = slabs,
 		cash = data.cash,
 		ownerBlockColors = ownerBlockColors(state.byBlock),
 		ownerBlocks = state.byBlock,
-		-- Counted from the registry on THIS send (never from a cache), so a header bound to these
-		-- cannot print "1 yours" over four owned blocks.
-		counts = CityLogic.cityTallies(state.byBlock, player.UserId, state.businessSlabs),
+		counts = counts,
+		-- Round-06: the same registry list the counts were derived from, so the map can PAINT the
+		-- businesses it counts instead of merging a number with a session-only slab list.
+		businessSlabs = state.businessSlabs,
 		slabCount = state.slabCount,
 		released = released,
 		-- ROUND-06: per-player (this is HIS profile), counted on this send like the tallies above.
@@ -1086,8 +1178,9 @@ local function init(): ()
 
 	-- LTY-26 look pass: theme parts that already exist (a re-init, or a Studio hot reload) and
 	-- every part WorldGen tags afterwards. KERB/STREET_SIGN are round-04: the in-block lot lines get
-	-- the un-owned muting and the carpet names get the cap-height floor.
-	local tags = { SLAB_TAG, OUTLINE_TAG, CARPET_TAG, KERB_TAG, STREET_SIGN_TAG }
+	-- the un-owned muting and the carpet names get the cap-height floor. ROAD_MARK is round-06: the
+	-- zebra bars and lane dashes are repaired to their §7 paint colour and are never tinted.
+	local tags = { SLAB_TAG, OUTLINE_TAG, CARPET_TAG, KERB_TAG, STREET_SIGN_TAG, ROAD_MARK_TAG }
 	for _, tag in tags do
 		CollectionService:GetInstanceAddedSignal(tag):Connect(onPartTagged)
 		for _, instance in CollectionService:GetTagged(tag) do
@@ -1117,9 +1210,11 @@ local function init(): ()
 		refreshBlockOutlines()
 	end)
 
-	-- The prune list in CitySync is keyed by the player instance: drop it when he leaves.
+	-- The prune list in CitySync is keyed by the player instance: drop it when he leaves (and with it the
+	-- tallies QA compares against, so no session can read a departed player's counts).
 	Players.PlayerRemoving:Connect(function(player: Player)
 		lastSnapshots[player] = nil
+		lastCounts[player] = nil
 	end)
 
 	-- Safety net for releases that happen outside this system (CityStore.clearPlayer).
@@ -1132,13 +1227,25 @@ local function init(): ()
 
 	print(
 		"[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, "
-			.. "district look, un-owned muting, carpet-name cap floor)"
+			.. "district look, un-owned muting, carpet-name cap floor, owner-tint harmony, "
+			.. "tag-scoped paint: road markings stay "
+			.. `#{CityLogic.ROAD_PAINT.crosswalk.r},{CityLogic.ROAD_PAINT.crosswalk.g},`
+			.. `{CityLogic.ROAD_PAINT.crosswalk.b} / `
+			.. `{CityLogic.ROAD_PAINT.dash.r},{CityLogic.ROAD_PAINT.dash.g},{CityLogic.ROAD_PAINT.dash.b})`
 	)
+end
+
+--- ROUND-06: the counts record this player's map header was last rendered from (nil before his first
+--- payload). Read-only: the caller gets the very table CitySync shipped, so a comparison cannot invent
+--- a value the client never received.
+local function lastSentCounts(player: Player): CityLogic.CityTallies?
+	return lastCounts[player]
 end
 
 local CitySystem: CitySystemModule = {
 	init = init,
 	syncPlayer = syncPlayer,
+	lastSentCounts = lastSentCounts,
 	-- Round-04: other systems (and QA tooling) can push a full-city snapshot without knowing the
 	-- fingerprint logic; a caller that only changed leases still gets fresh counts out to everyone.
 	broadcastSync = broadcastSync,

@@ -1,0 +1,33 @@
+{
+  "playtest": "round-05 completion session (fresh play #1, 2026-12-02 ~22:40 UTC)",
+  "canary": "[sync] code state round-05-2026-12-02 + [QA] handler coverage 26/26",
+  "initial_dump": {"permits":1,"cash":500,"businesses":0,"day":0,"timeOffset":0},
+  "final_dump": {"permits":2,"cash":55227.037,"businesses":2,"day":4,"timeOffset":345709},
+  "loss_day_chain": {
+    "setup": "Slab.grant B21 -> B21:S11; Cash.grant 60000; Business.place Grocer B21:S11 (QA path, cost 1000); staff auto-filled 3/3 (wages 90 in settlement line; explicit hire-3 refused 'slots' because already full)",
+    "day0_suggested_6": {"net":72.761,"revenue":464.64,"charm":0.968,"upkeepQuirk":0.973,"note":"fixture +77 at neutral quirks; -5.5% quirk deviation; spec pins the arithmetic headlessly"},
+    "price_max": "BusinessConfigRequest B21:S11 priceMult 1.5 (real manage remote from client) -> suggested 6 x 1.5 = $9",
+    "days_1_3_max_9": [{"net":-38.068},{"net":-38.068},{"net":-38.068}],
+    "note": "fixture -38.5; quirk deviation -1.1%; revenue 464.64 -> 130.68 = units collapse (elasticity LIVE, priceElasticity 4)",
+    "streak": "streakOk=false on all 3 loss days, streak stays 0 = streak reset per ADR-007",
+    "declining": "day 3 report declining:1 -> declining state entered after 3 loss days; day 4 revenue decayed further 130.68 -> 121.968 (declining decay live)",
+    "chain_closure": "real-remote BusinessPlaceRequest B11:S11 Bakery -> refused reason=chain AFTER the 3 loss days (ADR-006 gate reads the reset streak)",
+    "chip": "client chip after QA placement = 'No business yet' (QA-path placement never reaches client HUD, round-04 sync gap 2 still open); after REAL Bakery placement chip renders 'Bakery streak 0' with glyph; chip streak never updates from server (no streak payload); clock-tower shot shows the chip glyph rendering as a TOFU BOX"
+  },
+  "bakery_regression": {
+    "place": "REAL remote BusinessPlaceRequest B11:S11 Bakery (cost 800) after Permits.set 2 bypass; staff auto 2/2",
+    "settlement_day4": {"net":111.47,"revenue":308.4,"charm":1.028,"upkeepQuirk":0.977,"streak":1,"streakOk":true},
+    "verdict": "live bakery settles +111.47, NOT the fixture +100 (300-120-40-10-30) — the exact +100 holds only under baseline economics (charm 1/upkeep 1) in tests/settlement_logic.spec.luau; per-instance identity shifts it +11.5%"
+  },
+  "hardening": {"validators":{"checked":11,"refused":11},"burst":{"calls":60,"allowed":6,"windowSeconds":60},"window":{"used":7,"message":"limiter 7/120 in a sliding 60s window - 113 slots free","budgetPerMinute":120},"guards":"all 6 remote guards at 0 failures/0 suppressed"},
+  "permits_walk_guard": "Permits.walk {} without confirm -> refused: 'Permits.walk wipes your profile - pass confirm=true (you own 2 slab(s), 2 business(es) right now)' - live profile NOT wiped",
+  "asset_scan": {"reply":{"dispatched":true,"roots":12,"properties":20,"assetId":203785492},"boot_line":"no consumer in DataModel (25644 instances across 13 roots, 20 content properties)","note":"QA reply says roots=12, boot stamp says 13 (12 + 'DataModel (rest)') - inconsistent count"},
+  "auction": {
+    "start": "Auction.start B31 floor 1000 -> auction A1 opened force, list 3000; floor 1000 correctly refused as below min bid 3000",
+    "bid": "Auction.bid A1 3000 -> escrow: cashBefore 58227.037 -> cashAfter 55227.037, held=3000, single charge",
+    "settle": "Auction.settle A1 -> resolved=1, B31 leased to 12098332566 for 3000, R8 rent flows to landlord, analytics AuctionWon fired, sync '0 live auction(s), 1 leased block(s)'"
+  },
+  "input_map": "Input.fire manage -> handled=true panel=manage; Input.fire back -> handled=true panel=nil (closes); Map.select B21/B31 -> detail line + header '48 blocks . 42 for sale . 2 yours . 1 business'",
+  "map_header_defect": "header says '1 business' with 2 live businesses (Grocer + Bakery) - business count stale/wrong",
+  "citylife_boot_density": "avenue 25.3p/2.1c, business-row 1.3p/2.9c, old-town-lane 1.6p/5.8c (business-row/old-town ped beats still below the >=6 peds target)"
+}

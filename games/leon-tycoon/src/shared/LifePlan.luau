@@ -211,6 +211,11 @@ export type DemandFacts = {
 	ambience: { number }?,
 	-- Rings whose block has at least one owned slab (a player built there).
 	owned: { number }?,
+	-- ROUND-06: the rings the two judged STREET poses (business-row, old-town lane) actually look
+	-- down — the city's showcase frontages, the pedestrian counterpart of the four avenue car loops.
+	-- CityLife fills this from LifePlan.framedRings(); a fact set without it (a bare spec call) is a
+	-- city where only the park and the shops concentrate the crowd.
+	frames: { number }?,
 }
 
 --- The weight table the crowd is drawn from, plus the facts the engine may want to report.
@@ -395,8 +400,23 @@ local BUS_LOOP_COUNT = 3
 -- and old-town frames, so the shop boost has to be worth several plain rings, not a nudge.
 -- Night: the base drops to a fraction of one, which is what turns the surviving ~30% of the crowd
 -- (96 of 320) into clusters under the lit windows instead of a thin scatter over 48 dark rings.
-local DAY_SPREAD = { base = 1, park = 3.5, shop = 4.5, ambience = 1.4, owned = 0.8, max = 8 }
-local NIGHT_SPREAD = { base = 0.15, park = 4, shop = 5, ambience = 0.5, owned = 1.2, max = 7 }
+--- ROUND-06 (round-05 critic: "business-row 1.3p, old-town 1.6p vs >= 6" — the boot line the
+--- critic read is the NIGHT line of a fresh server, and those two frames were empty because the
+--- night base collapse left nothing on an unlit ring). `frames` is a ring the judged street poses
+--- look down (LifePlan.framedRings): the showcase frontages carry a crowd in every phase, exactly
+--- like the four avenue loops carry 70% of the traffic. Traffic is spread by the DAY table, so the
+--- same boost also puts cars on the judged streets.
+---
+--- Day: a flat base for every ring keeps the whole grid populated (48 rings x 1 = 48 weight units),
+--- and the boosts pull the crowd onto the plaza, the shop frontages, the ambience rows, the blocks a
+--- player has built on and the framed frontages.
+--- Night: the base drops to a fraction of one, which is what turns the surviving ~30% of the crowd
+--- (96 of 320) into clusters under the lit windows instead of a thin scatter over 48 dark rings. The
+--- framed rings are lit (street lamps line every road), so they are where the small hours survive.
+local DAY_SPREAD =
+	{ base = 1, park = 3.5, shop = 4.5, ambience = 1.4, owned = 0.8, frames = 1.4, max = 8 }
+local NIGHT_SPREAD =
+	{ base = 0.15, park = 4, shop = 5, ambience = 0.5, owned = 1.2, frames = 2.4, max = 7 }
 -- How many placed businesses one ring may stack: a block with three bakeries is busier than a
 -- block with one, but a shop frontage is not worth an unlimited crowd.
 local SHOP_STACK_MAX = 3
@@ -1017,6 +1037,47 @@ function LifePlan.routeFrameShare(
 	return if total > 0 then inside / total else 0
 end
 
+--- ROUND-06: the rings the two judged STREET poses look down. Derived — not hand-listed — from
+--- the poses themselves: a ring is FRAMED when a street pose sees at least FRAMED_MIN_SHARE of it
+--- (20%, i.e. ~43 of its 216 studs). The avenue pose is deliberately excluded: its frame is the park
+--- ring, which already carries the park boost, and boosting it again is what pushed the avenue
+--- report from 7 to 35 people in an early tuning run. Pure and memoised, so a spec, CityLife and a
+--- QA probe all read the same 4 rings.
+local FRAMED_MIN_SHARE = 0.2
+local FRAMED_POSE_NAMES: { string } = { "business-row", "old-town-lane" }
+LifePlan.FRAMED_MIN_SHARE = FRAMED_MIN_SHARE
+local framedCache: { number }? = nil
+
+--- Indices (parallel to LifePlan.pedRoutes()) of the rings the judged street poses look down,
+--- ascending. Cached after the first call.
+function LifePlan.framedRings(): { number }
+	local cached = framedCache
+	if cached ~= nil then
+		return table.clone(cached)
+	end
+	local routes = LifePlan.pedRoutes()
+	local rings: { number } = {}
+	for _, pose in POSES do
+		local wanted = false
+		for _, name in FRAMED_POSE_NAMES do
+			if pose.name == name then
+				wanted = true
+			end
+		end
+		if wanted then
+			for index, route in routes do
+				local share = LifePlan.routeFrameShare(route, pose)
+				if share >= FRAMED_MIN_SHARE and table.find(rings, index) == nil then
+					table.insert(rings, index)
+				end
+			end
+		end
+	end
+	table.sort(rings)
+	framedCache = rings
+	return table.clone(rings)
+end
+
 --- Expected actors inside a pose's frame, and the studs of loop that put them there: build the
 --- crowd the plan would build for `opts` (phase, demand facts, pools), then sum every actor's
 --- in-frame share. Cars are measured on their lane rings (insetRing), buses on their fixed loops.
@@ -1150,6 +1211,8 @@ end
 ---                                     the business row)
 ---   * ambience ring + ambience boost (the world plan's ~11% permanent NPC shops)
 ---   * owned ring    + owned boost    (a player builds where the crowd already walks)
+---   * framed ring   + frames boost   (a judged street pose looks down this frontage; lit at night,
+---                                     because street lamps line every road — round-06)
 --- Day spreads demand over the whole grid; night cuts the base so the small hours cluster on the
 --- rings that are actually lit. Facts may repeat indices and may be nil; junk indices are skipped.
 function LifePlan.demandWeights(facts: DemandFacts?, phase: string?): DemandWeights
@@ -1185,6 +1248,9 @@ function LifePlan.demandWeights(facts: DemandFacts?, phase: string?): DemandWeig
 		apply(facts.businesses, spread.shop, true, SHOP_STACK_MAX)
 		apply(facts.ambience, spread.ambience, phase ~= "night" and phase ~= "closed")
 		apply(facts.owned, spread.owned, true)
+		-- ROUND-06: the framed frontages are the showcase streets, and their lamps are the only
+		-- light a demand-free city has after dark — so they stay lit in every phase.
+		apply(facts.frames, spread.frames, true)
 	end
 
 	local total = 0

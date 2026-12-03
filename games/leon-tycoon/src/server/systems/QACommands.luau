@@ -42,6 +42,14 @@
 --                                       (DESTRUCTIVE: confirm = true once you own anything)
 --   QA.hardening {}                     LTY-22 report: validators + burst + limiter window + guards
 --   Asset.scan {}                       scan the DataModel for the asset-error id's consumer
+--   Map.counts {}                       live registry tallies vs the counts the map header was
+--                                       rendered from, plus the header line those counts produce
+--   Map.open {blockId?}                 open + select the city map through the client's Map.select
+--   Manage.open {slabId?}               open the manage panel through the ManageOpen remote a
+--                                       building ProximityPrompt uses
+--   Offline.rejoin {hours}              full rejoin: catch-up replay + every digest line, printed
+--   Campaign.drive {slabId?}            start a campaign, print the market's demand multiplier
+--   Upgrade.drive {slabId?,tier?}       buy the supplier ladder, then prove the tier-3 cap refuses
 --
 -- CLIENT RELAY (round-04): Input.fire, Map.select, Asset.scan, Auction.start and Auction.bid run on
 -- the CLIENT (this file creates the Studio-only RemoteEvent `QAClientCommand`; init.client.luau
@@ -87,6 +95,11 @@ local BusinessLogic = require(Game:WaitForChild("BusinessLogic"))
 local Catalog = require(Game:WaitForChild("Catalog"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
+-- ROUND-06: the market state a campaign is priced and multiplied by (MarketLogic), and the digest shape
+-- a rejoin prints (SettlementLogic). Both are engine-free shared modules, so this file only borrows
+-- their TYPES and their pure rules - the mutations still go through BusinessSystem / SettlementSystem.
+local MarketLogic = require(Game:WaitForChild("MarketLogic"))
+local SettlementLogic = require(Game:WaitForChild("SettlementLogic"))
 
 local DataSystem = require(script.Parent.DataSystem)
 local CityStore = require(script.Parent.CityStore)
@@ -1354,6 +1367,415 @@ function hardeningCommand(_player: Player, _parsed: ParsedArgs): Response
 	return ok(report)
 end
 
+-- ── round-06: panel capture, the counts proof and the M2 re-drive ──────────────────────────────
+-- ROUND-05 CRITIC: neither the map nor the manage panel had ever been captured OPEN, the map header
+-- said "1 business" over two live businesses, and the offline/campaign/upgrade flows had no drive path
+-- at all. The three evidence commands reach the client through paths that ALREADY exist (the
+-- `QAClientCommand` relay's Map.select action and the `ManageOpen` remote a building prompt fires), so
+-- no client file has to learn a new action name - and the relay can never warn "does not know the
+-- action" at a critic who is reading the log for defects.
+--
+-- RATE LIMITS: the drives call the systems' exported handler bodies (`BusinessSystem.startCampaign` /
+-- `buyUpgrade`, `SettlementSystem.catchUpPlayer`), i.e. the exact code a remote request runs AFTER the
+-- per-player limiter. That limiter is not bypassed so much as never reached - a QA command is invoked by
+-- a Studio tester through the QA RemoteFunction, which only exists when RunService:IsStudio(), and it is
+-- itself capped at MAX_QA_CALLS_PER_MINUTE (reported by `QA.hardening`). The production limiters are
+-- untouched and pinned by tests/exploit_hardening.spec.luau.
+
+--- The caller's business with the lowest slab id - the default target of a drive. Ordered so two
+--- calls on the same profile pick the same business, i.e. a QA note stays reproducible.
+local function firstBusiness(data: ProfileData): BusinessRecord?
+	local best: BusinessRecord? = nil
+	for _, record in data.businesses do
+		if best == nil or record.slabId < best.slabId then
+			best = record
+		end
+	end
+	return best
+end
+
+--- Resolve an optional slab argument to a business the caller OWNS: (slabId, nil) or (nil, why).
+local function resolveBusiness(data: ProfileData, slabId: string?): (string?, string?)
+	if slabId ~= nil then
+		if findBusiness(data, slabId) == nil then
+			return nil, `you have no business on slab {slabId} - run Business.place first`
+		end
+		return slabId, nil
+	end
+	local first = firstBusiness(data)
+	if first == nil then
+		return nil, "you have no business yet - run Slab.grant + Business.place first"
+	end
+	return first.slabId, nil
+end
+
+--- The block Map.open selects when the caller names none: a business's block (so the detail card has
+--- something to say), else the caller's first owned block (sorted, so it is stable), else B11.
+local function defaultMapBlock(data: ProfileData): string
+	local first = firstBusiness(data)
+	if first ~= nil then
+		local block = CityLogic.blockOfSlab(first.slabId)
+		if block ~= nil then
+			return block
+		end
+	end
+	local owned: { string } = {}
+	for slabId in data.slabs do
+		table.insert(owned, slabId)
+	end
+	table.sort(owned)
+	for _, slabId in owned do
+		local block = CityLogic.blockOfSlab(slabId)
+		if block ~= nil then
+			return block
+		end
+	end
+	return "B11"
+end
+
+--- The registry's tallies counted NOW from CityStore, through the same pure function CitySystem ships in
+--- CitySync - which is what makes the two numbers comparable at all.
+local function registryTallies(player: Player): CityLogic.CityTallies
+	local owners: { [string]: number } = {}
+	for _, slabId in CityStore.slabIds() do
+		local owner = CityStore.ownerOf(slabId)
+		if owner ~= nil then
+			owners[slabId] = owner
+		end
+	end
+	local businessSlabs: { string } = {}
+	for _, entry in CityStore.allBusinesses() do
+		table.insert(businessSlabs, entry.slabId)
+	end
+	return CityLogic.cityTallies(CityLogic.blockOwners(owners), player.UserId, businessSlabs)
+end
+
+--- The tallies this player's map header was last rendered from (CitySystem owns the record).
+local function sentTallies(player: Player): CityLogic.CityTallies?
+	local ran, result = callSibling("CitySystem", "lastSentCounts", player)
+	if not ran or type(result) ~= "table" then
+		return nil
+	end
+	return result :: CityLogic.CityTallies
+end
+
+--- Map.counts {}: the round-05 critic's "the header says 1 business with 2 live businesses" as ONE call.
+--- It prints (a) the registry tallies counted now, (b) the header line those tallies produce, (c) the
+--- tallies the client was last synced with and whether they match, and (d) asks the client to print the
+--- header label it actually RENDERED (Map.select echoes the LiveText the paint wrote). Registry vs
+--- payload vs pixels, in one log.
+local function mapCounts(player: Player, _parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local registry = registryTallies(player)
+	local sent = sentTallies(player)
+	local report = QACommandSet.compareCounts(registry, sent)
+	print(`[QA] Map.counts registry - {report.registry}`)
+	print(`[QA] Map.counts header - "{report.header}"`)
+	print(`[QA] Map.counts synced - {report.synced} (match={tostring(report.match)})`)
+	if not report.match then
+		local why = if #report.drift > 0
+			then table.concat(report.drift, ", ")
+			else "no CitySync has reached this client yet"
+		print(`[QA] Map.counts MISMATCH - the header is not the registry ({why})`)
+	end
+	local block = defaultMapBlock(data)
+	local dispatched = dispatchToClient(player, "Map.select", { blockId = block })
+	print(
+		`[QA] Map.counts - rendered header requested: Map.select {block} `
+			.. `(dispatched={tostring(dispatched)})`
+	)
+	return ok({
+		registry = registry,
+		synced = sent,
+		header = report.header,
+		match = report.match,
+		drift = report.drift,
+		blockId = block,
+		dispatched = dispatched,
+	})
+end
+
+--- Map.open {blockId?}: put the city map on screen (and a block in its detail card) with no mouse. It
+--- drives the client's own Map.select path, which opens the screen when it is closed - so this is
+--- idempotent and cannot toggle the map shut by accident.
+local function mapOpen(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local explicit = parsed.blockId
+	local blockId = if type(explicit) == "string" then explicit :: string else defaultMapBlock(data)
+	if CityLogic.parseBlockId(blockId) == nil then
+		return fail(`"{blockId}" is not a block on the city map`)
+	end
+	if not dispatchToClient(player, "Map.select", { blockId = blockId }) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(
+		`[QA] Map.open {blockId} - the client opens the map and paints that block `
+			.. `(its own Map.select path; the client prints the header and the card)`
+	)
+	return ok({ blockId = blockId, dispatched = true })
+end
+
+--- Manage.open {slabId?}: the manage panel on screen. A server cannot fire its own remotes and cannot
+--- press P, so this fires the remote a building's ProximityPrompt fires (`ManageOpen`), with the slab id
+--- the SERVER resolves - the same path a player walking up to their shop takes.
+local function manageOpen(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local explicit = parsed.slabId
+	local target, reason =
+		resolveBusiness(data, if type(explicit) == "string" then explicit :: string else nil)
+	if target == nil then
+		print(`[QA] Manage.open refused - {reason}`)
+		return fail(reason or "no business to manage")
+	end
+	local record = findBusiness(data, target)
+	if record == nil then
+		return fail(`no business record on {target}`)
+	end
+	Net.remote("ManageOpen"):FireClient(player, target, record.archetype)
+	print(
+		`[QA] Manage.open {target} ({record.archetype}) - ManageOpen fired (the ProximityPrompt's own `
+			.. `open path); the panel is on screen now and the client prints its capture line`
+	)
+	return ok({ slabId = target, archetype = record.archetype, dispatched = true })
+end
+
+--- Offline.rejoin {hours}: the rejoin side of LTY-16, printed. Offline.simulate already replayed the
+--- catch-up but returned the digest silently; this prints every settled DAY of it, in panel order, so a
+--- critic can quote what the player sees after coming back.
+local function offlineRejoin(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local hours = parsed.hours :: number
+	local lastSettled = data.lastSettledDay
+	local dayNow = ClockLogic.dayIndexAt(clockNow())
+	print(
+		`[QA] Offline.rejoin - {player.Name} disconnects at day {lastSettled} `
+			.. `(city day {dayNow}, {hours}h away)`
+	)
+	reportClock("Offline.rejoin", "before")
+	shiftOffset(hours * 3600)
+	reportClock("Offline.rejoin", "after")
+
+	local ran, result = callSibling("SettlementSystem", "catchUpPlayer", player)
+	if not ran or type(result) ~= "table" then
+		return fail(`rejoin replay did not run: {result}`)
+	end
+	local report = result :: { [string]: unknown }
+	if report.ok ~= true then
+		return fail("rejoin replay did not start: the profile was not loaded")
+	end
+
+	-- §11 digest: the DAY rows, oldest first (the order the digest renders). This is the half a rejoin
+	-- prints that Offline.simulate never did.
+	local rawDigest = report.digest
+	local digest: SettlementLogic.Digest? = nil
+	if type(rawDigest) == "table" then
+		digest = rawDigest :: SettlementLogic.Digest
+	end
+	local printed: { string } = {}
+	if digest ~= nil then
+		for _, entry in digest.days do
+			local line =
+				QACommandSet.rejoinDayLine(entry.day, #entry.lines, entry.net, entry.profitable)
+			table.insert(printed, line)
+			print(`[QA] Offline.rejoin {line}`)
+		end
+		print(
+			`[QA] Offline.rejoin digest - {digest.settlements} settlement line(s) over `
+				.. `{#digest.days} day(s), net {digest.totalNet}, cash {data.cash}`
+		)
+	end
+	syncCity(player)
+	return ok({
+		hours = hours,
+		days = report.days,
+		firstDay = report.firstDay,
+		lastDay = report.lastDay,
+		totalNet = report.totalNet,
+		scoped = report.scoped,
+		deferred = report.deferred,
+		seed = report.seed,
+		cash = data.cash,
+		digestDays = printed,
+	})
+end
+
+--- Campaign.drive {slabId?}: run the campaign start the panel's button runs
+--- (`BusinessSystem.startCampaign`, the body behind CampaignStartRequest) and print the demand
+--- multiplier the MARKET STATE now yields - read back from the record's window against the shared
+--- clock, so the number printed is the number the next settlement will use.
+local function campaignDrive(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local explicit = parsed.slabId
+	local target, reason =
+		resolveBusiness(data, if type(explicit) == "string" then explicit :: string else nil)
+	if target == nil then
+		print(`[QA] Campaign.drive refused - {reason}`)
+		return fail(reason or "no business to drive")
+	end
+	local cashBefore = data.cash
+	local ran, raw = callSibling("BusinessSystem", "startCampaign", player, target)
+	if not ran or type(raw) ~= "table" then
+		return fail(`campaign start failed: {raw}`)
+	end
+	local reply = raw :: { [string]: unknown }
+	if reply.ok ~= true then
+		local why = if type(reply.reason) == "string" then reply.reason :: string else "unknown"
+		print(
+			`[QA] Campaign.drive {target} refused - {why} (cash {data.cash}); the BusinessSystem line `
+				.. `above carries the guard that fired`
+		)
+		return fail(`campaign refused: {why}`)
+	end
+
+	local record = findBusiness(data, target)
+	if record == nil then
+		return fail(`campaign charged but the record is gone on {target}`)
+	end
+	local untilUnix = if type(reply.campaignUntil) == "number"
+		then math.floor(reply.campaignUntil :: number)
+		else record.campaignUntil
+	local stars = if type(reply.stars) == "number" then math.floor(reply.stars :: number) else 0
+	local cost = if type(reply.cost) == "number" then math.floor(reply.cost :: number) else 0
+	-- The multiplier comes from the MARKET STATE (the record's window vs the shared clock), never from
+	-- the reply, so a reply that lied about it could not put a wrong number in the log.
+	local multiplier = MarketLogic.campaignShareMultiplier(record.campaignUntil, clockNow())
+	local remaining = math.max(0, untilUnix - clockNow())
+	if record.campaignUntil ~= untilUnix then
+		print(
+			`[QA] Campaign.drive NOTE - the record holds {record.campaignUntil} but the reply `
+				.. `reported {untilUnix}`
+		)
+	end
+	local stamp = QACommandSet.campaignStamp(target, stars, cost, multiplier, remaining)
+	print(`[QA] Campaign.drive {stamp} (cash {cashBefore} -> {data.cash})`)
+	-- A campaign changes no city counts, but it does move cash: refresh the client's CitySync so the HUD
+	-- shows the balance the profile actually holds (the campaign reply carries no cash field).
+	syncCity(player)
+	return ok({
+		slabId = target,
+		stars = stars,
+		cost = cost,
+		multiplier = multiplier,
+		campaignUntil = untilUnix,
+		remainingSeconds = remaining,
+		cash = data.cash,
+	})
+end
+
+--- Upgrade.drive {slabId?, tier?}: buy the supplier ladder to `tier` (3 by default) through the body
+--- behind UpgradeBuyRequest, then make ONE more call - the cap probe. At tier 3 the guard must answer
+--- "cap" and charge nothing (LTY-18-AC1); a refusal that moves cash is reported as a MISMATCH.
+local function upgradeDrive(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local explicit = parsed.slabId
+	local target, reason =
+		resolveBusiness(data, if type(explicit) == "string" then explicit :: string else nil)
+	if target == nil then
+		print(`[QA] Upgrade.drive refused - {reason}`)
+		return fail(reason or "no business to drive")
+	end
+	local tierValue = parsed.tier
+	local wantTier = if type(tierValue) == "number"
+		then math.floor(tierValue :: number)
+		else BusinessLogic.MAX_UPGRADE_TIER
+	local track = "supplier"
+	local steps: { string } = {}
+	local bought = 0
+	for _ = 1, wantTier do
+		local cashBefore = data.cash
+		local ran, raw = callSibling("BusinessSystem", "buyUpgrade", player, target, track)
+		if not ran or type(raw) ~= "table" then
+			return fail(`upgrade buy failed: {raw}`)
+		end
+		local reply = raw :: { [string]: unknown }
+		local tier = if type(reply.tier) == "number" then math.floor(reply.tier :: number) else 0
+		if reply.ok ~= true then
+			local why = if type(reply.reason) == "string" then reply.reason :: string else "unknown"
+			local line = `{track} tier {tier} refused ({why}, cash {data.cash})`
+			table.insert(steps, line)
+			print(`[QA] Upgrade.drive {line}`)
+			break
+		end
+		local cost = if type(reply.cost) == "number" then math.floor(reply.cost :: number) else 0
+		local discount = if type(reply.discount) == "number" then reply.discount :: number else 1
+		bought += 1
+		local factor = string.format("%.2f", discount)
+		local line = `{track} tier {tier} bought for {cost} `
+			.. `(cash {cashBefore} -> {data.cash}, cost factor x{factor})`
+		table.insert(steps, line)
+		print(`[QA] Upgrade.drive {line}`)
+	end
+
+	-- THE CAP PROBE: one more call at the tier the record now holds.
+	local cashBeforeProbe = data.cash
+	local probed, probeRaw = callSibling("BusinessSystem", "buyUpgrade", player, target, track)
+	if not probed or type(probeRaw) ~= "table" then
+		return fail(`cap probe failed: {probeRaw}`)
+	end
+	local probe = probeRaw :: { [string]: unknown }
+	local probeReason = if type(probe.reason) == "string" then probe.reason :: string else "none"
+	local tierAfter = if type(probe.tier) == "number" then math.floor(probe.tier :: number) else 0
+	local capRefused = probe.ok ~= true and probeReason == "cap"
+	print(
+		`[QA] Upgrade.drive cap probe - tier {tierAfter}: ok={tostring(probe.ok)}, `
+			.. `reason={probeReason}, cash {cashBeforeProbe} -> {data.cash}, `
+			.. `cap refused={tostring(capRefused)}`
+	)
+	if data.cash ~= cashBeforeProbe then
+		print(
+			`[QA] Upgrade.drive MISMATCH - a refused upgrade moved cash `
+				.. `{cashBeforeProbe} -> {data.cash} (a refusal must never charge)`
+		)
+	end
+
+	local record = findBusiness(data, target)
+	local held = 0
+	if record ~= nil then
+		local tiers = (record.upgrades :: unknown) :: { [string]: number }
+		local stored = tiers[track]
+		if stored ~= nil then
+			held = stored
+		end
+	end
+	local discount = BusinessLogic.upgradeDiscount(track, held)
+	local factor = string.format("%.2f", discount)
+	print(
+		`[QA] Upgrade.drive {target} holds {track} tier {held} (cost factor x{factor}), `
+			.. `bought {bought} tier(s)`
+	)
+	-- Cash and record state moved; push the client snapshot so the HUD and the panel agree with them.
+	syncCity(player)
+	return ok({
+		slabId = target,
+		track = track,
+		tier = held,
+		bought = bought,
+		capRefused = capRefused,
+		capReason = probeReason,
+		discount = discount,
+		cash = data.cash,
+		steps = steps,
+	})
+end
+
 -- ── the handler registry ────────────────────────────────────────────────────────────────────────
 -- ORDER MATTERS (round-05): every handler named below must already be DEFINED at the moment this
 -- table literal is evaluated. The round-04 build declared `hardeningCommand` as a forward local and
@@ -1390,6 +1812,14 @@ local handlers: { [string]: Handler } = {
 	["Permits.walk"] = permitsWalk,
 	["QA.hardening"] = hardeningCommand,
 	["Asset.scan"] = assetScan,
+	-- Round-06: panel capture, the header-counts proof and the M2 drives. Every name above is defined
+	-- BEFORE this table literal (round-05's rule), and init() re-checks the coverage below.
+	["Map.counts"] = mapCounts,
+	["Map.open"] = mapOpen,
+	["Manage.open"] = manageOpen,
+	["Offline.rejoin"] = offlineRejoin,
+	["Campaign.drive"] = campaignDrive,
+	["Upgrade.drive"] = upgradeDrive,
 }
 
 local function handle(player: Player, command: string, args: Args): Response

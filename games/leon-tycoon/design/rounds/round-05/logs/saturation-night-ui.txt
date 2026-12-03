@@ -1,0 +1,48 @@
+image 1550x1082 shots/after-night-22h-street.jpg
+  amber    n=  27355 meanSat=0.189 p50=0.107 p90=0.492 p95=0.650 p99=0.701 frac>0.35=0.1735
+  green    n=  88959 meanSat=0.429 p50=0.441 p90=0.627 p95=0.650 p99=0.693 frac>0.35=0.6937
+  olive    n=   2337 meanSat=0.116 p50=0.061 p90=0.297 p95=0.412 p99=0.582 frac>0.35=0.0689
+  purple   n=   7163 meanSat=0.265 p50=0.264 p90=0.412 p95=0.431 p99=0.486 frac>0.35=0.4063
+  teal     n= 162929 meanSat=0.346 p50=0.380 p90=0.510 p95=0.537 p99=0.552 frac>0.35=0.5854
+image 1550x1082 shots/after-night-22h-plaza.jpg
+  amber    n=  85252 meanSat=0.533 p50=0.696 p90=0.805 p95=0.811 p99=0.830 frac>0.35=0.6948
+  green    n=  32485 meanSat=0.339 p50=0.333 p90=0.624 p95=0.658 p99=0.739 frac>0.35=0.4819
+  olive    n=  14556 meanSat=0.068 p50=0.031 p90=0.139 p95=0.310 p99=0.600 frac>0.35=0.0431
+  purple   n=   2761 meanSat=0.163 p50=0.155 p90=0.306 p95=0.411 p99=0.602 frac>0.35=0.0721
+  teal     n= 160712 meanSat=0.419 p50=0.477 p90=0.572 p95=0.583 p99=0.600 frac>0.35=0.7943
+image 1550x1082 shots/after-night-22h-aerial.jpg
+  amber    n=  22079 meanSat=0.145 p50=0.106 p90=0.294 p95=0.362 p99=0.512 frac>0.35=0.0553
+  green    n=  11447 meanSat=0.205 p50=0.212 p90=0.289 p95=0.333 p99=0.495 frac>0.35=0.0439
+  olive    n=   1515 meanSat=0.096 p50=0.081 p90=0.194 p95=0.252 p99=0.387 frac>0.35=0.0158
+  purple   n=   3820 meanSat=0.174 p50=0.183 p90=0.240 p95=0.286 p99=0.373 frac>0.35=0.0131
+  teal     n= 268725 meanSat=0.387 p50=0.392 p90=0.469 p95=0.482 p99=0.641 frac>0.35=0.7540
+image 1550x1082 shots/after-golden-17h-aerial.jpg
+  amber    n=  22047 meanSat=0.145 p50=0.106 p90=0.292 p95=0.361 p99=0.512 frac>0.35=0.0547
+  green    n=  11810 meanSat=0.204 p50=0.209 p90=0.290 p95=0.343 p99=0.490 frac>0.35=0.0456
+  olive    n=   1595 meanSat=0.096 p50=0.082 p90=0.189 p95=0.243 p99=0.389 frac>0.35=0.0138
+  purple   n=   3828 meanSat=0.173 p50=0.182 p90=0.238 p95=0.282 p99=0.371 frac>0.35=0.0120
+  teal     n= 268492 meanSat=0.383 p50=0.390 p90=0.453 p95=0.474 p99=0.638 frac>0.35=0.7384
+image 1550x1082 shots/after-horizon-shallow.jpg
+  amber    n=  19155 meanSat=0.118 p50=0.087 p90=0.180 p95=0.365 p99=0.559 frac>0.35=0.0511
+  green    n=   5113 meanSat=0.107 p50=0.093 p90=0.224 p95=0.286 p99=0.378 frac>0.35=0.0143
+  olive    n=   2414 meanSat=0.097 p50=0.083 p90=0.227 p95=0.254 p99=0.305 frac>0.35=0.0054
+  purple   n=   2573 meanSat=0.143 p50=0.153 p90=0.226 p95=0.275 p99=0.378 frac>0.35=0.0155
+  teal     n= 289888 meanSat=0.382 p50=0.430 p90=0.475 p95=0.502 p99=0.652 frac>0.35=0.6587
+image 1550x1082 shots/after-clock-tower-street.jpg
+  amber    n=  18909 meanSat=0.120 p50=0.078 p90=0.214 p95=0.442 p99=0.626 frac>0.35=0.0662
+  green    n=   2213 meanSat=0.118 p50=0.121 p90=0.266 p95=0.305 p99=0.339 frac>0.35=0.0054
+  olive    n=   1671 meanSat=0.080 p50=0.074 p90=0.171 p95=0.244 p99=0.256 frac>0.35=0.0018
+  purple   n=   1736 meanSat=0.165 p50=0.162 p90=0.250 p95=0.289 p99=0.375 frac>0.35=0.0138
+  teal     n= 295939 meanSat=0.470 p50=0.477 p90=0.523 p95=0.526 p99=0.533 frac>0.35=0.9763
+image 1550x1082 shots/after-ui-manage.jpg
+  amber    n= 120315 meanSat=0.353 p50=0.238 p90=0.745 p95=0.750 p99=0.769 frac>0.35=0.4813
+  green    n=  29215 meanSat=0.286 p50=0.297 p90=0.493 p95=0.554 p99=0.659 frac>0.35=0.4228
+  olive    n=  13617 meanSat=0.088 p50=0.048 p90=0.213 p95=0.377 p99=0.537 frac>0.35=0.0566
+  purple   n=   2501 meanSat=0.177 p50=0.162 p90=0.317 p95=0.425 p99=0.519 frac>0.35=0.0836
+  teal     n= 145023 meanSat=0.427 p50=0.445 p90=0.491 p95=0.500 p99=0.543 frac>0.35=0.8835
+image 1550x1082 shots/after-ui-map.jpg
+  amber    n= 119652 meanSat=0.360 p50=0.289 p90=0.745 p95=0.750 p99=0.768 frac>0.35=0.4913
+  green    n=  29117 meanSat=0.285 p50=0.295 p90=0.492 p95=0.555 p99=0.659 frac>0.35=0.4215
+  olive    n=  13855 meanSat=0.088 p50=0.048 p90=0.215 p95=0.380 p99=0.531 frac>0.35=0.0562
+  purple   n=   3040 meanSat=0.236 p50=0.171 p90=0.515 p95=0.530 p99=0.562 frac>0.35=0.2431
+  teal     n= 145154 meanSat=0.428 p50=0.445 p90=0.492 p95=0.500 p99=0.551 frac>0.35=0.8872

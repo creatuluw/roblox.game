@@ -8,6 +8,10 @@
 --   * the grid itself, against CityLogic (pitch 72, span 560 x 416, curbs 9 studs off centre),
 --   * 48 walking rings of 216 studs and 48 driving circuits of 288 studs on the road centre,
 --   * 3 fixed bus loops of 2016 / 1440 / 864 studs,
+-- ROUND-06 additions: the FRAMED frontages (the rings the two judged street poses look down) and
+-- the density/skew bars they pin — round-05 read 1.3p (business-row) and 1.6p (old-town lane) in the
+-- NIGHT boot line, so both street frames now carry >= 6 walkers in every phase, and the night
+-- distribution must skew onto the lit rings by a measured ratio instead of "reading clustered".
 --   * the hard caps (<= 400 people, <= 120 cars, <= 6 buses) and the night cut to ~30%,
 --   * weighted allocation (plaza/shop blocks carry more people and more cars),
 --   * the 7-byte wire record: quantized to 0.1 studs, 16-way facing, packed and unpacked here,
@@ -1050,6 +1054,16 @@ return function(t, m)
 		},
 		owned = { ring(1, 1), ring(2, 1), ring(2, 2), ring(3, 3) },
 		ambience = { ring(6, 4), ring(6, 5), ring(2, 8) },
+		-- ROUND-06: the rings the judged street poses look down. CityLife always supplies these, so a
+		-- fixture that left them out would be measuring a city the engine never builds.
+		frames = LifePlan.framedRings(),
+	}
+
+	-- A fresh server knows the park rings and the framed frontages and nothing else — that is the
+	-- boot line the round-05 critic read (business-row 1.3p, old-town lane 1.6p at night).
+	local FRESH_CITY = {
+		parks = { ring(3, 4), ring(3, 5), ring(4, 4), ring(4, 5) },
+		frames = LifePlan.framedRings(),
 	}
 
 	t:test("avenue traffic runs through the business-row and old-town streets", function()
@@ -1279,12 +1293,40 @@ return function(t, m)
 			assert(row.peds >= 3, `a demand-free city leaves "{row.name}" with {row.peds} people`)
 		end
 
+		-- ROUND-06: the two JUDGED STREET poses carry a crowd in BOTH phases, on a fresh server as
+		-- well as on a played one. The round-05 boot line read `business-row 1.3p, old-town-lane
+		-- 1.6p` (the night line of a fresh city) against the critic's >= 6 bar; a showcase frontage
+		-- that empties after dark is the defect, so the bar is 6 in every phase and every fact set.
+		local function beats(label: string, report: { LifePlan.PoseOccupancy })
+			for _, row in report do
+				if row.name == "business-row" or row.name == "old-town-lane" then
+					assert(
+						row.peds >= 6,
+						`{label}: "{row.name}" expects {row.peds} people, the bar is 6`
+					)
+				end
+			end
+		end
+		beats("fresh city, day", LifePlan.poseReport({ phase = "day", facts = FRESH_CITY }))
+		beats("fresh city, night", LifePlan.poseReport({ phase = "night", facts = FRESH_CITY }))
+		beats("played city, day", day)
+		beats("played city, night", LifePlan.poseReport({ phase = "night", facts = FIXTURE }))
+
 		-- Night is a third of the crowd: quieter, but every pose still reads (clustered, see the
-		-- next test), never an empty street.
+		-- next test), never an empty street. The avenue keeps its park-ring crowd.
 		for _, row in LifePlan.poseReport({ phase = "night", facts = FIXTURE }) do
-			assert(row.peds >= 4, `night pose "{row.name}" expects {row.peds} people`)
+			assert(row.peds >= 6, `night pose "{row.name}" expects {row.peds} people`)
 			assert(row.cars >= 2, `night pose "{row.name}" expects {row.cars} cars`)
 		end
+
+		-- The avenue pose is not bled dry by the street boost: it keeps its park-ring crowd AND its
+		-- traffic (the round-05 capture read 5 cars / 5 people there, and >= 4 / >= 6 is the bar).
+		local freshDay = LifePlan.poseReport({ phase = "day", facts = FRESH_CITY })
+		assert(freshDay[1].name == "avenue", "the pose report changed order")
+		assert(
+			freshDay[1].peds >= 6 and freshDay[1].cars >= 4,
+			`the avenue pose reads {freshDay[1].peds}p/{freshDay[1].cars}c on a fresh day`
+		)
 
 		-- Determinism: the density report is a pure function of (plan, seed, phase, facts).
 		local again = LifePlan.poseReport({ phase = "day", facts = FIXTURE })
@@ -1301,8 +1343,9 @@ return function(t, m)
 		assert(#dayWeights.weights == 48, "the day weight table is not per ring")
 		assert(#nightWeights.weights == 48, "the night weight table is not per ring")
 		assert(nightWeights.total < dayWeights.total, "night weighs as much demand as day")
-		-- 4 park rings + 4 owned-business rings (B11 and B21/B22/B33 collapse to 4 rings).
-		assert(#nightWeights.lit == 8, `{#nightWeights.lit} lit rings, expected 8`)
+		-- 4 park rings + 4 owned-business rings (B11 and B21/B22/B33 collapse to 4 rings) + the 2
+		-- framed frontages the street poses look down that nothing else lights (rings 10 and 11).
+		assert(#nightWeights.lit == 10, `{#nightWeights.lit} lit rings, expected 10`)
 
 		local dayLit: { [number]: boolean } = {}
 		for _, index in dayWeights.lit do
@@ -1375,6 +1418,27 @@ return function(t, m)
 		assert(
 			nightSummary.lit / (nightSummary.lit + nightSummary.dark) > dayLitShare,
 			"night is no more clustered than day"
+		)
+
+		-- ROUND-06 (round-05: "night clustering absent — the plaza is empty at 22:00"): the skew is
+		-- a RATIO, not an impression. The share of the whole crowd standing on a lit ring has to be
+		-- at least 1.3x its daytime share, and the lit rings are the business rows + the plaza (the
+		-- park rings are in the lit set by construction).
+		local skew = litShare / dayLitShare
+		assert(skew >= 1.3, `night skews onto the lit rings by only {skew}x (bar 1.3x)`)
+		local parkLit, businessLit = 0, 0
+		for _, index in nightWeights.lit do
+			local row, col = math.floor((index - 1) / 8) + 1, (index - 1) % 8 + 1
+			if (row == 3 or row == 4) and (col == 4 or col == 5) then
+				parkLit += nightCounts[index]
+			else
+				businessLit += nightCounts[index]
+			end
+		end
+		assert(parkLit > 0, "the plaza rings carry nobody at night")
+		assert(
+			businessLit > 0,
+			"the lit business rings carry nobody at night — the crowd is only in the park"
 		)
 
 		-- A lit ring is a visible cluster (a dozen walkers under the shop windows), a dark ring is
@@ -1458,5 +1522,75 @@ return function(t, m)
 			math.abs(sum - LifePlan.peoplePool(peak, "night")) < 1e-6,
 			`night expectation sums to {sum}`
 		)
+	end)
+
+	t:test("framed rings are the fronts the judged street poses look down", function()
+		-- ROUND-06: `frames` is not a hand-written list of favourite blocks — it is DERIVED from the
+		-- two judged street poses (business-row, old-town lane) as "every ring a pose sees at least
+		-- 20% of". That is the pedestrian twin of the four avenue car loops, and it is what turned
+		-- the round-05 night boot line (1.3p / 1.6p) into the >= 6 crowd asserted above.
+		local frames = LifePlan.framedRings()
+		assert(#frames > 0, "no ring is framed by the judged street poses")
+
+		local routes = LifePlan.pedRoutes()
+		local function shareIn(poseName: string, index: number): number
+			for _, pose in LifePlan.POSES do
+				if pose.name == poseName then
+					return LifePlan.routeFrameShare(routes[index], pose)
+				end
+			end
+			error(`no pose named {poseName}`)
+		end
+
+		for _, index in frames do
+			assert(index >= 1 and index <= 48, `framed ring {index} is outside 1..48`)
+			local best = math.max(shareIn("business-row", index), shareIn("old-town-lane", index))
+			assert(
+				best >= LifePlan.FRAMED_MIN_SHARE,
+				`framed ring {index} is only {best} visible from the judged streets`
+			)
+			-- A park ring already carries the park boost; boosting it again is what pushed an early
+			-- tuning run to 35 people in the avenue frame. The avenue's own rings stay out.
+			local row = math.floor((index - 1) / 8) + 1
+			local col = (index - 1) % 8 + 1
+			local isPark = (row == 3 or row == 4) and (col == 4 or col == 5)
+			assert(not isPark, `framed ring {index} is a park ring`)
+			assert(
+				shareIn("avenue", index) < 0.3,
+				`framed ring {index} is also one of the avenue pose's own rings`
+			)
+		end
+
+		-- The derivation is stable (a second call returns the same ascending list) and a copy: a
+		-- caller cannot mutate the cache through it.
+		assert(#LifePlan.framedRings() == #frames, "framedRings changed between calls")
+		for a = 1, #frames do
+			assert(LifePlan.framedRings()[a] == frames[a], "framedRings order is not stable")
+		end
+		local copy = LifePlan.framedRings()
+		copy[1] = 0
+		assert(LifePlan.framedRings()[1] == frames[1], "framedRings leaked its cache")
+
+		-- And the rings are real frontages: the business row's own blocks (B22, B33) and the
+		-- old-town lane's (B23, B32) are in the set, whichever way the derivation is spelled.
+		local businessRow = { ring(2, 2), ring(3, 3) }
+		local oldTown = { ring(2, 3), ring(3, 2) }
+		local seen: { [number]: boolean } = {}
+		for _, index in frames do
+			seen[index] = true
+		end
+		for _, index in businessRow do
+			assert(seen[index] == true, `the business row's ring {index} is not framed`)
+		end
+		for _, index in oldTown do
+			assert(seen[index] == true, `the old-town lane's ring {index} is not framed`)
+		end
+
+		-- Frames are a FACT, not a demand spike: a fact set without them still produces a uniform
+		-- table (the guarded path other specs rely on).
+		local bare = LifePlan.demandWeights()
+		for _, weight in bare.weights do
+			assert(weight == bare.weights[1], "a bare fact set stopped being uniform")
+		end
 	end)
 end

@@ -35,6 +35,10 @@ games/leon-tycoon/design/rounds/
 # Generated live progress dashboard (design session artifact)
 games/leon-tycoon/design/progress-live.html
 
+# Session scratch file — one features.json entry copied out for a builder prompt
+# (rewritten every feature, never doc-worthy; the real plan is design/features.json)
+games/leon-tycoon/design/feat_tmp.json
+
 # Agent tooling state + lockfile — session/config noise, never doc-worthy
 games/leon-tycoon/.agents/
 games/leon-tycoon/skills-lock.json

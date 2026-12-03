@@ -1,0 +1,131 @@
+ROUND-05 PER-SHOT AUDITS (zai MCP analyze_image route, one shot per call, targeted prompts;
+condensed — full model output for the 4 A/B pairs is in ab/ab-reports.md)
+
+== after-street-avenue-a.jpg (day) ==
+- In-world transcribable text: 1 — road-painted street name "CLEAN AIR STREET TERRACE"
+  (street names NOW LEGIBLE from street distance: round-03b FAIL is fixed here).
+- Full shopfront treatments: 0 confirmed (2-3 dark ground-floor openings, no fascia/awning resolved).
+- 2-band walls: 0 confirmed (1 possible).
+- Life: ~5 cars + ~5 pedestrians (round-03b capture showed 13-15/7-9 — this pose reads thinner).
+- Clock dial: pale disc with dark rim + 2 crossing dark marks (hands suggestive), "no numerals,
+  no minute ring ... cannot state hand positions with confidence" at this distance.
+- Violet/purple crosswalk bands on the left road (should read white) + purple verge strip.
+- Top ~210px: Roblox Studio chrome (title bar, menu, ribbon, Rojo panel, Client/Server tabs).
+
+== after-street-business-row.jpg (day) ==
+- Transcribable in-world signs: 0. FAIL for >=3 signs (round-03b had 1 "CAFE" here).
+- Full shopfronts: 1 unambiguous (green awning strips, yellow door casing, dark double doors,
+  brick base) + 1 partial.
+- 2-band walls: 3 CLEAR in midground, 5+ distant — the 2-band treatment NOW EXISTS
+  (round-03b: none).
+- Street names: none visible in this frame.
+- Life: ~2-3 peds (clustered on the magenta plot), ~4 cars.
+- Oversaturated: neon magenta plot/sidewalk strips flood the left foreground ("consider toning
+  it down ... it currently overwhelms roughly a third of the frame's foreground").
+
+== after-street-bakery-corner.jpg (day) ==
+- Fascia bands: left chartreuse-green with glyph-like marks, center tan/gold with a diamond
+  icon, right yellow glowing with a small mark — NO WORDS LEGIBLE at this capture resolution
+  (round-03b's route read "BEAUTY PARLOR / SHOPPING / BOOK-STORE" here; either the pose moved
+  farther out or the fascia text got smaller — either way the >=3 transcribable signs claim
+  cannot be confirmed from THIS evidence).
+- Full shopfronts: 3 (door + glazing + fascia each).
+- 2-band scheme: consistently present (brick base + cream plaster upper + navy trim).
+- Awnings: NONE visible (no striped canopies anywhere).
+- Bakery identifiability: none — no legible label, no bakery-specific props.
+- Magenta plot strip wraps the entire frontage (dominant saturation outlier).
+
+== after-clock-tower-street.jpg ==
+- Clock dial: white face + 2 dark hands in a 10:10 arrangement; NO legible numerals; hands
+  readable to ~150-200 studs estimated, numerals never. Round-03b's "small pale patch" is
+  improved — hands now exist — but the face is still not a real dial.
+- Second landmark (white banded tower) breaks the roofline.
+- "Grocer streak 0" chip: the glyph label renders as a MISSING-GLYPH BOX (tofu) — a REGRESSION
+  vs round-04's "real glyph characters".
+- 0 peds / 0 cars in frame (skyline pose).
+
+== after-aerial-45deg.jpg ==
+- Distinct roof/plot tints: ~7 (white default, magenta, salmon, tan, lavender, slate, mint).
+- Landmarks breaking the roofline: 3-4 towers (round-03b: 1) + a green central park plot.
+- Horizon: "featureless fog plane, not terrain" — BUT faint ghosted silhouettes of distant
+  blocks fade into it; bottom edge fully fog-obscured; no sky.
+- Water: present with a PALE RIM/QUAY line (thin, "hard to confirm definitively").
+- Life: ZERO visible from this height.
+- Roads: coherent orthogonal grid, crosswalks at junctions, no dead-ends inside the grid.
+- Plot tint system: "unowned plots are desaturated pale white/gray, owned plots vividly
+  saturated ... world-to-minimap color mapping is consistent" — the <=0.35 unowned desaturation
+  claim is NOW VISIBLE IN PIXELS (round-03b measured 0.47-0.70 and saw hot pink).
+
+== after-horizon-shallow.jpg ==
+- Horizon: flat water-sky line — NO hills, trees, ring, islands, haze band; two-tone hard seam.
+- Shoreline: bright turquoise shelf + stepped transition (intentional), perimeter road rings
+  the island, dock + quay present; "possibly unfinished" dark gap in the exit bridge.
+- Sky: flat uniform pale blue, no clouds/sun/gradient — nearly half the frame is empty sky
+  (pitch too steep for a "city-to-horizon" read).
+- Life: none.
+- FAIL for the horizon-ring claim (third consecutive round).
+
+== after-golden-17h.jpg ==
+- "No — this does not read as golden hour": sunlit walls white/pale cream (no amber), sun a
+  blown-out white disk with a bloom halo that washes the clock tower, sky azure with no warm
+  gradient. Shadows EXIST and point correctly but are ~1-1.5x object height, not 2x+.
+- Street names "MAPLE ST" / "CANAL ST" legible as road paint.
+- Phase chip reads CLOSED at 17:00 (post-window) — consistent with trade windows.
+- Life: 2 cars, ~1 ped.
+- FAIL (same verdict as round-03b; unchanged).
+
+== after-golden-17h-aerial.jpg ==
+- INVALID as a golden-hour aerial: reads as dark teal/night (cool void, no sun, no shadows).
+  Saturation metrics are nearly identical to after-night-22h-aerial (teal meanSat 0.383 vs
+  0.387) — the dead session's golden aerial was captured after the night restage, or the label
+  is wrong. Cannot serve as evidence of the golden-hour aerial.
+
+== after-night-22h-street.jpg ==
+- INVALID as a night capture: reads as BRIGHT DAY (blue sky, clouds, white sun). Its saturation
+  profile is nearly identical to after-golden-17h.jpg. Either the Clock.set 22 did not reach
+  this camera before capture or two captures were mixed up. Cannot serve as night-street
+  evidence.
+
+== after-night-22h-plaza.jpg ==
+- REAL night: cool dark sky, silhouettes, distant lit windows on the horizon.
+- Plaza lamps: heads render as DARK NAVY/BLACK SPHERES — no glow, no light emission ("the
+  biggest mood-miss"). 4+ boards visible but blank/too dark; only "PLAZA BOARD" borderline
+  legible at the frame's cropped bottom edge.
+- 1 player avatar + 1-2 ambiguous figures; NO night clustering (periphery only, plaza empty).
+- Night mood: "calm and slightly desolate".
+
+== after-night-22h-aerial.jpg ==
+- Real night, city readable via ALBEDO not illumination: zone colors carry everything;
+  CONFIRMED DISTINCT LIGHT SOURCES: 0 (no lamp pools, no lit window grids, no headlights);
+  the highway edge is completely dark; ground fades to uniform dark teal at the edges.
+- Round-03b read "10-20 skyline window dots + 1 lit billboard" at street level; from this
+  height nothing registers as an emitter. Night city has no photometric life.
+
+== after-plaza.jpg (day) ==
+- Props: 6 lamps, 5-6 benches, 2 large + 5-6 small topiary, ~4 boards (one = Auction Board,
+  with the in-world prompt "E / AUCTION BOARD / View Auctions"), 1 kiosk.
+- "PLAZA KIOSK" nameplate legible (cropped at frame bottom).
+- Boards blank from the spawn angle; no leaderboard-wall header transcribable.
+- ~6-7 NPCs, 0 cars. Minor hot-magenta stall decor at the left edge.
+
+== after-ui-manage.jpg ==
+- INVALID for its label: NO manage panel open — the shot shows the empty state ("No business
+  yet" toast; HUD only). The manage panel content is UNJUDGEABLE from the round-05 captures.
+
+== after-ui-map.jpg ==
+- INVALID for its label: shows only the right-rail minimap (~25 tiles) under the Map button —
+  the CityMap modal (48 tiles + legend + detail card) is NOT open in the frame. Legend/
+  header/detail card unjudgeable from pixels; only the QA Map.select relay lines evidence them.
+
+== CAPTURE-METHOD DEFECT (affects every shot) ==
+Every round-05 capture is a WINDOW capture: the top ~20-25% of every frame is Roblox Studio
+chrome (title bar, menu bar, ribbon tabs, Rojo panel, Client/Server session tabs). Round-01..03
+used viewport-level screen_capture with no chrome. The dead session evidently fell back to the
+logs/printwindow.ps1 window route (the pw-test*.jpg shots are its calibration tests). Every
+blind judge noted the chrome unprompted. Evidence verdicts below are judged on the viewport
+content; the chrome inflates every UI-chrome penalty and must be fixed next round (crop below
+the Client/Server tab row, or restore viewport capture).
+
+== Invalid-capture summary (4 of 14) ==
+after-golden-17h-aerial (night content), after-night-22h-street (day content),
+after-ui-manage (no panel), after-ui-map (no modal). The remaining 10 are honest.

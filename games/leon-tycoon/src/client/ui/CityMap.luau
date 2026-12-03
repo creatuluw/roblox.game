@@ -23,11 +23,19 @@
 --   * key (bottom)     -> 6 district bands with their ★ and slab price, the 3 tile states, and the
 --                         owner-colour strip
 --
--- OWNERSHIP SYNC GAP (documented, not faked): CitySync already sends `ownerBlocks` and
--- `ownerBlockColors` (CitySystem) but init.client.luau does not thread them here yet, so the map
--- paints the LOCAL player's blocks from `getOwnedSlabs` (through CityLogic.blockOwners) and shows
--- every other block as un-owned land. Passing the optional `getOwnerBlocks` dep is the one-line
--- wiring that lights the rest of the city up — no change needed in this file.
+-- WHERE THE BOARD'S STATE COMES FROM (round-06):
+--   * The map listens to CitySync ITSELF and renders from that payload: `slabs` (this player's land),
+--     `businessSlabs` (every business in the city, not just the ones this session watched being
+--     placed), `ownerBlocks` (rival colouring) and `counts` (the city registry's tallies, counted on
+--     every send). A header bound to those cannot go stale behind a session-only cache - which is
+--     exactly how round-05 read "1 business" over two live businesses.
+--   * The `getOwnedSlabs` / `getBusinesses` / `getOwnerBlocks` deps are still honoured as the FALLBACK
+--     before the first payload arrives (and for callers that never wire a payload). After the first
+--     CitySync the payload wins, because it is the registry's own answer.
+--   * Every payload repaints, and every paint prints one `[map] header ...` line when the label
+--     CHANGES - with whether the tiles agree with the tallies the header was rendered from. QA's
+--     `Map.counts {}` is the server-side twin of that line (registry vs last sync), and `Map.open {}`
+--     is the capture path that puts this screen, header and detail card included, on screen.
 --
 -- Mobile-first (§8): card 94% x 90% (clamped 340x560 .. 660x820), every button is >= 56 px and no
 -- text is below 18 px. A phone tile is only ~38 px wide (8 blocks across 390 px is physics, not a
@@ -42,6 +50,11 @@ local UserInputService = game:GetService("UserInputService")
 local Game = ReplicatedStorage:WaitForChild("Game")
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local MapViewModel = require(Game:WaitForChild("MapViewModel"))
+-- ROUND-06: Net for the CitySync consumer this screen owns, and QACommandSet for the ONE pure comparison
+-- the client and the server share (`compareCounts`) - so the header line in the client log and the
+-- `Map.counts` line in the server log are produced by the same words.
+local Net = require(Game:WaitForChild("Net"))
+local QACommandSet = require(Game:WaitForChild("QACommandSet"))
 local LeaderboardPanel = require(script.Parent.LeaderboardPanel)
 local Theme = require(script.Parent.Theme)
 
@@ -93,9 +106,12 @@ local KEY_OWNER_W = KEY_SWATCH * 4 + 4 * 3
 export type Deps = {
 	-- Usually the ScreenGui; the minimap, the Map button and the full-map scrim go here.
 	parent: Instance,
-	-- Slab ids the local player owns (client-tracked from CitySync / CityBuySlabReply).
+	-- Slab ids the local player owns. ROUND-06: FALLBACK only - the map renders from the CitySync payload
+	-- it subscribes to itself, and this is what it paints before the first payload (or for a caller that
+	-- wires no payload at all). See the header note.
 	getOwnedSlabs: () -> { string },
-	-- Slab ids that carry a business (client-tracked from BusinessPlaceReply).
+	-- Slab ids that carry a business, same fallback rule. (Session-only caches are exactly what made the
+	-- header read "1 business" over two live businesses, so the payload wins once it exists.)
 	getBusinesses: () -> { string },
 	onClose: (() -> ())?,
 	-- CitySync `ownerBlocks` (blockId -> dominant owner userId). Optional: see the sync gap above.
@@ -137,6 +153,17 @@ type Tile = {
 type MiniTile = {
 	fill: Frame,
 	dot: Frame,
+}
+
+--- One folded CitySync payload - everything this screen renders from (round-06). `counts` is the city
+--- REGISTRY's own tally record (CityLogic.cityTallies, counted on every send), which is what the header
+--- renders through the tiles; a session-only cache can no longer stand in for it.
+type CitySnapshot = {
+	slabs: { string },
+	businessSlabs: { string },
+	ownerBlocks: { [string]: number },
+	counts: QACommandSet.CountsLike?,
+	revision: number,
 }
 
 -- ── Instance helpers ────────────────────────────────────────────────────────────────────────
@@ -382,6 +409,107 @@ local function paintMiniTile(tile: MiniTile, block: MapViewModel.Block): ()
 	tile.dot.Visible = block.kind == "building"
 end
 
+-- ── CitySync payload readers (round-06) ───────────────────────────────────────────────────────
+-- A payload is untrusted input even when it comes from our own server: every field is read one at a
+-- time, junk is dropped (never clamped into a plausible-looking number) and lists are sorted so two
+-- paints of the same city cannot disagree.
+
+--- A payload as a keyed table, or nil when it is not a table at all.
+local function payloadTable(value: unknown): { [string]: unknown }?
+	if type(value) == "table" then
+		return value :: { [string]: unknown }
+	end
+	return nil
+end
+
+--- A finite whole number field, or nil (NaN / +-inf / fractions / strings are not numbers here).
+local function payloadInteger(body: { [string]: unknown }, key: string): number?
+	local value = body[key]
+	if type(value) ~= "number" then
+		return nil
+	end
+	local numeric = value :: number
+	if numeric ~= numeric or numeric == math.huge or numeric == -math.huge then
+		return nil
+	end
+	return math.floor(numeric)
+end
+
+--- The string elements of an array-ish field, sorted (payload order is not a promise; paint order is).
+local function stringIds(value: unknown): { string }
+	local ids: { string } = {}
+	if type(value) ~= "table" then
+		return ids
+	end
+	for _, entry in (value :: unknown) :: { [string]: unknown } do
+		if type(entry) == "string" then
+			table.insert(ids, entry :: string)
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+
+--- CitySync `slabs` is a MAP (slabId -> true), not an array: this is the only reader that accepts it.
+local function slabSetIds(value: unknown): { string }
+	local ids: { string } = {}
+	if type(value) ~= "table" then
+		return ids
+	end
+	for slabId, owned in (value :: unknown) :: { [string]: unknown } do
+		if owned == true and type(slabId) == "string" then
+			table.insert(ids, slabId)
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+
+--- blockId -> positive integer userId (the rival-colour map). Anything else is dropped.
+local function ownerBlockMap(value: unknown): { [string]: number }
+	local owners: { [string]: number } = {}
+	if type(value) ~= "table" then
+		return owners
+	end
+	for blockId, userId in (value :: unknown) :: { [string]: unknown } do
+		if type(blockId) == "string" and type(userId) == "number" then
+			local numeric = userId :: number
+			if numeric > 0 and numeric % 1 == 0 then
+				owners[blockId :: string] = numeric
+			end
+		end
+	end
+	return owners
+end
+
+--- The registry tallies from a payload, read field by field. `total` and `businesses` are the two a
+--- header cannot be drawn without, so their absence means "no counts" (nil) instead of a zeroed header.
+local function tallyRecord(value: unknown): QACommandSet.CountsLike?
+	local body = payloadTable(value)
+	if body == nil then
+		return nil
+	end
+	local fields = body
+	local total = payloadInteger(fields, "total")
+	local businesses = payloadInteger(fields, "businesses")
+	if total == nil or businesses == nil then
+		return nil
+	end
+	local function field(key: string): number
+		local count = payloadInteger(fields, key)
+		return if count ~= nil then count else 0
+	end
+	return {
+		total = total,
+		owned = field("owned"),
+		yours = field("yours"),
+		rivals = field("rivals"),
+		forSale = field("forSale"),
+		parks = field("parks"),
+		businesses = businesses,
+	}
+end
+
 -- ── Build ──────────────────────────────────────────────────────────────────────────────────
 
 local CityMap = {}
@@ -400,18 +528,67 @@ function CityMap.build(deps: Deps): MapApi
 		return player.UserId
 	end
 
+	-- ── CitySync: the map's own source of truth (round-06) ─────────────────────────────────────────
+	-- One folded payload: the same four facts the header, the tiles and the key are drawn from.
+	local live: CitySnapshot? = nil
+	-- Highest CitySync revision folded so far. A replayed or out-of-order payload can never repaint a
+	-- newer map (`revision` is bumped on every city change).
+	local liveRevision = -1
+
+	--- `{ ownedSlabs, businessSlabs, ownerBlocks }` from the payload, or the caller's deps when the map
+	--- has not been synced yet. Payload ids are only ever taken from the payload - never merged with a
+	--- session cache, which is what made a rejoin show a stale city.
 	local function readState(): MapViewModel.State
+		local snapshot = live
+		local ownedSlabs: { string } = if snapshot ~= nil
+			then snapshot.slabs
+			else deps.getOwnedSlabs()
+		local businessSlabs: { string } = if snapshot ~= nil
+			then snapshot.businessSlabs
+			else deps.getBusinesses()
+		local provided: { [string]: number }? = if snapshot ~= nil
+			then snapshot.ownerBlocks
+			else if deps.getOwnerBlocks ~= nil then deps.getOwnerBlocks() else nil
 		local ownerBlocks: { [string]: unknown }? = nil
-		local provided = if deps.getOwnerBlocks ~= nil then deps.getOwnerBlocks() else nil
 		if provided ~= nil then
 			ownerBlocks = table.clone(provided)
 		end
 		return {
-			ownedSlabs = deps.getOwnedSlabs(),
-			businessSlabs = deps.getBusinesses(),
+			ownedSlabs = ownedSlabs,
+			businessSlabs = businessSlabs,
 			ownerBlocks = ownerBlocks,
 			localUserId = readLocalUserId(),
 		}
+	end
+
+	-- The last header the paint wrote, so the evidence line prints on CHANGE only (60 fps would spam).
+	local lastHeaderText: string? = nil
+
+	--- Fold one CitySync payload into `live`. False when the payload is unusable or older than the one
+	--- already folded (a replay must never repaint a newer city over an older one).
+	local function foldCitySync(payload: unknown): boolean
+		local body = payloadTable(payload)
+		if body == nil then
+			return false
+		end
+		local revision = payloadInteger(body, "revision") or liveRevision + 1
+		if revision <= liveRevision then
+			return false
+		end
+		liveRevision = revision
+		local previous = live
+		local tallies = tallyRecord(body.counts)
+		live = {
+			slabs = slabSetIds(body.slabs),
+			businessSlabs = stringIds(body.businessSlabs),
+			ownerBlocks = ownerBlockMap(body.ownerBlocks),
+			-- A partial payload keeps the tallies it does not carry; only a first payload can be nil.
+			counts = if tallies ~= nil
+				then tallies
+				else if previous ~= nil then previous.counts else nil,
+			revision = revision,
+		}
+		return true
 	end
 
 	-- ── HUD: minimap + Map button ─────────────────────────────────────────────────────────
@@ -892,6 +1069,52 @@ function CityMap.build(deps: Deps): MapApi
 		end
 	end
 
+	--- ROUND-06 evidence, printed once per header CHANGE: what the label says, which CitySync revision it
+	--- came from, and whether the tiles this paint just drew AGREE with those tallies. A disagreement is
+	--- one of three faults (a stale cache, a partial payload, a painter bug) and this line names it
+	--- instead of leaving a critic to eyeball numbers.
+	local function reportHeader(): ()
+		local line = subtitle.Text
+		if line == lastHeaderText then
+			return
+		end
+		lastHeaderText = line
+		local snapshot = live
+		if snapshot == nil then
+			print(`[map] header "{line}" (caller's cache - no CitySync yet)`)
+			return
+		end
+		local tallies = snapshot.counts
+		if tallies == nil then
+			print(
+				`[map] header "{line}" (CitySync v{snapshot.revision}, payload carries no counts)`
+			)
+			return
+		end
+		-- The tiles' own tally, in the shape the registry reports, so the two are comparable.
+		local painted = MapViewModel.counts(models)
+		local comparison = QACommandSet.compareCounts(tallies, {
+			total = painted.total,
+			owned = painted.owned,
+			yours = painted.yours,
+			rivals = painted.rivals,
+			forSale = painted.forSale,
+			parks = painted.parks,
+			businesses = painted.buildings,
+		})
+		if comparison.match then
+			print(
+				`[map] header "{line}" - registry counts (CitySync v{snapshot.revision}) match the `
+					.. `drawn tiles`
+			)
+			return
+		end
+		local fields = if #comparison.drift > 0
+			then table.concat(comparison.drift, ", ")
+			else "no counts in the payload"
+		print(`[map] header "{line}" - MISMATCH vs the registry ({fields})`)
+	end
+
 	local function paint(): ()
 		models = MapViewModel.blocks(CityLogic, readState())
 		for _, block in models do
@@ -907,6 +1130,7 @@ function CityMap.build(deps: Deps): MapApi
 		subtitle.Text = MapViewModel.subtitle(models)
 		paintDetail()
 		paintLegend()
+		reportHeader()
 	end
 
 	-- ── Selection and open / close ───────────────────────────────────────────────────────
@@ -962,6 +1186,21 @@ function CityMap.build(deps: Deps): MapApi
 			end
 		end
 		scrim.Visible = true
+		-- ROUND-06 capture aid: the screen a critic is told to photograph, named with the geometry and the
+		-- two labels it is actually showing. The round-05 critic had no shot of the map open and no way to
+		-- tell whether a relay had opened it, so "it is open" is now a printed line, not an inference.
+		task.defer(function()
+			if not scrim.Visible then
+				return
+			end
+			local size = card.AbsoluteSize
+			local position = card.AbsolutePosition
+			print(
+				`[map] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px at `
+					.. `({math.floor(position.X)},{math.floor(position.Y)}), header "{subtitle.Text}", `
+					.. `detail "{detailTitle.Text}"`
+			)
+		end)
 	end
 
 	local api = {} :: MapApi
@@ -1004,6 +1243,26 @@ function CityMap.build(deps: Deps): MapApi
 		selectBlock(blockId)
 		return `{detailTitle.Text} | {detailMeta.Text} | {detailStatus.Text} | header: {subtitle.Text}`
 	end
+
+	-- ROUND-06: this screen subscribes to CitySync ITSELF (see the header note) so the header and the
+	-- tiles are the registry's answer, not a caller's session cache. The remote is resolved inside a
+	-- task: on a live server (or a client that boots before the Remotes folder replicates) an unavailable
+	-- remote must leave the deps fallback in place, never hold the UI up for Net's 10 s wait.
+	task.spawn(function()
+		local resolved, event = pcall(Net.remote, "CitySync")
+		if not resolved then
+			warn(
+				`[CityMap] CitySync unavailable ({tostring(event)}); the map keeps the caller's cache`
+			)
+			return
+		end
+		local citySyncEvent = (event :: unknown) :: RemoteEvent
+		citySyncEvent.OnClientEvent:Connect(function(payload: unknown): ()
+			if foldCitySync(payload) then
+				paint()
+			end
+		end)
+	end)
 
 	paint()
 

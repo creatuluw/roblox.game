@@ -1,0 +1,10 @@
+BLIND A/B KEY — round-05 (written AFTER all four pairs were judged; sides randomized at
+C:\Users\PTW\AppData\Local\Temp\ab5\ before judging; both sides scored through the zai MCP
+analyze_image route with one identical per-side rubric prompt, cross-pair prompts identical).
+
+Pair 1 (avenue-a): X = REF (mt_09_oldgames_9.jpg)   Y = OURS (after-street-avenue-a.jpg)
+Pair 2 (business-row): X = REF (mt_10_oldgames_10.jpg) Y = OURS (after-street-business-row.jpg)
+Pair 3 (bakery-corner): X = OURS (after-street-bakery-corner.jpg) Y = REF (mt_11_pcgames_97991.jpg)
+Pair 4 (aerial): X = REF (mt_12_nexusmods_full.png) Y = OURS (after-aerial-45deg.jpg)
+
+Full per-side reports: ab/ab-reports.md (aggregated from the zai route output).

@@ -1,0 +1,91 @@
+ROUND-05 COMPLETION — QA TRANSCRIPT (all drives via Client datamodel:
+ReplicatedStorage.Remotes.QACommand:InvokeServer(action, args); real remotes fired from the
+client where noted; every result observed live this playtest)
+
+--- canary / boot ---
+boot prints "[sync] code state round-05-2026-12-02" and "[QA] handler coverage 26/26" — VERIFIED.
+
+--- state at boot ---
+State.dump -> {permits 1, cash 500, businesses 0, day 0, timeOffset 0} (fresh profile)
+
+--- (a) LOSS-DAY CHAIN (the headline fix) ---
+Slab.grant {blockId="B21"} -> {slabs:1, slabId:"B21:S11"} (Old Town)
+Cash.grant 60000 -> ok
+Business.place {archetypeId="Grocer", blockId="B21"} -> {slabId:"B21:S11", cost:1000, cash:59000}
+  (first attempt at cash 500 refused "placement refused: cash" — cost gate live)
+Staff: placement AUTO-STAFFS to full (3/3); explicit StaffRequest("B21:S11","hire",3) refused
+  reason="slots" (already full) — wages 90 in the settlement line prove 3 staff.
+Settlement.run day 0 @ suggested $6 -> totalNet +72.761, 1 business
+  [CitySystem] rent day 0: 46.464 on 1 business(es) - 46.464 to the city treasury
+BusinessConfigRequest("B21:S11","priceMult",1.5) via REAL manage remote -> price $9 (max)
+Clock.advanceMinutes 1440 -> day 1; Settlement.run -> totalNet -38.068  << LOSS
+Clock.advanceMinutes 1440 -> day 2; Settlement.run -> totalNet -38.068  << LOSS
+Clock.advanceMinutes 1440 -> day 3; Settlement.run -> totalNet -38.068, report declining:1
+  << DECLINING after 3 loss days
+Every settlement line (via Offline.simulate {hours=0} digest, per line):
+  day 0: B21:S11 Grocer net +72.761, revenue 464.64, costs 391.879, charm 0.968 (-3.2%),
+         upkeepQuirk 0.973 (-2.7%), streakOk=true
+  day 1/2/3: net -38.068 each, revenue 130.68 (units collapsed 80->~15), streakOk=FALSE,
+         streak reset (ADR-007), charm/upkeep identical to day 0
+  day 4 (bakery joined): Grocer net -42.99, revenue decayed further 130.68 -> 121.968
+         (declining decay live), still declining:true, streak 0
+Arithmetic vs fixtures: +72.761 vs +77 (-5.5% quirk), -38.068 vs -38.5 (-1.1% quirk) — the
+  round-05 pinned arithmetic holds within the per-instance quirk; NEUTRAL quirks would be exact.
+Chain closure proof: real BusinessPlaceRequest("B11:S11","Bakery") -> REFUSED reason="chain"
+  (streak was reset by the loss days; ADR-006 gate reads it). Chain verified in BOTH directions
+  this round (closure after losses; opening after Permits.set 2).
+Chip evidence: after QA-path placement the HUD chip still reads "No business yet" (round-04
+  sync gap 2 OPEN: QA placements never reach the client HUD). After a REAL placement the chip
+  renders "Bakery streak 0"; its glyph label rendered a TOFU BOX in the clock-tower pose shot.
+  The chip's streak NEVER updates from the server (no streak payload — documented gap).
+
+--- (b) BAKERY REGRESSION ---
+Permits.set {value=2} -> 2 (bypass of the chain for the fixture; disclosed)
+REAL BusinessPlaceRequest("B11:S11","Bakery") -> {ok, cost 800, cash 58158.557} (reply captured)
+StaffRequest("B11:S11","hire",2) -> refused reason="slots" (auto-staffed 2/2 at placement)
+Settlement.run day 4 -> Bakery line: net +111.47, revenue 308.4, costs 196.93, charm +2.8%,
+  upkeepQuirk -2.3%, streak 1, streakOk=true, declining=false
+VERDICT: live bakery = +111.47, NOT the exact +100 fixture — the +100 (300-120-40-10-30)
+  holds only under baseline economics (charm 1 / upkeep 1) pinned in the Lune spec
+  (tests/settlement_logic.spec.luau asserts net==100); per-instance identity shifts it +11.5%.
+
+--- (c) QA.hardening {} ---
+{validators {checked 11, refused 11}, burst {60 calls -> 6 allowed, window 60s},
+ window {used 7, "limiter 7/120 in a sliding 60s window - 113 slots free"},
+ guards: 6 remote guards, 0 failures / 0 suppressed} — NOW REMOTELY RUNNABLE (was the
+ round-03b C18 biggest gap). VERIFIED.
+
+--- (d) Permits.walk {} WITHOUT confirm ---
+-> ok=false: "Permits.walk wipes your profile - pass confirm=true (you own 2 slab(s),
+  2 business(es) right now)" — EXACT guard text, live profile NOT wiped (State.dump after:
+  permits 2, businesses 2 unchanged). Round-04's wipe bug fixed. VERIFIED.
+
+--- (e) Asset.scan {} ---
+reply {dispatched, roots:12, properties:20, assetId:203785492}
+console: "[asset-scan] rbxassetid://203785492: no consumer in DataModel (25644 instance(s)
+  checked across 13 root(s), 20 content properties)" + 13-line root breakdown + 3 hints.
+DEFECT: the QA reply reports roots=12 while the boot/stamp line says 13 root(s) (the 13th is
+  "DataModel (rest)"). Count mismatch. The 3 boot ContentId errors still have NO named
+  consumer — root cause unfixed (scan narrows, does not close).
+
+--- (f) Auction / Input / Map ---
+Auction.start {B31, floor=1000} -> auction A1 opened force, list 3000; the 1000 floor was
+  correctly refused ("below the minimum legal next bid 3000") with the auction still opened.
+Auction.bid {A1, 3000} -> ESCROW PRINTED: cashBefore 58227.037 -> cashAfter 55227.037,
+  held=3000, single charge; "[AuctionSystem] creatuluw77 bid 3000 on B31 (auction A1,
+  charged 3000, held 0)".
+Auction.settle {A1} -> clock jumped past the window, resolved=1, B31 leased to 12098332566
+  for 3000; "[AuctionSystem] auction A1 settled - B31 leased ... (force, R8 rent now flows to
+  the landlord)"; analytics AuctionWon fired; sync "0 live auction(s), 1 leased block(s)".
+Input.fire manage -> "handled=true, open panel=manage, map=false, manage=true, settings=false"
+Input.fire back  -> "handled=true, open panel=nil, map=false, manage=false, settings=false"
+Map.select {B21} -> "B21 · OldTown | ★★ · $1,500 per slab | Owned by you · 1/49 plots |
+  header: 48 blocks · 42 for sale · 2 yours · 1 business"
+Map.select {B31} -> "B31 · OldTown | ★★ · $1,500 per slab | For sale · 49/49 plots ..."
+DEFECT: header says "1 business" with TWO live businesses (Grocer B21:S11 + Bakery B11:S11).
+
+--- NOT driven this round (disclosed) ---
+Permits.walk {confirm=true} (would wipe the live profile — forbidden by the round brief;
+  Hotel unlockability therefore untested live this round), Insolvency surrender (needs a
+  near-zero-cash state; would have required Data.reset), two-client loser-escrow (single
+  client), campaigns/upgrades, zoom/pitch camera caps, settings panel.

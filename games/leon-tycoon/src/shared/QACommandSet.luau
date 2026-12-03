@@ -22,8 +22,16 @@
 --     profile (it now requires `confirm = true` once the caller owns anything - `permitWalkRefusal`),
 --     and the asset scan walked the DataModel without accounting for it (`ASSET_SCAN_ROOTS`,
 --     `ASSET_CONTENT_PROPERTIES`, `assetScanStamp` - every line carries its instance count).
+--   * round-06 closed the evidence gaps the round-05 critic named: `Map.counts` proves whether the
+--     city map's header is LIVE (it compares the registry's tallies with the counts the map was
+--     rendered from and prints the header line those counts produce - `compareCounts`), `Map.open`
+--     and `Manage.open` put a panel on screen without an OS keyboard or mouse, and the M2 drives
+--     (`Offline.rejoin`, `Campaign.drive`, `Upgrade.drive`) replay a rejoin and drive the campaign /
+--     upgrade ladders through the systems' own server-side bodies.
 --   * nothing here touches the engine: no game:GetService, no require, no RNG, no clock read.
 --     QACommands.luau is the thin engine shell that maps each canonical name onto a system call.
+--     (`compareCounts` therefore takes a STRUCTURAL counts record: CityLogic.CityTallies is
+--     assignable to it without this file requiring CityLogic.)
 
 export type ArgKind =
 	"number"
@@ -76,6 +84,9 @@ local MAX_ADVANCE_MINUTES = 30 * 24 * 60
 local MAX_SIMULATE_HOURS = 30 * 24
 -- Bound for the optional numeric value of a custom analytics event.
 local MAX_EVENT_VALUE = 1_000_000_000
+-- R13 / ADR-016: three cost-upgrade tiers per track (BusinessLogic.MAX_UPGRADE_TIER). Mirrored here so
+-- `Upgrade.drive { tier = 4 }` is refused by the argument parser instead of by the guard after a call.
+local MAX_UPGRADE_TIER = 3
 -- Longest accepted free-form string argument (a command name for `help`).
 local MAX_STRING_ARG = 40
 local ARCHETYPE_ID_MAX = 24
@@ -215,6 +226,7 @@ local QACommandSet = {}
 QACommandSet.MAX_CASH = MAX_CASH
 QACommandSet.MAX_PERMITS = MAX_PERMITS
 QACommandSet.MAX_TIME_OFFSET = MAX_TIME_OFFSET
+QACommandSet.MAX_UPGRADE_TIER = MAX_UPGRADE_TIER
 QACommandSet.MAX_ADVANCE_MINUTES = MAX_ADVANCE_MINUTES
 QACommandSet.MAX_SIMULATE_HOURS = MAX_SIMULATE_HOURS
 QACommandSet.SOUND_GROUPS = SOUND_GROUPS
@@ -547,6 +559,82 @@ local COMMANDS: { CommandSpec } = {
 		args = {},
 		aliases = {},
 		example = "Asset.scan {}",
+	},
+	-- ── round-06: panel capture + the map-header counts proof + the M2 drives ────────────────────
+	-- ROUND-05 CRITIC: "the map header says 1 business with 2 live businesses", and neither panel had
+	-- ever been captured OPEN. The header was rendered from the client's session-only cache while the
+	-- server had been shipping registry tallies in CitySync since round-04; these commands make the
+	-- difference between "the header is live" and "the header looks plausible" one call each.
+	{
+		name = "Map.counts",
+		summary = "Compare the live city-registry tallies with the counts the city map's header was "
+			.. "rendered from, print the header line they produce, and ask the client to print the "
+			.. "label it RENDERED (the map opens if it was closed) - one call proves staleness.",
+		args = {},
+		aliases = {},
+		example = "Map.counts {}",
+	},
+	{
+		name = "Map.open",
+		summary = "Open the city map and select a block through the client's own Map.select paint, so "
+			.. "a capture can show the screen OPEN (the round-05 critic had no such shot).",
+		args = {
+			optionalId(
+				"blockId",
+				"blockId",
+				"block to select (default: the caller's first business, else first owned, else B11)"
+			),
+		},
+		aliases = {},
+		example = 'Map.open { blockId = "B12" }',
+	},
+	{
+		name = "Manage.open",
+		summary = "Open the Manage Business panel through the server-side open path a building's "
+			.. "ProximityPrompt uses (ManageOpen), so a capture can show the panel OPEN.",
+		args = {
+			optionalId(
+				"slabId",
+				"slabId",
+				"business slab to manage (default: the caller's first business)"
+			),
+		},
+		aliases = {},
+		example = 'Manage.open { slabId = "B12:S34" }',
+	},
+	{
+		name = "Offline.rejoin",
+		summary = "Simulate a full rejoin after N hours away: the join catch-up replay PLUS every "
+			.. "digest line it produces (a rejoin, not just a clock jump like Offline.simulate).",
+		args = { num("hours", "hours away", 0, MAX_SIMULATE_HOURS) },
+		aliases = {},
+		example = "Offline.rejoin { hours = 14 }",
+	},
+	{
+		name = "Campaign.drive",
+		summary = "Start a 24 h campaign through BusinessSystem.startCampaign and print the demand "
+			.. "multiplier the market state now yields for that business.",
+		args = {
+			optionalId("slabId", "slabId", "business slab (default: the caller's first business)"),
+		},
+		aliases = {},
+		example = 'Campaign.drive { slabId = "B12:S34" }',
+	},
+	{
+		name = "Upgrade.drive",
+		summary = "Buy the supplier cost upgrades up to `tier` through BusinessSystem.buyUpgrade, then "
+			.. "prove the tier-3 cap refuses the next one (LTY-18).",
+		args = {
+			optionalId("slabId", "slabId", "business slab (default: the caller's first business)"),
+			optionalWhole(
+				"tier",
+				"highest tier to buy (1..3), then the cap probe",
+				1,
+				MAX_UPGRADE_TIER
+			),
+		},
+		aliases = {},
+		example = 'Upgrade.drive { slabId = "B12:S34", tier = 3 }',
 	},
 }
 
@@ -947,6 +1035,172 @@ function QACommandSet.assetScanStamp(assetId: number, rows: { AssetScanRow }, hi
 	end
 	return `rbxassetid://{printedId}: no consumer in DataModel ({total} instance(s) checked across `
 		.. `{#rows} root(s), {#ASSET_CONTENT_PROPERTIES} content properties)`
+end
+
+-- ── map header counts (round-06) ────────────────────────────────────────────────────────────────
+-- ROUND-05 CRITIC: the map header read "1 business" while two businesses were live. The payload half
+-- was already there (CitySync has shipped `counts`, counted from the registry, since round-04); what
+-- was missing was a way to PROVE which numbers a header was rendered from. `compareCounts` is that
+-- proof, and it is pure so the server shell and the map compare in exactly the same words:
+--   * both sides hand in the same seven-field record (CityLogic.CityTallies is assignable to it),
+--   * the comparison names every field that DISAGREES, in a fixed order,
+--   * `header` is the map's own subtitle line for those counts, so tests/qa_commands.spec.luau can pin
+--     it against MapViewModel.subtitle() and a playtest log can diff it against the rendered label.
+
+--- A city's tallies. Structural on purpose: CityLogic.CityTallies fits it field for field and this
+--- module keeps its "no require" promise.
+export type CountsLike = {
+	total: number,
+	owned: number,
+	yours: number,
+	rivals: number,
+	forSale: number,
+	parks: number,
+	businesses: number,
+}
+
+export type CountsComparison = {
+	-- true when the counts the map is RENDERED from agree with the live registry on every field
+	match: boolean,
+	-- the fields that disagree ("businesses", "yours", ...), in declaration order; empty when equal or
+	-- when there is nothing to compare against yet
+	drift: { string },
+	-- "48 blocks, 2 owned (2 yours, 0 rivals), 42 for sale, 4 park, 2 businesses"
+	registry: string,
+	-- the same shape for the counts the client last received, or the reason there are none
+	synced: string,
+	-- the map header line those counts produce, in MapViewModel.subtitle()'s exact format
+	header: string,
+}
+
+-- Declaration order is the report's order, so two runs of the same drift print the same line.
+local COUNTS_FIELDS: { string } = {
+	"total",
+	"owned",
+	"yours",
+	"rivals",
+	"forSale",
+	"parks",
+	"businesses",
+}
+
+--- A non-negative whole count, healing junk (NaN, +-inf, negative, absent) to 0 so a broken payload
+--- prints a number instead of "nan".
+local function wholeCount(value: unknown): number
+	if type(value) ~= "number" then
+		return 0
+	end
+	return math.max(0, math.floor(finiteNumber(value :: number, 0)))
+end
+
+--- One field of a counts record, read structurally (no cast to `any`, no engine type).
+local function countField(counts: CountsLike, field: string): number
+	local fields = (counts :: unknown) :: { [string]: unknown }
+	return wholeCount(fields[field])
+end
+
+--- "1 business" / "3 businesses" - the singular form MapViewModel.subtitle() also uses.
+local function counted(count: number, one: string, many: string): string
+	if count == 1 then
+		return `{count} {one}`
+	end
+	return `{count} {many}`
+end
+
+--- The registry line: every tally, named, with the owned split spelled out ("2 yours, 1 rival").
+function QACommandSet.countsStamp(counts: CountsLike): string
+	local split = `{counted(countField(counts, "yours"), "yours", "yours")}`
+		.. `, {counted(countField(counts, "rivals"), "rival", "rivals")}`
+	return `{counted(countField(counts, "total"), "block", "blocks")}, `
+		.. `{counted(countField(counts, "owned"), "owned", "owned")} ({split}), `
+		.. `{countField(counts, "forSale")} for sale, `
+		.. `{counted(countField(counts, "parks"), "park", "park")}, `
+		.. counted(countField(counts, "businesses"), "business", "businesses")
+end
+
+--- The city map's header line for a set of tallies, byte-for-byte what MapViewModel.subtitle()
+--- renders ("48 blocks · 42 for sale · 2 yours · 2 businesses"). Kept here so the QA surface can
+--- print the line a header is SUPPOSED to read without loading the view model on the server.
+function QACommandSet.headerLine(counts: CountsLike): string
+	local parts: { string } = {
+		counted(countField(counts, "total"), "block", "blocks"),
+		`{countField(counts, "forSale")} for sale`,
+		`{countField(counts, "yours")} yours`,
+	}
+	local businesses = countField(counts, "businesses")
+	if businesses > 0 then
+		-- A city with no business says nothing about businesses (same rule as the view model).
+		table.insert(parts, counted(businesses, "business", "businesses"))
+	end
+	return table.concat(parts, " \u{00b7} ")
+end
+
+--- Compare the live registry tallies with the tallies a client's map header was rendered from.
+--- `synced` is nil when the client has not received a CitySync yet - which is itself a mismatch (the
+--- header can only be live if a payload reached it), so it reports match = false with no drift FIELD.
+function QACommandSet.compareCounts(registry: CountsLike, synced: CountsLike?): CountsComparison
+	local drift: { string } = {}
+	if synced ~= nil then
+		for _, field in COUNTS_FIELDS do
+			if countField(registry, field) ~= countField(synced, field) then
+				table.insert(drift, field)
+			end
+		end
+	end
+	return {
+		match = synced ~= nil and #drift == 0,
+		drift = drift,
+		registry = QACommandSet.countsStamp(registry),
+		synced = if synced ~= nil
+			then QACommandSet.countsStamp(synced)
+			else "no CitySync received yet",
+		header = QACommandSet.headerLine(registry),
+	}
+end
+
+-- ── rejoin + M2 drive stamps (round-06) ────────────────────────────────────────────────────────
+-- The round-05 re-drive list said the offline/campaign/upgrade flows "printed nothing a critic could
+-- quote". These two stamps ARE the quotable lines, and they are pure so the engine shell prints
+-- exactly what tests/qa_commands.spec.luau pins (junk healed, never "nan").
+
+--- One settled day of a rejoin digest:
+--- `day 305: 2 settlement lines, net 1240, 2 profitable businesses`. Built from scalars on purpose - a
+--- `{DigestDay}` array is not assignable to a structural copy of itself in strict Luau, so the shell
+--- iterates the digest and this function formats one row.
+function QACommandSet.rejoinDayLine(
+	day: number,
+	lines: number,
+	net: number,
+	profitable: number
+): string
+	local dayIndex = math.max(0, math.floor(finiteNumber(day, 0)))
+	local netValue = math.floor(finiteNumber(net, 0))
+	return `day {dayIndex}: {counted(wholeCount(lines), "settlement line", "settlement lines")}, `
+		.. `net {netValue}, `
+		.. counted(wholeCount(profitable), "profitable business", "profitable businesses")
+end
+
+--- The campaign line: the price that was paid, the demand multiplier the market state now yields and
+--- the seconds left on the window. `stars` is the district prestige the price came from (§3 / R12).
+function QACommandSet.campaignStamp(
+	slabId: string,
+	stars: number,
+	cost: number,
+	multiplier: number,
+	remainingSeconds: number
+): string
+	local prestige = math.clamp(math.floor(finiteNumber(stars, 1) + 0.5), 1, 5)
+	local price = math.max(0, math.floor(finiteNumber(cost, 0)))
+	local mult = finiteNumber(multiplier, 1)
+	local remaining = math.max(0, math.floor(finiteNumber(remainingSeconds, 0)))
+	return string.format(
+		"campaign on %s (%d\u{2605}): cost %d, demand x%.2f, %ds left",
+		slabId,
+		prestige,
+		price,
+		mult,
+		remaining
+	)
 end
 
 return QACommandSet
