@@ -907,8 +907,8 @@ return function(t, m)
 				"the drift names the field"
 			)
 			assert(
-				string.find(drift.synced, "1 business", 1, true) ~= nil,
-				`the synced line must show the stale number: {drift.synced}`
+				string.find(drift.synced, "1 block with a business", 1, true) ~= nil,
+				`the synced line must show the stale number, labelled as blocks: {drift.synced}`
 			)
 
 			-- Every field is compared, in declaration order (so two runs print the same report).
@@ -982,6 +982,94 @@ return function(t, m)
 			`no business clause with 0 businesses: {QACommandSet.headerLine(empty)}`
 		)
 	end)
+
+	t:test(
+		"round-09: Map.counts counts business RECORDS (header truth) and blocks separately",
+		function()
+			-- The exact round-08 shape: two businesses placed in ONE block.
+			local registry = {
+				total = 48,
+				owned = 1,
+				yours = 1,
+				rivals = 0,
+				forSale = 43,
+				parks = 4,
+				businesses = 1,
+				businessRecords = 2,
+			}
+			assert(
+				QACommandSet.businessCount(registry) == 2,
+				`the headline business count is RECORDS: {QACommandSet.businessCount(registry)}`
+			)
+			assert(
+				QACommandSet.headerLine(registry)
+					== "48 blocks \u{00b7} 43 for sale \u{00b7} 1 yours \u{00b7} 2 businesses",
+				`the header must say 2, not 1: {QACommandSet.headerLine(registry)}`
+			)
+			local stamp = QACommandSet.countsStamp(registry)
+			assert(
+				string.find(stamp, "2 business records", 1, true) ~= nil,
+				`the registry line must name the record count: {stamp}`
+			)
+			assert(
+				string.find(stamp, "1 block with a business", 1, true) ~= nil,
+				`the block count stays, labelled as blocks: {stamp}`
+			)
+
+			-- A side without the record count (CitySync's `counts`) still prints the block field, and
+			-- the header falls back to blocks - the same rule MapViewModel.subtitle uses.
+			local blocksOnly = {
+				total = 48,
+				owned = 1,
+				yours = 1,
+				rivals = 0,
+				forSale = 43,
+				parks = 4,
+				businesses = 1,
+			}
+			assert(QACommandSet.businessCount(blocksOnly) == 1, "no records supplied = blocks")
+			assert(
+				QACommandSet.headerLine(blocksOnly)
+					== "48 blocks \u{00b7} 43 for sale \u{00b7} 1 yours \u{00b7} 1 business",
+				`the blocks fallback keeps the old line: {QACommandSet.headerLine(blocksOnly)}`
+			)
+			assert(
+				string.find(QACommandSet.countsStamp(blocksOnly), "business record", 1, true) == nil,
+				"an unknown record count is not printed as 0"
+			)
+
+			-- Records are compared only when BOTH sides have them (never invent drift from absence).
+			local older = {
+				total = 48,
+				owned = 1,
+				yours = 1,
+				rivals = 0,
+				forSale = 43,
+				parks = 4,
+				businesses = 1,
+			}
+			local oneSided = QACommandSet.compareCounts(registry, older)
+			assert(
+				oneSided.match == true,
+				`block tallies agree: {table.concat(oneSided.drift, ",")}`
+			)
+			local recordDrift = QACommandSet.compareCounts(registry, {
+				total = 48,
+				owned = 1,
+				yours = 1,
+				rivals = 0,
+				forSale = 43,
+				parks = 4,
+				businesses = 1,
+				businessRecords = 1,
+			})
+			assert(recordDrift.match == false, "1 record vs 2 records must not match")
+			assert(
+				#recordDrift.drift == 1 and recordDrift.drift[1] == "businessRecords",
+				`the drift names businessRecords: {table.concat(recordDrift.drift, ", ")}`
+			)
+		end
+	)
 
 	t:test(
 		"round-06: the panel capture commands are registered with their argument rules",

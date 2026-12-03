@@ -214,9 +214,38 @@ local CosmeticsPanel = {}
 --- resolves it here because SettingsPanel owns the only instance and the relay has no other handle.
 CosmeticsPanel.current = nil :: PanelApi?
 
+--- Point the registry at the instance the owner actually built, and hand that same instance back.
+--- ROUND-09: the back-close binding (InputMap), the QA relay (`Cosmetics.open`) and SettingsPanel's
+--- STYLE row MUST name the same screen. Round-08 reproduced "QA open=true, Back handled=false, scrim
+--- still Visible" - the signature of the relay opening one instance while the binding watched another.
+--- Every caller now goes through this one claim, and `build` refuses to make a second instance, so
+--- the divergence is impossible rather than merely unlikely.
+function CosmeticsPanel.claim(panel: PanelApi): PanelApi
+	local existing = CosmeticsPanel.current
+	if existing ~= nil and existing ~= panel then
+		warn(
+			"[cosmetics] claim replaced a different panel instance - one screen only, the binding follows"
+		)
+	end
+	CosmeticsPanel.current = panel
+	return panel
+end
+
 --- Build the (hidden) panel into `deps.parent`. Returns the API plus one row per §10 item.
+---
+--- ROUND-09: idempotent. A second build returns the instance that already exists instead of
+--- parenting a second scrim, so `CosmeticsPanel.current == settingsPanel.cosmetics` holds by
+--- construction (and a duplicated build in a future bootstrap cannot resurrect the round-08 bug).
 function CosmeticsPanel.build(deps: Deps): PanelApi
+	local existing = CosmeticsPanel.current
+	if existing ~= nil then
+		print("[cosmetics] build called twice - returning the single existing instance")
+		return existing
+	end
 	local api = {} :: PanelApi
+	-- Claimed HERE, not at the end of build: the bootstrap's STYLE row, the QA relay and the InputMap
+	-- binding all read the registry, and none of them may ever see a half-built panel as "no panel".
+	CosmeticsPanel.current = api
 	local player = Players.LocalPlayer
 	local rows: { Row } = {}
 	local state: CosmeticsLogic.SyncState = { ok = true, owned = {}, equipped = {} }
@@ -723,9 +752,7 @@ function CosmeticsPanel.build(deps: Deps): PanelApi
 
 	paintAll()
 
-	CosmeticsPanel.current = api
-
-	return api
+	return CosmeticsPanel.claim(api)
 end
 
 return CosmeticsPanel

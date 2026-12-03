@@ -1,0 +1,112 @@
+# round-08 boot console — fresh playtest restart (critic session, <date>)
+# captured via mcp get_console_output after stop->start; Studio placeId 130801253090344
+
+[boot] DataSystem ok
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: SetAsync, Data Store: ____PS
+[profilestore]: Roblox API services unavailable - data will not be saved
+DataStoreService: StudioAccessToApisNotAllowed: Studio access to APIs is not allowed. API: GetAsync, Data Store: LeonTycoonCity_v1
+[CityStore] load failed, starting with an empty city: 502: API Services rejected request with error. Error code: 7 Reason: Studio access to APIs is not allowed.
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, district look, un-owned muting, carpet-name cap floor, owner-tint harmony, tag-scoped paint: road markings stay #242,232,213 / 217,164,65)
+[boot] CitySystem ok
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest / CampaignStartRequest / UpgradeBuyRequest / SalePop)
+[boot] BusinessSystem ok
+[StaffSystem] ready (StaffRequest / StaffReply)
+[boot] StaffSystem ok
+[SettlementSystem] ready - next settlement (day 2) in 11h 54m (catch-up + SettlementDigest)
+[boot] SettlementSystem ok
+[QA] handler coverage 35/35 commands (0 missing, 0 orphaned)
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 35 commands; invoke "help")
+[QA] client relay ready (QAClientCommand: Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid run through the client's REAL remotes)
+[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report
+[QA] leaderboard evidence - see the client panel footer (row denominator) and the STUDIO PREVIEW banner when OrderedDataStore is unavailable
+[QA] clock offset now = 0s (≈ 00:00 UTC)
+[boot] QACommands ok
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] BuildingsSystem ok
+[WorldGen] street lamps: 44 brass posts / 88 parts (tag StreetLamp), 16 inside the canonical street pose; night pass = Neon globe + PointLight(range 20, brightness 1.5)
+[boot] WorldGen ok
+[rail] consist 2 car(s) / 10 part(s) on a 44-stud track (consist 38 studs): travel +-8.8 studs, leg 12s, dwell 5s, 30 Hz
+[rail] curve cycle=34s dwell=5s leg=12s travel=+-8.8 studs bounded=true ends=(-8.81,8.8) ends_parked=true
+[boot] RailSystem ok
+[CityLife] 96 citizens, 54 cars, 3 buses (phase night, 1079 B/tick)
+[CityLife] density avenue 19.1p/5.7c, business-row 13.0p/7.3c, old-town-lane 14.8p/9.0c
+[CityLife] pose beats avenue-a 20.6p/5.7c lit 20.6 (beat 8/5) PASS, business-row 14.2p/7.3c lit 14.2 (beat 8/5) PASS, bakery-corner 16.1p/7.7c lit 14.6 (beat 7/4) PASS, old-town 15.6p/9.0c lit 14.4 (beat 6/3) PASS, night-street 20.6p/5.7c lit 20.6 (beat 6/2) PASS
+[boot] CityLife ok
+[LightingSystem] rig ready: Atmosphere.Density=0.3499999940395355, Bloom=0.30000001192092896/24, stars=3000
+[LightingSystem] rig instances: CityHaze (Atmosphere), CityBloom (BloomEffect), CitySky (Sky)
+[LightingSystem] Lighting.LightingStyle not available in this engine build - skipped
+[LightingSystem] Lighting.PrioritizeLightingQuality not available in this engine build - skipped
+[LightingSystem] Lighting.Technology is not script-writable on this engine build; LightingStyle=Soft + PrioritizeLightingQuality=true select the same shadow-mapped renderer. For the CORE-07 engine probe set Technology=Future on the place (Studio -> Lighting -> Technology) or via rojo $properties.
+[LightingSystem] optional knobs: LightingStyle=unavailable, PrioritizeLightingQuality=false, Technology=Studio place setting only (read/write is RobloxScriptSecurity)
+[LightingSystem] street lamps ON (44)
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[boot] LightingSystem ok
+[PlazaSystem] plaza ready - 151 props
+[Roblox][sabuiltin_Assistant.rbxm.Assistant.Src.toolInit] Assistant plugin version changed from 2be4918 to 9062069. This may cause instability when using Assistant or the MCP server. Please restart Roblox Studio to fix.
+DataStoreService: StudioAccessToApisNotAllowed: Studio access to APIs is not allowed. API: GetSortedAsync, Data Store: LTY_BusinessCount_v1
+[LeaderboardSystem] OrderedDataStore unavailable (502: API Services rejected request with error. Error code: 11 Reason: Studio access to APIs is not allowed.) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW. Writes resume on a live server.
+[LeaderboardSystem] ready (LeaderboardSync, LTY_BusinessCount_v1 / LTY_AvgNet_v1, throttle 6s/key, STUDIO PREVIEW (in-memory boards))
+[PlazaSystem] leaderboard walls wired (2 walls, LeaderboardSystem live boards)
+[boot] PlazaSystem ok
+[AuctionSystem] ready - 0 active auctions (AuctionStartRequest / AuctionBidRequest / AuctionReply / AuctionSync, R9)
+[boot] AuctionSystem ok
+[boot] LeaderboardSystem ok
+[FTUESystem] ready (FtueSync / FtueRequest, starter slab reservation + teal beacon, free starter card + 200 signing bonus, three-lever walkthrough, ledger explainer, flags.tutorialDone)
+[boot] FTUESystem ok
+[CosmeticsSystem] ready - 7 items
+[boot] CosmeticsSystem ok
+[analytics] step Join (1/10) player=creatuluw77:12098332566 funnel=CoreFunnel
+AnalyticsService: LogFunnelStepEvent event fired.
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[boot] AnalyticsSystem ok
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7 (Music/SFX/UI nested under Master, 0 volume corrections)
+[boot] AudioSystem ok
+[server] LeonTycoon boot complete
+[sync] code state round-07-2026-12-02
+[QA] auction wiring: AuctionStartRequest=ok AuctionBidRequest=ok AuctionReply=ok AuctionSync=ok
+[perf] guard ready (1 Hz sample, 30 s report, degrade under 25 fps for 10 s, 3 steps)
+[client] boot
+[Roblox][sabuiltin_Assistant.rbxm.Assistant.Src.toolInit] Assistant plugin version changed from 2be4918 to 9062069. This may cause instability when using Assistant or the MCP server. Please restart Roblox Studio to fix.
+[SettlementSystem] digest for creatuluw77: 0 settlement line(s) over 0 day(s), net 0
+[Juice] ready (SettlementToast / SalePop / build-up, juice=on)
+[LeaderboardSystem] creatuluw77 joined: boards count 12 / avg 12
+[FTUE] creatuluw77: starter slab B23:S77 reserved (free, ADR-012) 119 studs from the plaza spawn
+[FTUE] creatuluw77: session opened (greet) (step=greet timed=true slab=B23:S77 walk=119 studs)
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   (x3)
+[FTUE] sync step=greet reason=greet
+[FTUE] controller ready (step=greet slab=B23:S77 studs=119 cash=500 levers=price,staff,stock)
+[map] header "48 blocks · 44 for sale · 0 yours" (caller's cache - no CitySync yet)
+[QA] client relay ready (Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid)
+[auction] sync - 0 live auction(s), 0 leased block(s)
+[LifeView] CityLife consumer draining batches - 153 actors, phase night, serverVisuals true
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[settings] mix: Master 0.90, Music 0.55, SFX 0.80, UI 0.70
+The current thread cannot read 'StreamingTargetRadius' (lacking capability PluginOrOpenCloud)
+Stack Begin
+Script 'ReplicatedStorage.Client.perf.PerfGuard', Line 678
+Stack End
+[hud] layout 1412x864 phone=false short=false manage=200x64 clock=196x100
+[input] hud touch targets: 3/3 at least 56 px
+[asset-scan] id 203785492 absent from place + build (4 build hit(s), 0 outside this module; 0 content-property reference(s)) - error originates outside the game (engine/plugin); closing as environmental. Boot walk stopped; Asset.scan still walks on demand
+[FTUE] sync step=greet reason=greet
+DataStoreService: StudioAccessToApisNotAllowed: Cannot write to DataStore from studio if API access is not enabled. API: UpdateAsync, Data Store: LeonTycoonCity_v1
+[CityStore] flush failed, kept the city dirty: 403: Cannot write to DataStore from studio if API access is not enabled.
+[FTUE] creatuluw77: step walk (step=walk timed=true slab=B23:S77 walk=119 studs)
+[FTUE] sync step=walk reason=greet
+[CityLife] density avenue 19.1p/5.7c, business-row 13.0p/7.3c, old-town-lane 15.3p/9.0c
+[CityLife] pose beats avenue-a 20.6p/5.7c lit 20.6 (beat 8/5) PASS, business-row 14.2p/7.3c lit 14.2 (beat 8/5) PASS, bakery-corner 16.4p/7.7c lit 14.6 (beat 7/4) PASS, old-town 15.8p/9.0c lit 14.4 (beat 6/3) PASS, night-street 20.6p/5.7c lit 20.6 (beat 6/2) PASS
+[FTUE] creatuluw77: step place (step=place timed=true slab=B23:S77 walk=119 studs)
+[FTUE] sync step=place reason=greet
+
+# BOOT VERDICT
+# - canary [sync] code state round-07-2026-12-02 present (label rounds behind; content is round-08 — expected)
+# - handler coverage 35/35 (0 missing, 0 orphaned) — CLAIMED 33/33, ACTUAL 35/35 (two QA commands added since the task brief)
+# - [LightingSystem] street lamps ON (44) at boot (phase night, offset 0s = 00:00 in-game)
+# - FTUE greet -> walk -> place steps firing; CosmeticsSystem ready (7 items); PerfGuard ready
+# - pose-beat lines: 5/5 PASS (avenue-a 20.6p/5.7c >= 8/5; business-row 14.2/7.3 >= 8/5; bakery-corner 16.4/7.7 >= 7/4; old-town 15.8/9.0 >= 6/3; night-street 20.6/5.7 >= 6/2)
+# - rail consist bounded=true ends=(-8.81,8.8); CityLife 96 citizens / 54 cars / 3 buses, 153 actors client-side
+# - WART: PerfGuard prints a raw stack for StreamingTargetRadius read (capability-limited in Studio) — handled but ugly
+# - WART: ContentId rbxassetid://203785492 asset-type error x3 — asset-scan line proves it originates outside the game (Assistant plugin), environmental

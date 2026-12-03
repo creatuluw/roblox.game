@@ -300,6 +300,10 @@ local cameraRig = CameraRig.build({
 -- Settings (§8 Screens + CORE-11): the four AudioSystem mix groups as sliders, plus the camera
 -- readout. Self-contained: it draws its own 56 px HUD entry button in the right strip, so no edit
 -- to Hud.luau was needed to make it reachable by touch.
+--
+-- ROUND-09: SettingsPanel also owns the ONE cosmetics screen (it builds it and claims it in the
+-- CosmeticsPanel registry). `settingsPanel.cosmetics` is therefore the instance the back-close
+-- binding below watches AND the instance the QA relay opens - see cosmeticsPanel() for the rule.
 local settingsPanel = SettingsPanel.build({
 	parent = screenGui,
 	getCameraState = function()
@@ -315,6 +319,16 @@ local settingsPanel = SettingsPanel.build({
 
 -- §8 input map: keyboard + gamepad panel actions, one Back route, and the touch-target audit.
 -- `back` is routed inside InputMap, so the panels are listed in close order (topmost first).
+
+--- ROUND-09: the ONE accessor every cosmetics caller goes through. SettingsPanel builds the screen
+--- and claims it in the module registry (`CosmeticsPanel.claim`), so the registry IS the instance the
+--- back-close binding is built from. Resolving AT CALL TIME (instead of snapshotting `isOpen` /
+--- `close` at build time) means a future bootstrap that rebuilds the panel is followed by the binding
+--- instead of silently detaching it - the round-08 "Back closes nothing" failure mode.
+local function cosmeticsPanel(): CosmeticsPanel.PanelApi?
+	return CosmeticsPanel.current
+end
+
 local inputMap = InputMap.build({
 	root = screenGui,
 	theme = Theme,
@@ -349,12 +363,21 @@ local inputMap = InputMap.build({
 			container = cityMapApi.frame,
 		},
 		{
-			-- The Cosmetics screen is built+owned by SettingsPanel; registering it here makes
-			-- the one-Back gesture close it too (round-08 critic: QA-opened cosmetics could
-			-- not be Esc-closed).
+			-- The Cosmetics screen is built+owned by SettingsPanel, and registered there in the
+			-- module registry. ROUND-09: isOpen/close RESOLVE the panel when Back fires, and the
+			-- container is resolved once (a GuiObject that never changes) - so the binding can never
+			-- watch a different table than the QA relay opens.
 			id = "cosmetics",
-			isOpen = settingsPanel.cosmetics.isOpen,
-			close = settingsPanel.cosmetics.close,
+			isOpen = function(): boolean
+				local panel = cosmeticsPanel()
+				return panel ~= nil and panel.isOpen()
+			end,
+			close = function(): ()
+				local panel = cosmeticsPanel()
+				if panel ~= nil then
+					panel.close()
+				end
+			end,
 			container = settingsPanel.cosmetics.frame,
 		},
 	},
@@ -593,16 +616,17 @@ local function onQACommand(action: unknown, args: unknown): ()
 	end
 
 	if name == "Cosmetics.open" then
-		local panel = CosmeticsPanel.current
-		if panel == nil then
-			warn(
-				"[QA] Cosmetics.open - the cosmetics screen is not built yet (SettingsPanel owns it)"
-			)
-			return
-		end
+		-- ROUND-09: open the instance SETTINGSPANEL OWNS (the one the back-close binding watches) and
+		-- re-assert it in the module registry. Round-08's repro was `open=true` followed by
+		-- `back -> handled=false`: the relay had opened the registry instance while the binding
+		-- watched the owner's. One claim, one screen.
+		local panel = CosmeticsPanel.claim(settingsPanel.cosmetics)
 		-- The panel's own qaOpen: paint, show, and report what the screen says (same open() the
 		-- settings panel's STYLE row calls, so the capture cannot show an unreachable screen).
-		print(`[QA] Cosmetics.open -> {panel.qaOpen()}`)
+		local text = panel.qaOpen()
+		-- `stack` is the InputMap's own answer AFTER the open: a critic can see in ONE line that the
+		-- back route knows about this panel (it must read `cosmetics`).
+		print(`[QA] Cosmetics.open -> {text} stack="{tostring(inputMap.openPanel())}"`)
 		return
 	end
 
@@ -1286,3 +1310,53 @@ local CONTROLLERS: { string } = {
 }
 print(`[client] ready ({#CONTROLLERS} controllers: {table.concat(CONTROLLERS, ", ")})`)
 print(`[settings] mix: {settingsPanel.describe()}`)
+
+-- ── round-09: the cosmetics back-close SELF-TEST ─────────────────────────────────────────────
+-- Round-08 reproduced "Cosmetics.open -> open=true" then "Input.fire back -> handled=false" three
+-- times, with the scrim still Visible, and asked for exactly this: an open -> Back -> closed proof
+-- that the critic does not have to assemble by hand. It drives the REAL stack (the real panel, the
+-- real InputMap `back` route) and runs in ONE frame - open and close happen with no yield between
+-- them, so the scrim is never rendered and a capture pack cannot be polluted by it.
+local function cosmeticsSelfTest(): ()
+	local panel = cosmeticsPanel()
+	if panel == nil then
+		warn("[cosmetics] self-test - no panel instance built (SettingsPanel did not run)")
+		return
+	end
+	-- Never steal a panel the player (or a capture setup) already has open - a self-test that closes
+	-- the city map would be worse than the bug it proves.
+	local busy = inputMap.openPanel()
+	if busy ~= nil then
+		print(`[cosmetics] self-test skipped - "{busy}" is open`)
+		return
+	end
+	panel.open()
+	local opened = panel.isOpen()
+	-- What the back route SEES (the round-08 failure was `nil` here while the scrim was Visible).
+	local stack = inputMap.openPanel()
+	local handled = inputMap.fire("back", "selftest")
+	local closed = not panel.isOpen()
+	-- The test must not leave the scrim up when it FAILS either: the next capture in this session must
+	-- not inherit the evidence.
+	if not closed then
+		panel.close()
+	end
+	local single = panel == settingsPanel.cosmetics
+	local pass = opened and stack == "cosmetics" and handled and closed and single
+	print(
+		`[cosmetics] self-test open={tostring(opened)} stack="{tostring(stack)}" `
+			.. `back={tostring(handled)} closed={tostring(closed)} single={tostring(single)} -> `
+			.. (if pass then "PASS" else "FAIL")
+	)
+end
+
+-- Studio only: the self-test is boot evidence for a critic, not player-facing behaviour.
+if game:GetService("RunService"):IsStudio() then
+	print(
+		`[cosmetics] single instance (registry == settingsPanel.cosmetics: `
+			.. `{tostring(cosmeticsPanel() == settingsPanel.cosmetics)})`
+	)
+	-- 4 s: after the panel's own boot sync has landed and before the pose-beat audit line, so it
+	-- reads next to the other boot evidence.
+	task.delay(4, cosmeticsSelfTest)
+end

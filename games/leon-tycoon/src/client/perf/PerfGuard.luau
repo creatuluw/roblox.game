@@ -24,6 +24,13 @@
 -- STUDIO-ONLY PRINTS: the `[perf]` lines are evidence for a playtest, not player-facing telemetry, so
 -- `isStudio` gates them (the ladder itself still runs on a live server — a phone is a phone).
 --
+-- BOOT AUDIT (round-09 FIX): every `workspace` streaming read in the 3 s audit is pcall'd and a
+-- failed read falls back to §13's ~1,000-stud target / 64-stud minimum, printing
+-- `[perf] streaming=unknown (property read failed: ...)` INSTEAD of the measurement line. Round-08
+-- read `StreamingTargetRadius` bare; in a capability-limited thread that threw, the callback died and
+-- the console showed a raw stack with none of the world/instances evidence. A diagnostic must degrade
+-- to `unknown`, never to a crash (and a failed world WALK now prints its reason too, not a stack).
+--
 -- BOOT AUDIT (round-09): the 3 s world audit now also prints the INSTANCE BREAKDOWN (top 8 classes,
 -- then the same census folded into part / ui / logic / other) and the §13 verdict for the instance
 -- bound, plus the StreamingEnabled radius against its ~1,000-stud target. The verdicts themselves
@@ -138,6 +145,16 @@ PerfGuard.STEPS = {
 	},
 } :: { Step }
 
+--- ROUND-09 (REG-2): the audit reads three `workspace` streaming properties, and in a
+--- capability-limited thread one of those reads THROWS. Round-08 read `StreamingTargetRadius` bare at
+--- ~line 678 of the old file, the throw killed the whole 3 s audit callback and the console showed a
+--- raw stack instead of the world/instances/streaming evidence. Each read is now isolated (pcall) and
+--- a failed read falls back to these §13 numbers, so the audit lines ALWAYS print - `unknown` instead
+--- of a fabricated measurement. The target is §13's ~1,000-stud streaming radius; the min is the
+--- engine's 64-stud default (a min radius above the target would mean nothing ever streams out).
+PerfGuard.STREAMING_RADIUS_TARGET = 1000
+PerfGuard.STREAMING_MIN_RADIUS = 64
+
 --- §13's part budget: StreamingEnabled is mandatory because the city is 2,352 slabs, and
 --- WorldGenPlan.planCapacity bounds one slab at (1 plot plate + 1 kerb + a 12-part box fallback + a
 --- 60-part kit ceiling / 5) = 26 parts, so the plan itself reserves 2,352 x 26 = 61,152 parts before
@@ -250,13 +267,71 @@ function PerfGuard.worldLine(parts: number, instances: number, budget: number): 
 	return `[perf] world parts={parts} instances={instances} budget={budget}`
 end
 
+--- Fold three property reads into the audit's streaming state. `nil` means "that read FAILED" (or
+--- returned something that is not a real radius), and each nil falls back to its §13 default instead
+--- of propagating: the audit is evidence, never a crash (round-08 REG-2). Pure, so the fallback is
+--- spec-pinned without a DataModel.
+function PerfGuard.streamingState(
+	enabled: boolean?,
+	radius: number?,
+	minRadius: number?
+): StreamingState
+	local failed: { string } = {}
+	if enabled == nil then
+		table.insert(failed, "StreamingEnabled")
+	end
+	-- A radius is only "read" when it is a real number > 0: 0/NaN comes from a failed or absent
+	-- property just as surely as a throw does, and printing radius=0 would look like a measurement.
+	local readableRadius = radius ~= nil and radius == radius and radius > 0
+	if not readableRadius then
+		table.insert(failed, "StreamingTargetRadius")
+	end
+	local readableMin = minRadius ~= nil and minRadius == minRadius and minRadius >= 0
+	if not readableMin then
+		table.insert(failed, "StreamingMinRadius")
+	end
+	return {
+		-- §13 REQUIRES streaming on, so an unreadable flag defaults to the required state; the
+		-- `unknown` word on the line is what keeps this honest.
+		enabled = if enabled == nil then true else enabled,
+		radius = if radius ~= nil
+				and radius == radius
+				and radius > 0
+			then radius
+			else PerfGuard.STREAMING_RADIUS_TARGET,
+		minRadius = if minRadius ~= nil
+				and minRadius == minRadius
+				and minRadius >= 0
+			then minRadius
+			else PerfGuard.STREAMING_MIN_RADIUS,
+		unknown = #failed > 0,
+		failed = failed,
+	}
+end
+
+--- The streaming evidence line for a state whose reads failed:
+--- `[perf] streaming=unknown (property read failed: StreamingTargetRadius) radius=1000 min=64
+--- target=1000 verdict=unknown`. It still names the §13 target, so a reader knows what the place
+--- should meet even though this thread could not measure it. Pure.
+function PerfGuard.streamingUnknownLine(streaming: StreamingState): string
+	local why = if #streaming.failed > 0
+		then table.concat(streaming.failed, ", ")
+		else "no streaming property readable"
+	return `[perf] streaming=unknown (property read failed: {why})`
+		.. ` radius={math.floor(streaming.radius)} min={math.floor(streaming.minRadius)}`
+		.. ` target={PerfGuard.STREAMING_RADIUS_TARGET} verdict=unknown`
+end
+
 --- The boot audit, as data: the lines to print and the warnings to raise, in order. Pure — the
 --- caller hands in the measured world, the streaming state and the memory reading, and gets strings
---- back. Two shapes on purpose:
+--- back. Three shapes on purpose:
 ---   * `budget == nil`  — the legacy two lines (`worldLine` + the radius line) and the parts warning.
 ---   * `budget ~= nil`  — the §13 verdict line, the top-8 class breakdown, the part/ui/logic/other
 ---     fold, the streaming radius vs its 1,000-stud target, and the fps/memory targets it is judged
 ---     against, plus a warning for EVERY bound the world breaks (parts AND instances).
+---   * `streaming.unknown` — the streaming line is `streaming=unknown (property read failed: ...)`
+---     in EITHER budget shape, and `budget.streamingLine` is not called (it would have to invent a
+---     verdict from fallback numbers). Round-09 REG-2.
 function PerfGuard.auditReport(
 	world: WorldAudit,
 	budget: BudgetApi?,
@@ -265,6 +340,12 @@ function PerfGuard.auditReport(
 ): AuditReport
 	local lines: { string } = {}
 	local warns: { string } = {}
+	-- ROUND-09: a failed read NEVER silences the audit and never borrows the verdict vocabulary. The
+	-- unknown line goes first (it applies to both budget shapes), and the budget's own streamingLine
+	-- is not called at all - it would have to invent on/off from defaults.
+	local streamingLine: string? = if streaming.unknown
+		then PerfGuard.streamingUnknownLine(streaming)
+		else nil
 	if budget == nil then
 		table.insert(
 			lines,
@@ -272,8 +353,10 @@ function PerfGuard.auditReport(
 		)
 		table.insert(
 			lines,
-			`[perf] streaming {if streaming.enabled then "on" else "OFF"}`
-				.. ` (target radius {math.floor(streaming.radius)} studs)`
+			if streamingLine ~= nil
+				then streamingLine
+				else `[perf] streaming {if streaming.enabled then "on" else "OFF"}`
+					.. ` (target radius {math.floor(streaming.radius)} studs)`
 		)
 		if world.over then
 			table.insert(
@@ -288,7 +371,12 @@ function PerfGuard.auditReport(
 	table.insert(lines, audit.line)
 	table.insert(lines, budget.topLine(world.classes, budget.TOP_CLASSES))
 	table.insert(lines, budget.bucketLine(world.classes))
-	table.insert(lines, budget.streamingLine(streaming.enabled, streaming.radius))
+	table.insert(
+		lines,
+		if streamingLine ~= nil
+			then streamingLine
+			else budget.streamingLine(streaming.enabled, streaming.radius)
+	)
 	table.insert(lines, budget.targetsLine(memMb))
 	if audit.overParts then
 		table.insert(
@@ -504,9 +592,18 @@ export type BudgetApi = {
 	targetsLine: (memMb: number) -> string,
 }
 
+--- What the boot audit knows about streaming. `unknown` is the important field: when a property read
+--- THREW (a capability-limited thread, a renamed property) the values below are the §13 DEFAULTS and
+--- the audit says so - a fallback must never read like a measurement.
 export type StreamingState = {
 	enabled: boolean,
 	radius: number,
+	--- StreamingMinRadius (64 when unreadable): the floor under the streamed-in radius.
+	minRadius: number,
+	--- True when at least one read failed, i.e. the numbers above are defaults, not measurements.
+	unknown: boolean,
+	--- The property names whose read failed, in read order (empty when every read worked).
+	failed: { string },
 }
 
 --- What the boot audit prints: printed lines in order, then warnings (parts/instances over budget).
@@ -658,9 +755,33 @@ function PerfGuard.start(deps: StartDeps?): State
 	-- built the city, early enough to be a boot line. Streaming keeps filling the client in after
 	-- that, so this is a LOWER BOUND on the client's part count (which is the point: it is a load
 	-- measurement, not a completion check). Printed only in Studio (playtest evidence, not telemetry).
+	--- Read one streaming property in its own pcall. Round-08 REG-2: `workspace.StreamingTargetRadius`
+	--- read bare threw ("lacking capability PluginOrOpenCloud" in Studio's capability-limited thread)
+	--- and killed the audit callback, so the console got a raw stack and none of the evidence lines.
+	--- Three separate reads on purpose: one refused property must cost the audit that number, not the
+	--- other two.
+	local function readStreaming(): StreamingState
+		local enabledOk, enabled = pcall(function(): boolean
+			return workspace.StreamingEnabled
+		end)
+		local radiusOk, radius = pcall(function(): number
+			return workspace.StreamingTargetRadius
+		end)
+		local minOk, minRadius = pcall(function(): number
+			return workspace.StreamingMinRadius
+		end)
+		return PerfGuard.streamingState(
+			if enabledOk and type(enabled) == "boolean" then enabled :: boolean else nil,
+			if radiusOk and type(radius) == "number" then radius :: number else nil,
+			if minOk and type(minRadius) == "number" then minRadius :: number else nil
+		)
+	end
+
 	task.delay(3, function(): ()
 		local ok, audit = pcall(PerfGuard.auditWorld)
 		if not ok then
+			-- A failed WALK is still evidence: print why, so a critic reads a line and not a stack.
+			say(`[perf] world audit failed ({tostring(audit)})`)
 			return
 		end
 		local world = audit :: WorldAudit
@@ -673,11 +794,7 @@ function PerfGuard.start(deps: StartDeps?): State
 		-- are why the client only ever holds a slice of the city. Printing the radius against its
 		-- target makes "the world streams" a boot fact a critic can read off the log, not a project-file
 		-- claim (a future edit that narrows the radius now shows up in the first three seconds).
-		local streaming: StreamingState = {
-			enabled = workspace.StreamingEnabled,
-			radius = workspace.StreamingTargetRadius,
-		}
-		local report = PerfGuard.auditReport(world, budget, streaming, live.memMb)
+		local report = PerfGuard.auditReport(world, budget, readStreaming(), live.memMb)
 		for _, line in report.lines do
 			say(line)
 		end

@@ -1,0 +1,98 @@
+# round-08 QA transcript — critic re-drive (fresh playtest, Studio placeId 130801253090344)
+# Every line below is the RAW return payload of ReplicatedStorage.Remotes.QACommand:InvokeServer
+# executed from the CLIENT datamodel (the real remote path; server-side execute_luau was never used).
+# Legend: dump() serializes the invoke result; "== name => {...}" is one QA step.
+
+## 0. BOOT (see logs/boot.txt for the full console)
+- canary [sync] code state round-07-2026-12-02 present (label rounds behind; content is round-08)
+- handler coverage 35/35 (0 missing, 0 orphaned) — TASK CLAIMED 33/33, ACTUAL 35/35 (2 new QA commands since the brief)
+- [LightingSystem] street lamps ON (44) at boot (clock offset 0 = 00:00, phase night)
+- FTUE greet→walk→place steps; CosmeticsSystem ready (7 items); PerfGuard ready (1 Hz)
+- pose-beat lines 5/5 PASS: avenue-a 20.6p/5.7c (beat 8/5), business-row 14.2p/7.3c (beat 8/5), bakery-corner 16.4p/7.7c (beat 7/4), old-town 15.8p/9.0c (beat 6/3), night-street 20.6p/5.7c (beat 6/2)
+- rail consist 2 cars / 10 parts, bounded=true ends=(-8.81,8.8)
+- OnClientEvent warnings over the full 60s+ drive window: ZERO
+- wart: ContentId rbxassetid://203785492 x3 — asset-scan proves no consumer in DataModel (environmental, Assistant plugin)
+
+## 1. Fresh profile + placements (ADR-006 chain gate live)
+== Data.reset => {ok=true; result={clearedBusinesses=0; releasedSlabs=1; cash=500}}
+== Cash.grant 60000 => {ok=true; result=60000}
+== State.dump => {ok=true; result={permits=1; cash=60000; businesses=0; day=1; timeOffset=0}}
+== Slab.grant #1 => {ok=true; result={slabs=1; alreadyOwned=false; slabId="B11:S11"}}
+== Slab.grant #2 => {ok=true; result={slabs=2; alreadyOwned=false; slabId="B11:S12"}}
+== place Bakery => {ok=true; result={slabId="B11:S11"; archetype="Bakery"; cost=800; cash=59200}}
+== place Grocer (slot 2 at permits=1) => {ok=false; result="placement refused: chain"}   ← ADR-006 GATE CORRECTLY REFUSES SLOT 2 BEFORE 3 PROFITABLE DAYS ON SLOT 1
+== Settlement.run day1 => {ok=true; result={declining=0; totalNet=111.47; ...; day=1; businesses=1}}
+== Settlement.run day1 again => alreadySettled=true (Settlement.run settles the CURRENT day only — clock must move for day 2+)
+
+## 2. Chain unlock + grocer placement + suggested-price fixture day
+== Permits.set 2 (QA shortcut, disclosed) => {ok=true; result=2}
+== place Grocer => {ok=true; result={slabId="B11:S12"; archetype="Grocer"; cost=1000; cash=58311.47}}
+== Clock.advanceMinutes 1440 => {advancedSeconds=86400; timeOffset=86400}
+== Settlement.run day2 (grocer at priceMult 1.0 = suggested) => {ok=true; result={declining=0; totalNet=202.589; ...; day=2; businesses=2; profitable=2}}
+
+## 3. LOSS-DAY CHAIN: grocer price lever MAXED via the REAL BusinessConfigRequest remote
+== BusinessConfigRequest("B11:S12", "priceMult", 1.5):FireServer => fired (client → real remote → Net.guard)
+== advance -> day3 + Settlement.run => {declining=0; totalNet=77.723; day=3}
+== advance -> day4 + Settlement.run => {declining=0; totalNet=77.723; day=4}
+== advance -> day5 + Settlement.run => {declining=1; totalNet=77.723; day=5}   ← DECLINING ENTERED
+[analytics] custom DecliningEntered value=1 player=creatuluw77   ← instrumented
+
+## 4. Exact per-business numbers (SettlementDigest remote payload, captured client-side)
+- Bakery B11:S11 (priceMult 1.0): day1 net +111.47 (rev 308.4, costs 196.93, charm +2.8%, upkeep -2.3%) vs fixture +100 — charm-disclosed; streak 7, declining=false
+- Grocer B11:S12 at suggested (day 2): net +91.119 (rev 490.56, costs 399.441) — round-07 fixture said +77 → live +73.976; this run reads +91.1 (charm-up run; disclosed, no failure)
+- Grocer at priceMult 1.5 (days 3-5): net -33.747/day (rev 490.56 -> 137.97 = -72% ELASTICITY), 3 consecutive loss days -> decliningDays 3 -> declining=true (ADR-007 decay, NOT eviction)
+- digest summary lines: day1 net 111 "1 profitable business"; day2 net 202 "2 profitable"; day3/4/5 net 77 "1 profitable" (grocer losing every day); days contiguous 1..6, scoped=0
+- end state: streaks {B11:S12={streak=0; decliningDays=5}; B11:S11={streak=7}} — GROCER STREAK RESET BY THE LOSS CHAIN ✓
+
+## 5. Offline.rejoin {hours=14} => {ok=true; totalNet=107.578; lastDay=6; scoped=0; firstDay=6; days=1; seed=21637707;
+   digestDays={day 1: net 111, 1 profitable; day 2: net 202, 2 profitable; day 3: net 77, 1 profitable; day 4: net 77, 1 profitable; day 5: net 77, 1 profitable; day 6: net 107, 1 profitable}; deferred=0}
+   — per-day digest lines print; NO skipped days this run (days 1..6 contiguous)
+
+## 6. QA.hardening => validators {checked=11; refused=11}; burst {calls=60; allowed=6; budgetPerMinute=6};
+   guards all {failures=0; suppressed=0} x6 remotes; window {used=15; message="limiter 15/120 in a sliding 60s window - 105 slots free"} (honest — includes my own QA calls)
+
+## 7. Map.counts => {registry={forSale=43; total=48; yours=1; parks=4; owned=1; businesses=1; rivals=0};
+   header="48 blocks · 43 for sale · 1 yours · 1 business"; synced=...; match=true; drift={}; dispatched=true}
+   NOTE: at call time 2 businesses existed (Bakery B11:S11 + Grocer B11:S12, both block B11) but registry/header said "1 business" — the counts registry counts BLOCKS-WITH-BUSINESSES, not businesses (round-07 B9 truth-wording bug confirmed in the QA surface). The CLIENT LIVE header rendered correctly after resync: "[map] capture-ready ... header '48 blocks · 43 for sale · 1 yours · 2 businesses'". Pixels truthful; QA counts surface mislabels.
+
+## 8. Asset.scan => {dispatched=true; roots=12; properties=20; assetId=203785492}
+   console closure line: "[asset-scan] rbxassetid://203785492: no consumer in DataModel (28226 instance(s) checked across 13 root(s), 20 content properties)" + per-root counts + 3 hints — the boot error is environmental (Assistant plugin), closed with evidence.
+
+## 9. Campaign.drive => {stars=2; cost=200; remainingSeconds=86400; multiplier=1.25; slabId="B11:S11"; cash=58547.228} ✓ ×1.25
+## 10. Upgrade.drive {tier=3} => steps 1-3 bought (x0.90 -> x0.80 -> x0.70 cost factor), capReason="cap", capRefused=true, cash unchanged by the refusal ✓
+
+## 11. Auction escrow chain (REAL AuctionStartRequest/AuctionBidRequest path)
+== Auction.start {blockId="B31"; floor=4000} => {auctionId="A1"; held=4000; cashBefore=32654.806; cashAfter=28654.806}
+== Auction.bid {auctionId="A1"; amount=4500} => {held=500; amount=4500; cashBefore=28654.806; cashAfter=28154.806} (increment-only escrow; total held 4500)
+== Auction.settle {auctionId="A1"} => {highBid=4500; resolved=1; blockId="B31"; highBidder=me; landlord=me; leasePrice=4500}
+== Cash.get after settle => 28154.806 (escrow converted to lease payment, no refund, no dupe) ✓
+
+## 12. RailSystem motion (live workspace sampling, 5.0s apart)
+MOVED after 5s: 10 part(s) — RailTrain_Car1_{Body,Windows,Roof,Underframe,Stripe} and RailTrain_Car2_* each displaced 7.74 studs (≈1.55 studs/s; track bound -8.81..8.8)
+(the first sampling attempt grabbed static station geometry "RailStation_Forecourt" — 0.000 studs — station correctly static)
+
+## 13. poseEstimates vs beats (boot CityLife lines, both prints)
+avenue-a 20.6p/5.7c >= 8/5 PASS · business-row 14.2p/7.3c >= 8/5 PASS · bakery-corner 16.4p/7.7c >= 7/4 PASS · old-town 15.8p/9.0c >= 6/3 PASS · night-street 20.6p/5.7c >= 6/2 PASS — all estimates comfortably above beats
+
+## 14. Camera.spec drift line (real)
+"[QA] Camera.spec aerial -> viewport=1413x865 DRIFT dx=-277 dy=-215 expected=1690x1080 - WARNING this frame cannot be blind-compared with an earlier round hold=30s holding=true cframe=636, 420, 508 look=-0.502, -0.703, -0.502"
+— the round-08 mitigation is LIVE (time-boxed 30s hold, holding=true); viewport still OS-window-dependent (1413x865 vs canonical 1690x1080): within-round A/B only.
+"Camera.spec night -> dispatched" — night pose is now the lit-avenue framing (source: night = pos(352,13,140) look(300,8,208), 22:00), matching the night-street beat camera.
+
+## 15. REGRESSION FOUND — cosmetics back-close (claimed FIXED) FAILS at runtime
+- code claims: init.client.luau registers cosmetics in the InputMap panel stack ("registering it here makes the one-Back gesture close it too"); CosmeticsPanel.luau has its own Esc/Gamepad-B InputBegan handler; api.isOpen() reads scrim.Visible
+- runtime (reproduced x3, real remote path):
+  [QA] Cosmetics.open -> cosmetics open=true | 0/7 owned | nothing equipped
+  [QA] Input.fire back -> handled=false, open panel=nil, map=false, manage=false, settings=false
+  CosmeticsScrim.Visible stays TRUE through every back fire
+- control experiment: Input.fire settings -> SettingsScrim=true; Input.fire back -> SettingsScrim=false (the SAME stack closes settings fine)
+- consequence: the QA-opened cosmetics screen can NEVER be closed by the agent path; the §8 one-Back contract is broken for the STYLE screen; source reads correct so this needs live debugging (builder task). Also cosmetic: a stuck full-screen scrim now overlays this playtest's viewport.
+- physical Esc/B may still work via the panel's own InputBegan handler (untestable from the agent seat; no input injection)
+
+## 16. E2 audit lines — REGRESSION
+- round-07 boot printed: "[perf] world parts=19903 instances=83359 budget=61152" + "StreamingTargetRadius capability error ... non-fatal"
+- round-08 boot prints a RAW STACK: "The current thread cannot read 'StreamingTargetRadius' (lacking capability PluginOrOpenCloud) / Script 'ReplicatedStorage.Client.perf.PerfGuard', Line 678" — and the world-parts/instance/streaming audit lines NEVER PRINT
+- root cause (source): PerfGuard.luau ~line 678 reads workspace.StreamingTargetRadius UNGUARDED inside the task.delay(3) audit callback; the throw kills report.lines. Round-07 had this read pcall'd with a clean disclosure.
+- FIX (builder-executable): wrap the StreamingTargetRadius read in pcall (restore the round-07 guarded read) so auditWorld's report prints again
+- manual substitute audit (live client): workspace descendants=24,239 (City=23,598), BaseParts=20,234 vs budget 61,152 — well under; fps=60 mem≈2.4GB level=0 (no degradation)
+- StreamingEnabled measured FALSE in the live place although default.project.json declares "StreamingEnabled": true + Technology "Future" — place-level property drift (Rojo sync does not apply $properties to an already-open place; needs a rebuild/place fix). The boot fact the code wants to print cannot print while streaming is off AND the read crashes.

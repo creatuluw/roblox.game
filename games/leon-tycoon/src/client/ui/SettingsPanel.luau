@@ -358,7 +358,13 @@ function SettingsPanel.build(deps: Deps): PanelApi
 	local layout = Theme.hudLayout(viewport)
 	-- LTY-29: build the cosmetics screen FIRST (it starts its own remote listener and the balloon
 	-- follower immediately), so a player who never opens Settings still wears an owned balloon.
-	local cosmetics = CosmeticsPanel.build({ parent = deps.parent })
+	-- ROUND-09: the built instance is handed straight back to the module registry, so the table this
+	-- panel owns (`api.cosmetics`), the table the InputMap back-close binding watches and the table
+	-- the QA relay opens are ONE screen. (build() claims it too; the explicit claim here makes the
+	-- hand-off a line a reader can find at the owner's call site, and re-asserts the invariant if some
+	-- future bootstrap builds another panel first.)
+	local cosmetics = CosmeticsPanel.claim(CosmeticsPanel.build({ parent = deps.parent }))
+	print(`[cosmetics] panel registered with the module registry (id={cosmetics.frame.Name})`)
 	local rows: { [string]: SliderRow } = {}
 	local dragging: string? = nil
 	-- Volume a drag started from, so the release commits ONE settings change (and one log line).

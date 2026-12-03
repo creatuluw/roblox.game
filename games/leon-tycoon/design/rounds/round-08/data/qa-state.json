@@ -1,0 +1,66 @@
+{
+  "round": "08",
+  "session": "critic completion (previous critic session died at 53min on provider limit after driving all QA drives and saving 18 captures; this session restarted play fresh and re-drove the full QA suite on the real remotes)",
+  "studio": { "placeId": 130801253090344, "universeId": 10780239764, "studioIdAtSessionStart": "c863953b-2d36-42d9-af43-673021ad0825" },
+  "boot": {
+    "canary": "[sync] code state round-07-2026-12-02 (label rounds behind; content is round-08)",
+    "handlerCoverage": "35/35 (0 missing, 0 orphaned) — task brief claimed 33/33; the surface grew by 2 commands",
+    "streetLamps": "ON (44) at boot (phase night)",
+    "poseBeats": "5/5 PASS: avenue-a 20.6p/5.7c>=8/5, business-row 14.2p/7.3c>=8/5, bakery-corner 16.4p/7.7c>=7/4, old-town 15.8p/9.0c>=6/3, night-street 20.6p/5.7c>=6/2",
+    "rail": "consist 2 cars/10 parts, bounded=true ends=(-8.81,8.8)",
+    "onClientEventWarnings60s": 0,
+    "warts": [
+      "PerfGuard raw stack: StreamingTargetRadius capability error at PerfGuard.luau:678 — round-08 regression; the world-parts/instance/streaming audit lines no longer print (round-07 printed them + a clean non-fatal line)",
+      "ContentId rbxassetid://203785492 x3 — environmental (Assistant plugin); Asset.scan closure line proves no consumer in DataModel (28226 instances, 13 roots, 20 content properties)"
+    ]
+  },
+  "qaDrives": {
+    "lossChain": "Data.reset -> Cash.grant 60000 -> Slab.grant x2 (B11:S11/S12) -> Bakery placed; Grocer REFUSED 'chain' at permits=1 (ADR-006 gate live); Permits.set 2 (QA shortcut) -> Grocer placed; priceMult 1.5 via REAL BusinessConfigRequest -> days 3/4/5 net -33.747/day -> declining=1 entered day 5 (DecliningEntered analytics) -> streak reset 0; digest days 3-5 read '1 profitable business' of 2",
+    "fixtures": "Bakery +100 -> +111.47 live (charm +2.8%, upkeep -2.3% disclosed); Grocer suggested +77 -> +91.119 (charm-up run disclosed); elasticity revenue 490.56 -> 137.97 (-72%) at max price",
+    "hardening": "validators 11/11 refused; burst 60 -> allowed 6; guards all 0; window honest (15/120 used incl. my own QA calls)",
+    "mapCounts": "match=true, drift={} — header truthful in live pixels (9 businesses, 9 in list); DISCLOSED: the QA counts registry counts blocks-with-businesses (said 1 with 2 placed) — QA-tooling truth gap",
+    "permitsWalk": "superseded this round by the live chain-gate refusal + Permits.set path (Permits.walk destructive wipe not needed; chain refusal verified directly on placement)",
+    "assetScan": "closure line: no consumer in DataModel (28226 instances, 13 roots, 20 content properties) — boot error environmental",
+    "offlineRejoin": "{hours=14}: days 1..6 contiguous (no skipped day this run), per-day digest lines, scoped=0, seed=21637707, deferred=0",
+    "campaign": "x1.25, cost 200",
+    "upgrade": "tiers 1-3 bought (x0.90/x0.80/x0.70), tier-3 cap refused (capReason='cap')",
+    "auction": "A1: floor 4000 escrowed (32654.806->28654.806); bid 4500 increment escrow 500 (->28154.806); settle -> lease 4500, landlord assigned, cash conserved",
+    "railMotion": "10 consist parts displaced 7.74 studs over 5.0s (~1.55 studs/s); station geometry static (correct)",
+    "cameraSpec": "aerial drift line: viewport=1413x865 DRIFT dx=-277 dy=-215 expected=1690x1080, hold=30s holding=true; night pose = lit avenue (352,13,140)->(300,8,208) per source; 'qa-hold released (30s window) - camera handed back' observed"
+  },
+  "regressions": [
+    {
+      "id": "REG-1",
+      "piece": "cosmetics back-close (claimed FIXED)",
+      "status": "FAILED AT RUNTIME",
+      "evidence": "reproduced 3x on the real remote path: 'Cosmetics.open -> open=true' then 'Input.fire back -> handled=false, open panel=nil' — CosmeticsScrim stays Visible=true forever; CONTROL: Input.fire settings -> back closes SettingsScrim fine (same stack works for settings)",
+      "sourceContradiction": "code reads correct: init.client registers cosmetics in the InputMap panel stack (isOpen=settingsPanel.cosmetics.isOpen) and CosmeticsPanel has its own Esc/Gamepad-B handler reading scrim.Visible; single build site; api.frame set — yet the stack sees nothing at runtime. Needs live breakpoint debugging (builder task).",
+      "consequence": "the QA-opened cosmetics screen can never be closed by the agent path; §8 one-Back contract broken for the STYLE screen; a stuck full-screen scrim now overlays the current playtest"
+    },
+    {
+      "id": "REG-2",
+      "piece": "E2 boot audit lines",
+      "status": "SILENTLY DEAD",
+      "evidence": "round-07 boot: '[perf] world parts=19903 instances=83359 budget=61152' + 'capability error ... non-fatal'; round-08 boot: raw stack at PerfGuard.luau:678 (unguarded workspace.StreamingTargetRadius read inside the task.delay(3) audit callback) and NO audit lines",
+      "fix": "pcall the StreamingTargetRadius read (restore the round-07 guarded read)"
+    },
+    {
+      "id": "REG-3",
+      "piece": "StreamingEnabled (M3 claim)",
+      "status": "FALSE IN LIVE PLACE",
+      "evidence": "workspace.StreamingEnabled == false in playtest although default.project.json declares StreamingEnabled:true and Technology:Future — place-level $properties do not reach an already-open place; needs place rebuild or manual set",
+      "fix": "rebuild/repair the place so the declared properties are live, then confirm the streaming boot fact prints"
+    }
+  ],
+  "evidenceHealth": {
+    "shotsUsable": ["after-night-22h-street.jpg", "after-night-22h-aerial.jpg", "after-ui-map-OPEN.jpg", "after-ui-settings.jpg", "after-ui-cosmetics.jpg", "after-aerial-hold-2.jpg (md5-distinct hold proof only)"],
+    "shotsUnusable": {
+      "mapPanelContaminated": ["after-avenue-a.jpg", "after-business-row.jpg", "after-bakery-corner.jpg", "after-street-noon.jpg", "after-golden-17h.jpg", "after-plaza.jpg", "after-3bakeries.jpg", "after-aerial-hold-1.jpg"],
+      "blackFrame": ["after-night-avenue-a.jpg"],
+      "mislabeled": { "after-ui-hud.jpg": "cosmetics stack, not HUD", "after-ui-leaderboard.jpg": "cosmetics stack, boards occluded", "after-ui-manage-OPEN.jpg": "shows the city map, not the manage panel" }
+    },
+    "abPairsValid": false,
+    "abReason": "every 'ours' side shows the map panel — pairs measure occlusion, not world fidelity"
+  },
+  "manualWorldAudit": { "workspaceDescendants": 24239, "cityDescendants": 23598, "baseParts": 20234, "budget": 61152, "fps": 60, "memMb": 2396, "perfLevel": 0, "streamingEnabled": false }
+}

@@ -621,7 +621,9 @@ local COMMANDS: { CommandSpec } = {
 		name = "Map.counts",
 		summary = "Compare the live city-registry tallies with the counts the city map's header was "
 			.. "rendered from, print the header line they produce, and ask the client to print the "
-			.. "label it RENDERED (the map opens if it was closed) - one call proves staleness.",
+			.. "label it RENDERED (the map opens if it was closed) - one call proves staleness. The "
+			.. "business tally is business RECORDS (what the header shows); blocks carrying a "
+			.. "business are reported as their own labelled field.",
 		args = {},
 		aliases = {},
 		example = "Map.counts {}",
@@ -1188,8 +1190,20 @@ export type CountsLike = {
 	rivals: number,
 	forSale: number,
 	parks: number,
+	--- Blocks that carry at least one business (CityLogic.cityTallies). Kept as its own LABELLED
+	--- field: it answers "how much of the map is commercial", not "how many businesses exist".
 	businesses: number,
+	-- NOTE (ROUND-09): callers MAY also supply `businessRecords` - the business RECORD count, which is
+	-- the number the map header renders (MapViewModel.subtitle prefers records) and the one the QA
+	-- registry now reports. It is read structurally (hasCount/countField) instead of declared here,
+	-- because a declared `number?` would demand the field from every caller: CitySync's `counts` record
+	-- (CityLogic.CityTallies) has only blocks-with-businesses and must stay assignable to this type.
 }
+
+--- The optional field the counts record may otherwise carry, named so a reader finds it: business
+--- RECORDS (CityStore registry entries / CitySync's `businessSlabs` length). Absent = unknown, which
+--- is reported as unknown and never as a drift.
+QACommandSet.BUSINESS_RECORDS_FIELD = "businessRecords"
 
 export type CountsComparison = {
 	-- true when the counts the map is RENDERED from agree with the live registry on every field
@@ -1216,6 +1230,13 @@ local COUNTS_FIELDS: { string } = {
 	"businesses",
 }
 
+--- True when the caller actually SUPPLIED the field as a number. Used for the optional business-record
+--- count, where "the other side never had this number" must not be reported as a mismatch.
+local function hasCount(counts: CountsLike, field: string): boolean
+	local fields = (counts :: unknown) :: { [string]: unknown }
+	return type(fields[field]) == "number"
+end
+
 --- A non-negative whole count, healing junk (NaN, +-inf, negative, absent) to 0 so a broken payload
 --- prints a number instead of "nan".
 local function wholeCount(value: unknown): number
@@ -1231,6 +1252,17 @@ local function countField(counts: CountsLike, field: string): number
 	return wholeCount(fields[field])
 end
 
+--- The business count a HEADER shows: business records when the caller can count them (the QA
+--- registry can, straight from CityStore), else the blocks-with-businesses fallback. Mirrors
+--- MapViewModel.subtitle (`counts.businessRecords or counts.buildings`), so the QA header line and the
+--- rendered label cannot diverge by construction.
+function QACommandSet.businessCount(counts: CountsLike): number
+	if hasCount(counts, QACommandSet.BUSINESS_RECORDS_FIELD) then
+		return countField(counts, QACommandSet.BUSINESS_RECORDS_FIELD)
+	end
+	return countField(counts, "businesses")
+end
+
 --- "1 business" / "3 businesses" - the singular form MapViewModel.subtitle() also uses.
 local function counted(count: number, one: string, many: string): string
 	if count == 1 then
@@ -1240,14 +1272,27 @@ local function counted(count: number, one: string, many: string): string
 end
 
 --- The registry line: every tally, named, with the owned split spelled out ("2 yours, 1 rival").
+--- ROUND-09: the business number is RECORDS (what the header renders) and the block count is a
+--- separate labelled field, so "1 with 2 placed" can no longer happen - the round-08 wording bug.
 function QACommandSet.countsStamp(counts: CountsLike): string
 	local split = `{counted(countField(counts, "yours"), "yours", "yours")}`
 		.. `, {counted(countField(counts, "rivals"), "rival", "rivals")}`
+	local blocksWithBusiness =
+		counted(countField(counts, "businesses"), "block with a business", "blocks with a business")
+	local businessPart = blocksWithBusiness
+	if hasCount(counts, QACommandSet.BUSINESS_RECORDS_FIELD) then
+		local records = counted(
+			countField(counts, QACommandSet.BUSINESS_RECORDS_FIELD),
+			"business record",
+			"business records"
+		)
+		businessPart = `{records}, {blocksWithBusiness}`
+	end
 	return `{counted(countField(counts, "total"), "block", "blocks")}, `
 		.. `{counted(countField(counts, "owned"), "owned", "owned")} ({split}), `
 		.. `{countField(counts, "forSale")} for sale, `
 		.. `{counted(countField(counts, "parks"), "park", "park")}, `
-		.. counted(countField(counts, "businesses"), "business", "businesses")
+		.. businessPart
 end
 
 --- The city map's header line for a set of tallies, byte-for-byte what MapViewModel.subtitle()
@@ -1259,7 +1304,7 @@ function QACommandSet.headerLine(counts: CountsLike): string
 		`{countField(counts, "forSale")} for sale`,
 		`{countField(counts, "yours")} yours`,
 	}
-	local businesses = countField(counts, "businesses")
+	local businesses = QACommandSet.businessCount(counts)
 	if businesses > 0 then
 		-- A city with no business says nothing about businesses (same rule as the view model).
 		table.insert(parts, counted(businesses, "business", "businesses"))
@@ -1270,6 +1315,9 @@ end
 --- Compare the live registry tallies with the tallies a client's map header was rendered from.
 --- `synced` is nil when the client has not received a CitySync yet - which is itself a mismatch (the
 --- header can only be live if a payload reached it), so it reports match = false with no drift FIELD.
+--- ROUND-09: `businessRecords` is compared as an OPTIONAL eighth field - only when BOTH sides carry a
+--- number. CitySync's `counts` record ships blocks-with-businesses only, so comparing a record count
+--- against an absent one would invent drift; the stamps name what each side actually had instead.
 function QACommandSet.compareCounts(registry: CountsLike, synced: CountsLike?): CountsComparison
 	local drift: { string } = {}
 	if synced ~= nil then
@@ -1277,6 +1325,14 @@ function QACommandSet.compareCounts(registry: CountsLike, synced: CountsLike?): 
 			if countField(registry, field) ~= countField(synced, field) then
 				table.insert(drift, field)
 			end
+		end
+		if
+			hasCount(registry, QACommandSet.BUSINESS_RECORDS_FIELD)
+			and hasCount(synced, QACommandSet.BUSINESS_RECORDS_FIELD)
+			and countField(registry, QACommandSet.BUSINESS_RECORDS_FIELD)
+				~= countField(synced, QACommandSet.BUSINESS_RECORDS_FIELD)
+		then
+			table.insert(drift, QACommandSet.BUSINESS_RECORDS_FIELD)
 		end
 	end
 	return {

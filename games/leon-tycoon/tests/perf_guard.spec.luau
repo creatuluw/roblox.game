@@ -243,6 +243,153 @@ return function(t, m)
 		assert(PerfGuard.WORLD_PART_BUDGET > 2352 * 3, "a slab needs more than three parts")
 	end)
 
+	-- ROUND-09 REG-2: the boot audit read `workspace.StreamingTargetRadius` bare, the read threw in a
+	-- capability-limited thread and the audit callback DIED - no world/instances/streaming lines, just a
+	-- raw stack. The fix is a pure fold: a failed read becomes a default + `unknown`, never a crash.
+	t:test(
+		"round-09: a failed streaming read falls back to §13's 1000/64 and says unknown",
+		function()
+			assert(
+				PerfGuard.STREAMING_RADIUS_TARGET == 1000,
+				"§13's streaming target is ~1,000 studs"
+			)
+			assert(PerfGuard.STREAMING_MIN_RADIUS == 64, "the engine's min streaming radius is 64")
+
+			local allFailed = PerfGuard.streamingState(nil, nil, nil)
+			assert(allFailed.unknown == true, "three failed reads must report unknown")
+			assert(allFailed.radius == 1000, `fallback radius is 1000, got {allFailed.radius}`)
+			assert(allFailed.minRadius == 64, `fallback min is 64, got {allFailed.minRadius}`)
+			assert(#allFailed.failed == 3, `three property names, got {#allFailed.failed}`)
+			assert(allFailed.failed[1] == "StreamingEnabled", allFailed.failed[1])
+			assert(allFailed.failed[2] == "StreamingTargetRadius", allFailed.failed[2])
+			assert(allFailed.failed[3] == "StreamingMinRadius", allFailed.failed[3])
+
+			-- The REAL live-place state the orchestrator set: streaming on, target 1000, min 64.
+			local live = PerfGuard.streamingState(true, 1000, 64)
+			assert(live.unknown == false, "a complete read is not unknown")
+			assert(#live.failed == 0, "no failed properties")
+			assert(
+				live.enabled == true and live.radius == 1000 and live.minRadius == 64,
+				"reads kept"
+			)
+
+			-- A radius that is not a real radius is a failed read, not a measurement of zero.
+			local nanRadius = PerfGuard.streamingState(true, 0 / 0, 64)
+			assert(nanRadius.unknown == true, "NaN radius = unknown")
+			assert(nanRadius.radius == 1000, "NaN falls back to the target")
+			assert(
+				#nanRadius.failed == 1 and nanRadius.failed[1] == "StreamingTargetRadius",
+				"names it"
+			)
+			local zeroRadius = PerfGuard.streamingState(true, 0, 64)
+			assert(zeroRadius.radius == 1000, "0 falls back to the target")
+		end
+	)
+
+	t:test(
+		"round-09: the unknown streaming line keeps the audit readable, not the verdict",
+		function()
+			local state = PerfGuard.streamingState(nil, nil, nil)
+			local line = PerfGuard.streamingUnknownLine(state)
+			assert(
+				line
+					== "[perf] streaming=unknown (property read failed: StreamingEnabled, "
+						.. "StreamingTargetRadius, StreamingMinRadius) radius=1000 min=64 target=1000 "
+						.. "verdict=unknown",
+				line
+			)
+			assert(string.find(line, "streaming=on", 1, true) == nil, "no fabricated 'on'")
+			assert(string.find(line, "streaming=off", 1, true) == nil, "no fabricated 'off'")
+
+			local radiusOnly =
+				PerfGuard.streamingUnknownLine(PerfGuard.streamingState(true, nil, 64))
+			assert(
+				string.find(radiusOnly, "property read failed: StreamingTargetRadius)", 1, true)
+					~= nil,
+				radiusOnly
+			)
+			assert(string.find(radiusOnly, "min=64", 1, true) ~= nil, radiusOnly)
+		end
+	)
+
+	t:test("round-09: auditReport prints every line even when the streaming read failed", function()
+		local world = {
+			parts = 12096,
+			instances = 41022,
+			over = false,
+			classes = { Part = 12096, Script = 40 },
+		}
+		-- Legacy shape (no budget injected): the world line still comes out, and the radius line is
+		-- the `unknown` one instead of a number nobody measured.
+		local unknownReport =
+			PerfGuard.auditReport(world, nil, PerfGuard.streamingState(nil, nil, nil), 412)
+		assert(#unknownReport.lines == 2, `two legacy lines, got {#unknownReport.lines}`)
+		assert(
+			unknownReport.lines[1] == PerfGuard.worldLine(12096, 41022, PerfGuard.WORLD_PART_BUDGET),
+			unknownReport.lines[1]
+		)
+		assert(
+			string.find(unknownReport.lines[2], "[perf] streaming=unknown", 1, true) == 1,
+			`the failure is printed: {unknownReport.lines[2]}`
+		)
+
+		-- A known state keeps the legacy wording byte-for-byte.
+		local knownReport =
+			PerfGuard.auditReport(world, nil, PerfGuard.streamingState(true, 1024, 64), 412)
+		assert(
+			knownReport.lines[2] == "[perf] streaming on (target radius 1024 studs)",
+			knownReport.lines[2]
+		)
+
+		-- With a budget injected, the §13 lines print in order; a failed read replaces ONLY the
+		-- streaming line, and the budget's own streamingLine is never called to invent a verdict.
+		local streamingCalls = 0
+		local stubBudget = {
+			WORLD_PARTS = 61152,
+			INSTANCE_MULTIPLIER = 3,
+			TOP_CLASSES = 8,
+			auditLine = function(parts: number, instances: number, budget: number?)
+				return {
+					parts = parts,
+					instances = instances,
+					budget = if budget ~= nil then budget else 61152,
+					limit = 183456,
+					surplus = 0,
+					overParts = false,
+					overInstances = false,
+					pass = true,
+					line = `[perf] instances={instances} parts={parts} budget=61152 verdict=ok`,
+				}
+			end,
+			topLine = function(): string
+				return "[perf] top classes: Part=12096 Script=40"
+			end,
+			bucketLine = function(): string
+				return "[perf] instances by kind: part=12096 (100%) ui=0 (0%) logic=40 (0%) other=0 (0%)"
+			end,
+			streamingLine = function(enabled: boolean, radius: number): string
+				streamingCalls += 1
+				return `[perf] streaming={if enabled then "on" else "off"} radius={radius}`
+			end,
+			targetsLine = function(memMb: number): string
+				return `[perf] targets mem={memMb}`
+			end,
+		}
+		local budgetUnknown =
+			PerfGuard.auditReport(world, stubBudget, PerfGuard.streamingState(nil, nil, nil), 412)
+		assert(#budgetUnknown.lines == 5, `five §13 lines, got {#budgetUnknown.lines}`)
+		assert(streamingCalls == 0, "the budget's streaming line is not called for an unknown read")
+		assert(
+			string.find(budgetUnknown.lines[4], "[perf] streaming=unknown", 1, true) == 1,
+			budgetUnknown.lines[4]
+		)
+
+		local budgetKnown =
+			PerfGuard.auditReport(world, stubBudget, PerfGuard.streamingState(true, 1024, 64), 412)
+		assert(streamingCalls == 1, "a known read goes through the budget's own line")
+		assert(budgetKnown.lines[4] == "[perf] streaming=on radius=1024", budgetKnown.lines[4])
+	end)
+
 	t:test("state() is readable before start(): an idle snapshot, never an error", function()
 		-- The critic reads `require(...).state()` from the command bar; before the guard boots (or in a
 		-- place where it was disabled) that must answer with zeros, not throw.

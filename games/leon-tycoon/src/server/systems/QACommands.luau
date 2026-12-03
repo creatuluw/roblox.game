@@ -1447,7 +1447,22 @@ end
 
 --- The registry's tallies counted NOW from CityStore, through the same pure function CitySystem ships in
 --- CitySync - which is what makes the two numbers comparable at all.
-local function registryTallies(player: Player): CityLogic.CityTallies
+--- ROUND-09: plus `businessRecords`, the count of business RECORDS in the CityStore registry. The
+--- round-08 QA surface shipped only CityLogic's `businesses` (blocks carrying a business), so with two
+--- businesses in one block it printed "1 business" while the player-facing header (which counts records)
+--- printed "2 businesses" - a tooling gap, not a rendering bug. `businesses` stays as its own field.
+type RegistryTallies = {
+	total: number,
+	owned: number,
+	yours: number,
+	rivals: number,
+	forSale: number,
+	parks: number,
+	businesses: number,
+	businessRecords: number,
+}
+
+local function registryTallies(player: Player): RegistryTallies
 	local owners: { [string]: number } = {}
 	for _, slabId in CityStore.slabIds() do
 		local owner = CityStore.ownerOf(slabId)
@@ -1459,7 +1474,20 @@ local function registryTallies(player: Player): CityLogic.CityTallies
 	for _, entry in CityStore.allBusinesses() do
 		table.insert(businessSlabs, entry.slabId)
 	end
-	return CityLogic.cityTallies(CityLogic.blockOwners(owners), player.UserId, businessSlabs)
+	local tallies =
+		CityLogic.cityTallies(CityLogic.blockOwners(owners), player.UserId, businessSlabs)
+	return {
+		total = tallies.total,
+		owned = tallies.owned,
+		yours = tallies.yours,
+		rivals = tallies.rivals,
+		forSale = tallies.forSale,
+		parks = tallies.parks,
+		businesses = tallies.businesses,
+		-- One entry per registry record (CityStore.allBusinesses), which is exactly what CitySync ships
+		-- as `businessSlabs` and what MapViewModel.subtitle counts on the client.
+		businessRecords = #businessSlabs,
+	}
 end
 
 --- The tallies this player's map header was last rendered from (CitySystem owns the record).
@@ -1487,6 +1515,12 @@ local function mapCounts(player: Player, _parsed: ParsedArgs): Response
 	print(`[QA] Map.counts registry - {report.registry}`)
 	print(`[QA] Map.counts header - "{report.header}"`)
 	print(`[QA] Map.counts synced - {report.synced} (match={tostring(report.match)})`)
+	-- The record count is the only business number the header renders, so it gets its own quotable
+	-- line: a critic can compare it with the `businessSlabs` count in the last CitySync.
+	print(
+		`[QA] Map.counts business records - {registry.businessRecords} record(s) over `
+			.. `{registry.businesses} block(s) with a business`
+	)
 	if not report.match then
 		local why = if #report.drift > 0
 			then table.concat(report.drift, ", ")
