@@ -348,6 +348,15 @@ local inputMap = InputMap.build({
 			close = cityMapApi.close,
 			container = cityMapApi.frame,
 		},
+		{
+			-- The Cosmetics screen is built+owned by SettingsPanel; registering it here makes
+			-- the one-Back gesture close it too (round-08 critic: QA-opened cosmetics could
+			-- not be Esc-closed).
+			id = "cosmetics",
+			isOpen = settingsPanel.cosmetics.isOpen,
+			close = settingsPanel.cosmetics.close,
+			container = settingsPanel.cosmetics.frame,
+		},
 	},
 })
 
@@ -557,7 +566,10 @@ local function onQACommand(action: unknown, args: unknown): ()
 			street = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
 			plaza = { pos = Vector3.new(280, 10, 246), look = Vector3.new(280, 6, 208) },
 			golden = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
-			night = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
+			-- night-street beat uses the avenue camera (the LIT street): same framing, 22:00.
+			-- night = the night-street BEAT camera (the lit avenue — same framing the pose beats
+			-- reserve actors for), evaluated at 22:00.
+			night = { pos = Vector3.new(352, 13, 140), look = Vector3.new(300, 8, 208) },
 		}
 		local pose = payloadString(body, "pose")
 		local poseData = pose and poseNames[pose]
