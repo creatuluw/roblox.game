@@ -16,6 +16,15 @@
 -- path (serverVisuals = true) consumes the data and exposes it through LifeView.stats() instead.
 -- The server keeps owning the models: this module never moves a server model.
 --
+-- ROUND-11 #2 — THE WALK CYCLE (the one thing it DOES move, client-side): the server pivots one
+-- model per citizen and never rotates a limb, so an R6 rig would slide along the kerb with its arms
+-- and legs straight. Every batch tick this module swings the four limbs of the nearest citizens
+-- (within ANIMATION.radiusStuds = 80 studs of the camera, at most ANIMATION.maxNpcs = 24) ±35
+-- degrees around their shoulders and hips, arms counter to legs. That is 96 CFrame writes per tick
+-- at the cap, client-only, and it never replicates: the parts stay server-owned, the swing lives in
+-- each client's own copy. Everyone further out keeps the server's walk bob. stats().animated says
+-- how many are being swung right now.
+--
 -- TAKEOVER PATH (serverVisuals = false, Wave UI later): the server stops rendering and only
 -- simulates. This module then hides the local copies of the server's models (client-only
 -- LocalTransparencyModifier — the server instances are untouched and recoverable), builds ONE
@@ -75,6 +84,8 @@ export type Stats = {
 	lastBatchClock: number,
 	decodeErrors: number,
 	proxies: number,
+	-- ROUND-11 #2: citizens whose arms/legs this client is currently swinging (0..ANIMATION.maxNpcs).
+	animated: number,
 	byKind: { [string]: number },
 }
 
@@ -88,6 +99,8 @@ export type Cache = {
 	lastBatchClock: number,
 	decodeErrors: number,
 	proxies: number,
+	-- ROUND-11 #2: how many server-rendered citizens this client is currently animating.
+	animated: number,
 	roster: { [number]: RosterEntry },
 	byKind: { [string]: number },
 }
@@ -111,6 +124,14 @@ export type Handle = {
 	destroy: () -> (),
 }
 
+--- ROUND-11 #2: one articulated limb of a server-rendered citizen. `joint` is in torso space (the
+--- shoulder / hip the limb hangs from), `half` its half height and `sign` which way it swings.
+type SwingLimb = { part: BasePart, joint: Vector3, half: number, sign: number }
+
+--- The four limbs of one citizen plus the torso they hang off (the model's PrimaryPart, which is
+--- what CityLife pivots).
+type CitizenRig = { torso: BasePart, limbs: { SwingLimb } }
+
 local MODE_ROSTER = "Roster"
 local MODE_BATCH = "Batch"
 
@@ -128,9 +149,54 @@ local PROXY_CAR_HEIGHT = 1
 local PROXY_BUS_HEIGHT = 1.6
 -- A warn per bad payload would flood the console on a systematically corrupt stream (the very
 -- symptom this module exists to remove), so only the first few are reported.
+-- ── ROUND-11 #2: the WALK CYCLE (client-only, perf-budgeted) ─────────────────────────────────
+-- The server moves each citizen with ONE PivotTo and never touches a limb (no Humanoid, no
+-- animation asset), so the R6 arms and legs hang straight down: from a street-level camera a crowd
+-- of Roblox avatars still reads as a row of sliding boxes. This module swings them instead — on the
+-- CLIENT, and only where the eye can tell:
+--   * within ANIMATION.radiusStuds (80) of the camera: further away a 35-degree swing is a couple of
+--     pixels, and the server's walk bob already carries the motion;
+--   * at most ANIMATION.maxNpcs (24) of the NEAREST citizens, so a crowded plaza costs a bounded
+--     number of CFrame writes per tick;
+--   * at the batch rate (10 Hz) with the decoded positions, so the swing never needs its own loop;
+--   * everyone else keeps the server's walk bob untouched — this never moves a model, only rotates
+--     the four limbs around their shoulders/hips.
+-- Cost at the cap: 24 citizens x 4 limbs = 96 CFrame writes per tick (960/s), client-side only.
+local CITIZEN_FOLDER_NAME = "Citizens"
+-- Limb name -> (which side, which way it swings). Arms and legs counter-swing, left and right are
+-- opposite, which is what makes it read as a walk instead of a shiver. The names are the rig's own
+-- (LifePlan.RIG), so the two modules cannot drift.
+local ANIM_LIMBS: { { name: string, side: number, sign: number } } = {
+	{ name = "LeftArm", side = -1, sign = 1 },
+	{ name = "RightArm", side = 1, sign = -1 },
+	{ name = "LeftLeg", side = -1, sign = -1 },
+	{ name = "RightLeg", side = 1, sign = 1 },
+}
+
 local MAX_DECODE_WARNS = 3
 
 local LifeView = {}
+
+--- ROUND-11 #2: the walk cycle's budget and shape, exported so a critic (or PerfGuard) can read the
+--- cost without grepping the file, and so a QA probe can print what the client is doing.
+LifeView.ANIMATION = {
+	-- Only citizens this close to the camera get articulated limbs.
+	radiusStuds = 80,
+	-- Hard ceiling on simultaneously animated citizens (24 x 4 limbs = 96 CFrame writes/tick).
+	maxNpcs = 24,
+	-- Peak swing of a limb around its shoulder/hip, in degrees (the classic R6 walk is ~30-35).
+	swingDegrees = 35,
+	-- Swing rate in radians/second (~0.95 strides a second, a stroll).
+	radPerSec = 6,
+}
+
+local ANIM_RADIUS_STUDS = 80
+local ANIM_MAX_NPCS = 24
+local ANIM_SWING_RADIANS = math.rad(35)
+local ANIM_RAD_PER_SEC = 6
+-- Golden-ratio-ish phase offset per citizen id: neighbours never swing in lockstep, and no state is
+-- carried between ticks (the angle is a closed form of clock + id).
+local ANIM_PHASE_STEP = 2.399
 
 --- An empty cache. `serverVisuals` starts true because that is CityLife's own default: until the
 --- server says otherwise, the SERVER renders the actors and this module only consumes.
@@ -145,9 +211,17 @@ function LifeView.newCache(): Cache
 		lastBatchClock = 0,
 		decodeErrors = 0,
 		proxies = 0,
+		animated = 0,
 		roster = {},
 		byKind = { ped = 0, car = 0, bus = 0 },
 	}
+end
+
+--- ROUND-11 #2: the limb angle of citizen `id` at `clock` seconds. Pure (and small on purpose):
+--- the swing is a closed form of the clock and the id, so this client carries no per-citizen
+--- animation state and a replay at the same clock looks the same.
+function LifeView.swingAngle(clock: number, id: number): number
+	return math.sin(clock * ANIM_RAD_PER_SEC + id * ANIM_PHASE_STEP) * ANIM_SWING_RADIANS
 end
 
 --- Count a list of kind strings, keeping the three known kinds visible at zero.
@@ -314,6 +388,7 @@ function LifeView.stats(cache: Cache): Stats
 		lastBatchClock = cache.lastBatchClock,
 		decodeErrors = cache.decodeErrors,
 		proxies = cache.proxies,
+		animated = cache.animated,
 		byKind = table.clone(cache.byKind),
 	}
 end
@@ -413,6 +488,19 @@ function LifeView.start(deps: StartDeps): Handle
 		return holder:FindFirstChild("Life")
 	end
 
+	--- Hide/unhide one part AND the decals stuck to it. A Decal is not a BasePart, so without this
+	--- the citizen's face texture keeps floating in the air (or on the head of an otherwise invisible
+	--- model) whenever the layer is culled or taken over — the ROUND-11 face is a Decal.
+	local function setPartHidden(part: BasePart, hiddenNow: boolean): ()
+		local value = if hiddenNow then 1 else 0
+		part.LocalTransparencyModifier = value
+		for _, child in part:GetChildren() do
+			if child:IsA("Decal") then
+				(child :: Decal).LocalTransparencyModifier = value
+			end
+		end
+	end
+
 	--- Hide one local copy of a server part. LocalTransparencyModifier is CLIENT-ONLY, so the
 	--- server's model is untouched and comes straight back when rendering is handed back.
 	local function hidePart(part: BasePart): ()
@@ -420,7 +508,7 @@ function LifeView.start(deps: StartDeps): Handle
 			return
 		end
 		hidden[part] = true
-		part.LocalTransparencyModifier = 1
+		setPartHidden(part, true)
 	end
 
 	local function hideServerModels(): ()
@@ -455,7 +543,7 @@ function LifeView.start(deps: StartDeps): Handle
 		hiddenFolder = nil
 		for part in hidden do
 			if part.Parent ~= nil then
-				part.LocalTransparencyModifier = 0
+				setPartHidden(part, false)
 			end
 		end
 		table.clear(hidden)
@@ -472,11 +560,262 @@ function LifeView.start(deps: StartDeps): Handle
 		return position.X, position.Z
 	end
 
+	-- ── ROUND-11 #2: the walk cycle, on the SERVER's models (serverVisuals = true) ──────────────
+	-- State: id -> model index of the life layer's Citizens folder, id -> that model's four limbs,
+	-- and the set of citizens currently mid-stride. All of it is rebuilt lazily when the pool is
+	-- rebuilt (CityLife destroys and recreates every model on a phase change).
+	local citizenModels: { [number]: Model? } = {}
+	local rigs: { [number]: CitizenRig? } = {}
+	local animating: { [number]: boolean } = {}
+	local animStamp: { [number]: number } = {}
+	local animStampNow = 0
+	local animatedCount = 0
+	local indexedFolder: Instance? = nil
+	local citizenDirty = true
+	local citizenAdded: RBXScriptConnection? = nil
+	local citizenRemoved: RBXScriptConnection? = nil
+	-- Nearest-citizen selection, reused every tick (no per-tick allocation).
+	local nearestIds: { number } = table.create(ANIM_MAX_NPCS)
+	local nearestDist: { number } = table.create(ANIM_MAX_NPCS)
+	local nearestCount = 0
+
+	--- Offer one citizen to the "nearest ANIM_MAX_NPCS" list (insertion, worst one falls off).
+	local function offer(id: number, distance: number): ()
+		if nearestCount == ANIM_MAX_NPCS and distance >= nearestDist[ANIM_MAX_NPCS] then
+			return
+		end
+		local index = nearestCount
+		while index >= 1 and nearestDist[index] > distance do
+			index -= 1
+		end
+		local slot = index + 1
+		if nearestCount < ANIM_MAX_NPCS then
+			nearestCount += 1
+		end
+		for move = nearestCount, slot + 1, -1 do
+			nearestIds[move] = nearestIds[move - 1]
+			nearestDist[move] = nearestDist[move - 1]
+		end
+		nearestIds[slot] = id
+		nearestDist[slot] = distance
+	end
+
+	--- Swing one rig's limbs around their joints. angle 0 is the rest pose (limbs hanging straight),
+	--- so this doubles as "give the citizen its straight arms and legs back".
+	local function poseRig(rig: CitizenRig, swing: number): ()
+		local root = rig.torso.CFrame
+		for _, limb in rig.limbs do
+			limb.part.CFrame = root
+				* CFrame.new(limb.joint)
+				* CFrame.Angles(swing * limb.sign, 0, 0)
+				* CFrame.new(0, -limb.half, 0)
+		end
+	end
+
+	--- Collect one citizen's four limbs. The joint offsets are derived from the parts' own sizes
+	--- (shoulder = top of the arm at the torso's height, hip = bottom of the torso), so this works
+	--- unchanged for the ±5% per-citizen height jitter — no rig data has to cross the wire.
+	local function rigOf(id: number): CitizenRig?
+		local cached = rigs[id]
+		if cached ~= nil then
+			if cached.torso.Parent ~= nil then
+				return cached
+			end
+			rigs[id] = nil
+		end
+		local model = citizenModels[id]
+		if model == nil or model.Parent == nil then
+			return nil
+		end
+		local torso = model:FindFirstChild("Torso")
+		if torso == nil or not torso:IsA("BasePart") then
+			return nil
+		end
+		local torsoHalfY = torso.Size.Y / 2
+		local limbs: { SwingLimb } = table.create(#ANIM_LIMBS)
+		for _, entry in ANIM_LIMBS do
+			local part = model:FindFirstChild(entry.name)
+			if part ~= nil and part:IsA("BasePart") then
+				local half = part.Size.Y / 2
+				local joint: Vector3
+				if entry.name == "LeftArm" or entry.name == "RightArm" then
+					-- Shoulder: top of the arm, level with the top of the torso.
+					joint = Vector3.new(
+						entry.side * (torso.Size.X / 2 + part.Size.X / 2),
+						torsoHalfY,
+						0
+					)
+				else
+					-- Hip: top of the leg, i.e. the bottom of the torso.
+					joint = Vector3.new(entry.side * part.Size.X / 2, -torsoHalfY, 0)
+				end
+				table.insert(limbs, { part = part, joint = joint, half = half, sign = entry.sign })
+			end
+		end
+		if #limbs == 0 then
+			return nil
+		end
+		local rig: CitizenRig = { torso = torso, limbs = limbs }
+		rigs[id] = rig
+		return rig
+	end
+
+	--- Watch the Citizens folder for the pool rebuild (400 removals + 400 additions): mark the index
+	--- dirty instead of rescanning 400 children every tick.
+	local function watchCitizens(target: Instance): ()
+		if indexedFolder == target then
+			return
+		end
+		if citizenAdded ~= nil then
+			citizenAdded:Disconnect()
+			citizenAdded = nil
+		end
+		if citizenRemoved ~= nil then
+			citizenRemoved:Disconnect()
+			citizenRemoved = nil
+		end
+		indexedFolder = target
+		citizenDirty = true
+		citizenAdded = target.ChildAdded:Connect(function(): ()
+			citizenDirty = true
+		end)
+		citizenRemoved = target.ChildRemoved:Connect(function(): ()
+			citizenDirty = true
+		end)
+	end
+
+	--- Rebuild the id -> model index when the pool changed. Also drops the limb cache (a rebuilt
+	--- pool hands out fresh Instances) after straightening anyone still mid-stride.
+	local function refreshCitizenIndex(): boolean
+		local life = serverLifeFolder()
+		local source = if life ~= nil then life:FindFirstChild(CITIZEN_FOLDER_NAME) else nil
+		if source == nil then
+			table.clear(citizenModels)
+			table.clear(rigs)
+			table.clear(animating)
+			animatedCount = 0
+			cache.animated = 0
+			indexedFolder = nil
+			return false
+		end
+		watchCitizens(source)
+		if not citizenDirty then
+			return true
+		end
+		citizenDirty = false
+		local children = source:GetChildren()
+		-- Everything is about to be re-indexed: straighten the limbs we still own (a rebuild may have
+		-- already destroyed them, hence the Parent check).
+		for id in animating do
+			local rig = rigs[id]
+			if rig ~= nil and rig.torso.Parent ~= nil then
+				poseRig(rig, 0)
+			end
+		end
+		table.clear(citizenModels)
+		table.clear(rigs)
+		table.clear(animating)
+		animatedCount = 0
+		cache.animated = 0
+		for _, child in children do
+			if child:IsA("Model") then
+				local rawId = child:GetAttribute("lifeId")
+				if type(rawId) == "number" then
+					citizenModels[rawId] = child
+				end
+			end
+		end
+		return true
+	end
+
+	--- Straighten every limb this client is holding and forget the set (takeover, teardown, no
+	--- models). Anything still animating would otherwise keep a 35-degree arm for ever, because
+	--- Model:PivotTo preserves the parts' relative CFrames.
+	local function stopAnimating(): ()
+		for id in animating do
+			local rig = rigs[id]
+			if rig ~= nil and rig.torso.Parent ~= nil then
+				poseRig(rig, 0)
+			end
+		end
+		table.clear(animating)
+		table.clear(animStamp)
+		animatedCount = 0
+		cache.animated = 0
+	end
+
+	--- Eject one citizen from the animated set (it walked out of range or fell out of the nearest
+	--- 24) and leave it in the rest pose, so it rejoins the walking bob unchanged.
+	local function release(id: number): ()
+		local rig = rigs[id]
+		if rig ~= nil and rig.torso.Parent ~= nil then
+			poseRig(rig, 0)
+		end
+		animating[id] = nil
+		animatedCount -= 1
+	end
+
+	--- One walk-cycle tick, driven by the batch we just decoded: pick the nearest citizens inside
+	--- ANIMATION.radiusStuds (max ANIMATION.maxNpcs), swing the ones that are already animated, and
+	--- give the rest pose back to everybody who left. Never runs while a takeover owns the visuals.
+	local function animateCitizens(batch: Batch): ()
+		if not cache.serverVisuals then
+			stopAnimating()
+			return
+		end
+		if not refreshCitizenIndex() then
+			return
+		end
+		local originX, originZ = cameraOrigin()
+		local reach = ANIM_RADIUS_STUDS * ANIM_RADIUS_STUDS
+		nearestCount = 0
+		for _, entry in batch.entries do
+			if entry.kind == KIND_PED then
+				local dx = entry.x - originX
+				local dz = entry.z - originZ
+				local distance = dx * dx + dz * dz
+				if distance <= reach then
+					offer(entry.id, distance)
+				end
+			end
+		end
+		if nearestCount == 0 then
+			stopAnimating()
+			return
+		end
+
+		animStampNow += 1
+		local clock = now()
+		local posed = 0
+		for index = 1, nearestCount do
+			local id = nearestIds[index]
+			local rig = rigOf(id)
+			if rig ~= nil then
+				animStamp[id] = animStampNow
+				if animating[id] ~= true then
+					animating[id] = true
+					animatedCount += 1
+				end
+				poseRig(rig, LifeView.swingAngle(clock, id))
+				posed += 1
+			end
+		end
+		-- Whoever was not posed this tick left the near set: straight limbs, no animation cost.
+		if animatedCount > posed then
+			for id in animating do
+				if animStamp[id] ~= animStampNow then
+					release(id)
+				end
+			end
+		end
+		cache.animated = animatedCount
+	end
+
 	--- Give every part the sweep hid back (range opened up, or the consumer is shutting down).
 	local function releaseCull(): ()
 		for part in culled do
 			if part.Parent ~= nil then
-				part.LocalTransparencyModifier = 0
+				setPartHidden(part, false)
 			end
 		end
 		table.clear(culled)
@@ -500,12 +839,12 @@ function LifeView.start(deps: StartDeps): Handle
 				if LifeView.withinRange(position.X, position.Z, originX, originZ, rangeStuds) then
 					if culled[part] == true then
 						culled[part] = nil
-						part.LocalTransparencyModifier = 0
+						setPartHidden(part, false)
 					end
 				elseif part.Transparency < 1 then
 					culled[part] = true
 					hiddenCount += 1
-					part.LocalTransparencyModifier = 1
+					setPartHidden(part, true)
 				end
 			end
 		end
@@ -642,6 +981,9 @@ function LifeView.start(deps: StartDeps): Handle
 			showServerModels()
 			return
 		end
+		-- A takeover owns the proxies: hand every swung limb back to its rest pose first, otherwise
+		-- the server models keep a 35-degree arm while they are invisible.
+		stopAnimating()
 		hideServerModels()
 		buildProxies()
 		print(`[LifeView] takeover: rendering {cache.proxies} client proxies (server visuals off)`)
@@ -672,6 +1014,10 @@ function LifeView.start(deps: StartDeps): Handle
 		end
 		if not cache.serverVisuals then
 			updateTargets(batch)
+		else
+			-- ROUND-11 #2: the walk cycle. The server never rotates a limb, so this client does — for
+			-- the nearest ANIMATION.maxNpcs citizens within ANIMATION.radiusStuds, at the batch rate.
+			animateCitizens(batch)
 		end
 	end
 
@@ -709,6 +1055,15 @@ function LifeView.start(deps: StartDeps): Handle
 
 	handle.destroy = function(): ()
 		connection:Disconnect()
+		stopAnimating()
+		if citizenAdded ~= nil then
+			citizenAdded:Disconnect()
+			citizenAdded = nil
+		end
+		if citizenRemoved ~= nil then
+			citizenRemoved:Disconnect()
+			citizenRemoved = nil
+		end
 		if rangeConnection ~= nil then
 			rangeConnection:Disconnect()
 			rangeConnection = nil

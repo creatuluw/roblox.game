@@ -74,7 +74,9 @@
 --
 -- Part budget (what CityLife actually creates):
 --   * sidewalks    32 static ledges
---   * citizens     <= 400 x 5 parts (torso, head, hair, two legs)
+--   * citizens     <= 400 x 7 parts (R6 rig: torso, head + face decal, 2 arms, 2 legs, hair)
+--                  = 2,800 parts at the cap (ROUND-11 #2; the box rig before it was 5 x 400 =
+--                  2,000). CityLife.stats().citizenParts is the live count.
 --   * cars         <= 120 x 6 parts (body, cabin, 4 wheel stubs)
 --   * buses         <= 6 x 9 parts (long body, cabin, 6 wheels, roof sign, interior strip)
 --
@@ -518,9 +520,11 @@ local POSE_STEP_STUDS = 0.5
 -- recorded judged cameras (14 / 11 / 11 studs), which makes the occlusion test slightly
 -- pessimistic — a low camera is hidden by more, and under-promising is the safe direction.
 local POSE_EYE_STUDS = 12
--- Height an actor's body occupies for that test: the citizen's torso centre (CityLife PED_PIVOT_Y
--- territory, rounded). Only the height of the sight line at the occluder matters, so a rough 2.5
--- studs is exact enough.
+-- Height an actor's body occupies for that test: the citizen's torso centre. ROUND-11 #2 made the
+-- rig an R6 avatar (torso centre 3 studs up, 5 studs tall), so 2.5 is now the CONSERVATIVE low
+-- end of the body rather than its exact centre: a lower sight line is blocked by more, and
+-- under-promising is the safe direction for a density report. Only the height of the sight line at
+-- the occluder matters, so a rough number is exact enough.
 local POSE_ACTOR_STUDS = 2.5
 -- Street-level visibility profile. A ground-plane frustum that widens with distance counts the
 -- parallel street one block over and the far side of every block — actors behind the front
@@ -551,20 +555,81 @@ local PALETTE: { Rgb } = {
 	{ r = 233, g = 226, b = 227 }, -- off-white shirt
 }
 
+-- ── ROUND-11 #2: the citizens' LOOK (Roblox-classic R6 avatars, not boxes) ─────────────────
+-- User requirement: "NPCs look like characters playable in Roblox — R6-style, not boxes". The
+-- appearance tables live here, next to the cosmetic vehicle palette, because the look is cosmetic
+-- state: a pure hash of the citizen id (LifePlan.appearance) is something a spec can pin, while
+-- colours picked inside the engine are something nobody can test. The rig contract (RIG) and the
+-- part list builder (rigParts) sit at the bottom of this file for the same reason.
+--
+--   SKIN_TONES    6, fair -> deep
+--   SHIRT_COLORS 12 (the §7 accents plus muted candy tones, so a crowd reads as a crowd)
+--   PANTS_COLORS  8 muted trousers
+--   HAIR_COLORS   6 natural hair tones (black -> blond), used by short/long hair
+--   CAP_COLORS    6 bright §7 tones, used by the cap style
+--   HAIR_STYLES   4 (none / cap / short / long)
 local SKIN_TONES: { Rgb } = {
+	{ r = 243, g = 205, b = 176 }, -- #F3CDB0
 	{ r = 224, g = 176, b = 141 }, -- #E0B08D
-	{ r = 196, g = 142, b = 105 },
-	{ r = 143, g = 96, b = 68 },
-	{ r = 107, g = 71, b = 51 },
+	{ r = 196, g = 142, b = 105 }, -- #C48E69
+	{ r = 163, g = 113, b = 82 }, -- #A37152
+	{ r = 143, g = 96, b = 68 }, -- #8F6044
+	{ r = 107, g = 71, b = 51 }, -- #6B4733
+}
+
+-- 12 shirt colours: the eight cosmetic accents plus sky / blush / mint / periwinkle. Candy enough
+-- to spot one walker in a crowd, muted enough that 200 of them do not turn the street into a
+-- primary-colour mess (the §7 art direction: brick red / cream / teal / brass are the anchors).
+local SHIRT_COLORS: { Rgb } = {
+	{ r = 181, g = 72, b = 47 }, -- brick #B5482F
+	{ r = 242, g = 232, b = 213 }, -- cream #F2E8D5
+	{ r = 46, g = 139, b = 139 }, -- canal teal #2E8B8B
+	{ r = 217, g = 164, b = 65 }, -- brass #D9A441
+	{ r = 74, g = 85, b = 104 }, -- slate #4A5568
+	{ r = 90, g = 143, b = 76 }, -- park green #5A8F4C
+	{ r = 139, g = 75, b = 139 }, -- plum #8B4B8B
+	{ r = 196, g = 106, b = 47 }, -- rust #C46A2F
+	{ r = 127, g = 179, b = 213 }, -- sky
+	{ r = 224, g = 138, b = 138 }, -- blush
+	{ r = 156, g = 207, b = 168 }, -- mint
+	{ r = 108, g = 123, b = 166 }, -- periwinkle
+}
+
+-- 8 trouser colours: everything a leg can be without reading as street asphalt (the kerb the
+-- crowd walks on) or as a shirt.
+local PANTS_COLORS: { Rgb } = {
+	{ r = 58, g = 63, b = 70 }, -- asphalt #3A3F46
+	{ r = 74, g = 85, b = 104 }, -- slate #4A5568
+	{ r = 46, g = 62, b = 92 }, -- navy
+	{ r = 86, g = 72, b = 58 }, -- brown
+	{ r = 60, g = 66, b = 54 }, -- olive
+	{ r = 108, g = 96, b = 84 }, -- khaki
+	{ r = 140, g = 132, b = 120 }, -- sand
+	{ r = 52, g = 52, b = 58 }, -- charcoal
 }
 
 local HAIR_COLORS: { Rgb } = {
+	{ r = 24, g = 18, b = 14 }, -- black
 	{ r = 46, g = 32, b = 24 }, -- dark brown
 	{ r = 96, g = 60, b = 34 }, -- chestnut
 	{ r = 208, g = 183, b = 120 }, -- blond
-	{ r = 90, g = 90, b = 92 }, -- grey
 	{ r = 122, g = 46, b = 32 }, -- auburn
+	{ r = 90, g = 90, b = 92 }, -- grey
 }
+
+-- Cap colours: the §7 accents, bright enough that a cap reads as clothing and not as hair.
+local CAP_COLORS: { Rgb } = {
+	{ r = 181, g = 72, b = 47 }, -- brick
+	{ r = 46, g = 139, b = 139 }, -- canal teal
+	{ r = 217, g = 164, b = 65 }, -- brass
+	{ r = 90, g = 143, b = 76 }, -- park green
+	{ r = 139, g = 75, b = 139 }, -- plum
+	{ r = 242, g = 232, b = 213 }, -- cream
+}
+
+local HAIR_STYLES: { string } = { "none", "cap", "short", "long" }
+-- Weight per style, out of 10: 10% bald, 20% caps, 40% short hair, 30% long hair.
+local HAIR_STYLE_WEIGHTS: { number } = { 1, 2, 4, 3 }
 
 --- Seed for the only randomness in the plan. Fixed on purpose: the city has to look the same on
 --- every server and in every replay.
@@ -618,7 +683,12 @@ LifePlan.ROUTE_KINDS = {
 
 LifePlan.PALETTE = PALETTE
 LifePlan.SKIN_TONES = SKIN_TONES
+LifePlan.SHIRT_COLORS = SHIRT_COLORS
+LifePlan.PANTS_COLORS = PANTS_COLORS
 LifePlan.HAIR_COLORS = HAIR_COLORS
+LifePlan.CAP_COLORS = CAP_COLORS
+LifePlan.HAIR_STYLES = HAIR_STYLES
+LifePlan.HAIR_STYLE_WEIGHTS = HAIR_STYLE_WEIGHTS
 
 LifePlan.BATCH = {
 	magic = BATCH_MAGIC,
@@ -2782,6 +2852,255 @@ function LifePlan.unpackBatch(payload: string | buffer): Batch
 end
 
 --- 1-based palette index for a tint seed (shirt colour, car paint).
+-- ── Car variety (round-11): the Monopoly Tycoon remake roster ────────────────────────────
+-- Seven DISTINCT silhouettes (compact / sedan / sports / van / pickup / wagon / unionjack
+-- novelty) built from per-type part recipes; candy-paint palette; teal glass; dark tires.
+-- Parts are data (name, size, offset relative to the car pivot, role, shape) and the engine
+-- loop in CityLife instantiates them — no behavior, fully spec-able.
+
+export type CarPartSpec = {
+	name: string,
+	size: { x: number, y: number, z: number },
+	offset: { x: number, y: number, z: number },
+	role: string, -- "body" | "glass" | "wheel" | "bumper" | "headlight" | "taillight" | "detail"
+	shape: string?, -- "block" (default) | "wedge" | "cylinder"
+	fixedColor: Rgb?,
+}
+
+export type CarType = {
+	name: string,
+	parts: { CarPartSpec },
+}
+
+local CANDY_PALETTE: { Rgb } = {
+	{ r = 196, g = 40, b = 54 }, -- red
+	{ r = 240, g = 200, b = 60 }, -- yellow
+	{ r = 150, g = 215, b = 160 }, -- mint
+	{ r = 235, g = 160, b = 180 }, -- pink
+	{ r = 240, g = 140, b = 50 }, -- orange
+	{ r = 150, g = 110, b = 200 }, -- purple
+	{ r = 70, g = 190, b = 190 }, -- teal
+	{ r = 240, g = 228, b = 200 }, -- cream
+	{ r = 40, g = 50, b = 90 }, -- navy
+}
+LifePlan.CANDY_PALETTE = CANDY_PALETTE
+
+local function carPart(
+	name: string,
+	sx: number,
+	sy: number,
+	sz: number,
+	ox: number,
+	oy: number,
+	oz: number,
+	role: string,
+	shape: string?,
+	fixed: Rgb?
+): CarPartSpec
+	return {
+		name = name,
+		size = { x = sx, y = sy, z = sz },
+		offset = { x = ox, y = oy, z = oz },
+		role = role,
+		shape = shape,
+		fixedColor = fixed,
+	}
+end
+
+local NAVY: Rgb = { r = 40, g = 50, b = 90 }
+local WHITE: Rgb = { r = 235, g = 235, b = 235 }
+local HEADLIGHT: Rgb = { r = 255, g = 240, b = 200 }
+local TAILLIGHT: Rgb = { r = 220, g = 50, b = 50 }
+
+local CAR_COMPACT: CarType = {
+	name = "compact",
+	parts = {
+		carPart("Body", 3.6, 1.2, 5.2, 0, 0, 0, "body"),
+		carPart("Cabin", 3.2, 1.0, 2.6, 0, 0.85, -0.3, "glass"),
+		carPart("WheelFL", 1.4, 0.7, 1.4, -1.55, -0.45, -1.7, "wheel", "cylinder"),
+		carPart("WheelFR", 1.4, 0.7, 1.4, 1.55, -0.45, -1.7, "wheel", "cylinder"),
+		carPart("WheelRL", 1.4, 0.7, 1.4, -1.55, -0.45, 1.7, "wheel", "cylinder"),
+		carPart("WheelRR", 1.4, 0.7, 1.4, 1.55, -0.45, 1.7, "wheel", "cylinder"),
+		carPart("BumperF", 3.6, 0.35, 0.3, 0, -0.55, -2.62, "bumper", nil, WHITE),
+		carPart("BumperR", 3.6, 0.35, 0.3, 0, -0.55, 2.62, "bumper", nil, WHITE),
+		carPart("HeadlightL", 0.3, 0.22, 0.2, -1.1, 0.1, -2.6, "headlight", nil, HEADLIGHT),
+		carPart("HeadlightR", 0.3, 0.22, 0.2, 1.1, 0.1, -2.6, "headlight", nil, HEADLIGHT),
+		carPart("TaillightL", 0.3, 0.22, 0.2, -1.1, 0.1, 2.6, "taillight", nil, TAILLIGHT),
+		carPart("TaillightR", 0.3, 0.22, 0.2, 1.1, 0.1, 2.6, "taillight", nil, TAILLIGHT),
+	},
+}
+
+local CAR_SEDAN: CarType = {
+	name = "sedan",
+	parts = {
+		carPart("Body", 3.8, 0.9, 6.0, 0, 0, 0, "body"),
+		carPart("Hood", 3.6, 0.45, 1.5, 0, 0.62, -2.0, "body"),
+		carPart("Trunk", 3.6, 0.45, 1.3, 0, 0.62, 2.1, "body"),
+		carPart("Cabin", 3.4, 0.85, 2.7, 0, 1.2, 0.15, "body"),
+		carPart("GlassSideL", 0.15, 0.6, 2.3, -1.55, 1.3, 0.15, "glass"),
+		carPart("GlassSideR", 0.15, 0.6, 2.3, 1.55, 1.3, 0.15, "glass"),
+		carPart("WheelFL", 1.5, 0.7, 1.5, -1.6, -0.45, -1.9, "wheel", "cylinder"),
+		carPart("WheelFR", 1.5, 0.7, 1.5, 1.6, -0.45, -1.9, "wheel", "cylinder"),
+		carPart("WheelRL", 1.5, 0.7, 1.5, -1.6, -0.45, 1.9, "wheel", "cylinder"),
+		carPart("WheelRR", 1.5, 0.7, 1.5, 1.6, -0.45, 1.9, "wheel", "cylinder"),
+		carPart("HeadlightL", 0.35, 0.25, 0.2, -1.2, 0.05, -2.98, "headlight", nil, HEADLIGHT),
+		carPart("HeadlightR", 0.35, 0.25, 0.2, 1.2, 0.05, -2.98, "headlight", nil, HEADLIGHT),
+		carPart("TaillightL", 0.35, 0.25, 0.2, -1.2, 0.05, 2.98, "taillight", nil, TAILLIGHT),
+		carPart("TaillightR", 0.35, 0.25, 0.2, 1.2, 0.05, 2.98, "taillight", nil, TAILLIGHT),
+	},
+}
+
+local CAR_SPORTS: CarType = {
+	name = "sports",
+	parts = {
+		carPart("Body", 4.0, 0.8, 5.6, 0, 0, 0, "body"),
+		carPart("Nose", 4.0, 0.5, 1.2, 0, -0.1, -3.2, "body"),
+		carPart("Cockpit", 3.0, 0.7, 2.2, 0, 0.72, 0.5, "glass"),
+		carPart("Spoiler", 3.2, 0.15, 0.5, 0, 0.72, 2.6, "detail", nil, NAVY),
+		carPart("SpolierStubL", 0.3, 0.35, 0.25, -1.3, 0.45, 2.6, "detail"),
+		carPart("SpoilerStubR", 0.3, 0.35, 0.25, 1.3, 0.45, 2.6, "detail"),
+		carPart("LightStripF", 3.2, 0.18, 0.15, 0, 0.05, -2.85, "headlight", nil, HEADLIGHT),
+		carPart("LightStripR", 3.2, 0.18, 0.15, 0, 0.05, 2.85, "taillight", nil, TAILLIGHT),
+		carPart("WheelFL", 1.4, 0.7, 1.4, -1.7, -0.45, -1.8, "wheel", "cylinder"),
+		carPart("WheelFR", 1.4, 0.7, 1.4, 1.7, -0.45, -1.8, "wheel", "cylinder"),
+		carPart("WheelRL", 1.4, 0.7, 1.4, -1.7, -0.45, 1.8, "wheel", "cylinder"),
+		carPart("WheelRR", 1.4, 0.7, 1.4, 1.7, -0.45, 1.8, "wheel", "cylinder"),
+	},
+}
+
+local CAR_VAN: CarType = {
+	name = "van",
+	parts = {
+		carPart("Box", 4.0, 2.2, 5.4, 0, 0.35, 0.3, "body"),
+		carPart("Hood", 3.8, 0.8, 1.0, 0, 0.05, -3.05, "body"),
+		carPart("Windshield", 3.6, 0.9, 0.15, 0, 1.15, -2.55, "glass"),
+		carPart("DoorLineL", 0.2, 1.1, 2.6, -2.05, 0.15, 0.4, "detail"),
+		carPart("DoorLineR", 0.2, 1.1, 2.6, 2.05, 0.15, 0.4, "detail"),
+		carPart("LightStripF", 3.4, 0.2, 0.15, 0, 0.35, -3.6, "headlight", nil, HEADLIGHT),
+		carPart("LightStripR", 3.4, 0.2, 0.15, 0, 0.55, 3.05, "taillight", nil, TAILLIGHT),
+		carPart("WheelFL", 1.6, 0.8, 1.6, -1.7, -0.95, -1.9, "wheel", "cylinder"),
+		carPart("WheelFR", 1.6, 0.8, 1.6, 1.7, -0.95, -1.9, "wheel", "cylinder"),
+		carPart("WheelRL", 1.6, 0.8, 1.6, -1.7, -0.95, 1.9, "wheel", "cylinder"),
+		carPart("WheelRR", 1.6, 0.8, 1.6, 1.7, -0.95, 1.9, "wheel", "cylinder"),
+	},
+}
+
+local CAR_PICKUP: CarType = {
+	name = "pickup",
+	parts = {
+		carPart("Base", 3.8, 0.9, 5.6, 0, 0, 0, "body"),
+		carPart("Cab", 3.8, 1.5, 2.4, 0, 1.05, -1.3, "body"),
+		carPart("CabGlass", 3.5, 0.7, 0.15, 0, 1.5, -2.6, "glass"),
+		carPart("Hood", 3.8, 0.7, 1.2, 0, 0.45, -3.4, "body"),
+		carPart("BedWallL", 0.25, 0.75, 2.8, -1.78, 1.0, 1.7, "detail"),
+		carPart("BedWallR", 0.25, 0.75, 2.8, 1.78, 1.0, 1.7, "detail"),
+		carPart("HeadlightL", 0.35, 0.25, 0.2, -1.25, 0.15, -3.85, "headlight", nil, HEADLIGHT),
+		carPart("HeadlightR", 0.35, 0.25, 0.2, 1.25, 0.15, -3.85, "headlight", nil, HEADLIGHT),
+		carPart("TaillightL", 0.3, 0.3, 0.2, -1.45, 1.2, 3.05, "taillight", nil, TAILLIGHT),
+		carPart("TaillightR", 0.3, 0.3, 0.2, 1.45, 1.2, 3.05, "taillight", nil, TAILLIGHT),
+		carPart("WheelFL", 1.7, 0.8, 1.7, -1.65, -0.6, -1.9, "wheel", "cylinder"),
+		carPart("WheelFR", 1.7, 0.8, 1.7, 1.65, -0.6, -1.9, "wheel", "cylinder"),
+		carPart("WheelRL", 1.7, 0.8, 1.7, -1.65, -0.6, 1.9, "wheel", "cylinder"),
+		carPart("WheelRR", 1.7, 0.8, 1.7, 1.65, -0.6, 1.9, "wheel", "cylinder"),
+	},
+}
+
+local CAR_WAGON: CarType = {
+	name = "wagon",
+	parts = {
+		carPart("Body", 3.8, 0.9, 6.0, 0, 0, 0, "body"),
+		carPart("LongRoof", 3.4, 0.85, 4.4, 0, 1.28, 0.5, "body"),
+		carPart("Windshield", 2.9, 0.7, 0.15, 0, 1.28, -2.0, "glass"),
+		carPart("GlassSideL", 0.15, 0.6, 3.6, -1.55, 1.3, 0.5, "glass"),
+		carPart("GlassSideR", 0.15, 0.6, 3.6, 1.55, 1.3, 0.5, "glass"),
+		carPart("RoofRail", 2.9, 0.18, 3.4, 0, 1.8, 0.5, "detail"),
+		carPart("HeadlightL", 0.3, 0.25, 0.2, -1.2, 0.05, -3.05, "headlight", nil, HEADLIGHT),
+		carPart("HeadlightR", 0.3, 0.25, 0.2, 1.2, 0.05, -3.05, "headlight", nil, HEADLIGHT),
+		carPart("TaillightL", 0.3, 0.25, 0.2, -1.2, 0.05, 3.05, "taillight", nil, TAILLIGHT),
+		carPart("TaillightR", 0.3, 0.25, 0.2, 1.2, 0.05, 3.05, "taillight", nil, TAILLIGHT),
+		carPart("WheelFL", 1.5, 0.7, 1.5, -1.6, -0.5, -1.9, "wheel", "cylinder"),
+		carPart("WheelFR", 1.5, 0.7, 1.5, 1.6, -0.5, -1.9, "wheel", "cylinder"),
+		carPart("WheelRL", 1.5, 0.7, 1.5, -1.6, -0.5, 1.9, "wheel", "cylinder"),
+		carPart("WheelRR", 1.5, 0.7, 1.5, 1.6, -0.5, 1.9, "wheel", "cylinder"),
+	},
+}
+
+local CAR_UNIONJACK: CarType = {
+	name = "unionjack",
+	parts = {
+		carPart("Body", 4.0, 0.8, 5.6, 0, 0, 0, "body", nil, NAVY),
+		carPart("Nose", 4.0, 0.5, 1.2, 0, -0.1, -3.2, "body", nil, NAVY),
+		carPart("Cockpit", 3.0, 0.7, 2.2, 0, 0.72, 0.5, "glass"),
+		carPart(
+			"FlagPlate",
+			2.6,
+			0.14,
+			1.9,
+			0,
+			1.15,
+			0.4,
+			"detail",
+			nil,
+			{ r = 20, g = 30, b = 70 }
+		),
+		carPart("FlagDiagL", 0.55, 0.16, 2.1, 0, 1.24, 0.4, "detail", nil, WHITE),
+		carPart("FlagDiagR", 0.55, 0.16, 2.1, 0, 1.32, 0.4, "detail", nil, WHITE),
+		carPart(
+			"FlagCrossV",
+			0.55,
+			0.18,
+			1.95,
+			0,
+			1.28,
+			0.4,
+			"detail",
+			nil,
+			{ r = 200, g = 30, b = 40 }
+		),
+		carPart(
+			"FlagCrossH",
+			2.4,
+			0.18,
+			0.5,
+			0,
+			1.28,
+			0.4,
+			"detail",
+			nil,
+			{ r = 200, g = 30, b = 40 }
+		),
+		carPart("LightStripF", 3.2, 0.18, 0.15, 0, 0.05, -2.85, "headlight", nil, HEADLIGHT),
+		carPart("LightStripR", 3.2, 0.18, 0.15, 0, 0.05, 2.85, "taillight", nil, TAILLIGHT),
+		carPart("WheelFL", 1.4, 0.7, 1.4, -1.7, -0.45, -1.8, "wheel", "cylinder"),
+		carPart("WheelFR", 1.4, 0.7, 1.4, 1.7, -0.45, -1.8, "wheel", "cylinder"),
+		carPart("WheelRL", 1.4, 0.7, 1.4, -1.7, -0.45, 1.8, "wheel", "cylinder"),
+		carPart("WheelRR", 1.4, 0.7, 1.4, 1.7, -0.45, 1.8, "wheel", "cylinder"),
+	},
+}
+
+-- 7 silhouettes; index cycles with stride 3 (coprime with 7) so a rank of parked or moving
+-- cars reads varied, and no two ADJACENT cars share a type.
+LifePlan.CAR_TYPES =
+	{ CAR_COMPACT, CAR_SEDAN, CAR_SPORTS, CAR_VAN, CAR_PICKUP, CAR_WAGON, CAR_UNIONJACK }
+LifePlan.CAR_TYPE_COUNT = #LifePlan.CAR_TYPES
+
+--- Deterministic type for the n-th car (1-based): stride 3 over 7 types = every type appears,
+--- neighbors never repeat.
+function LifePlan.carTypeFor(index: number): number
+	return ((index - 1) * 3) % LifePlan.CAR_TYPE_COUNT + 1
+end
+
+--- Candy paint for the n-th car of a given type. The Union Jack keeps its navy.
+function LifePlan.carPaintFor(index: number, typeIndex: number): Rgb
+	if LifePlan.CAR_TYPES[typeIndex].name == "unionjack" then
+		return NAVY
+	end
+	local palette = LifePlan.CANDY_PALETTE
+	return palette[((index * 3 + typeIndex * 2) - 1) % #palette + 1]
+end
+
+LifePlan.CAR_TYPES_EXPORT = LifePlan.CAR_TYPES
+
 function LifePlan.variantOf(tintSeed: number): number
 	return (math.max(1, math.floor(tintSeed)) - 1) % #PALETTE + 1
 end
@@ -2789,6 +3108,274 @@ end
 --- Colour of a 1-based palette index.
 function LifePlan.variantColor(variant: number): Rgb
 	return PALETTE[(math.floor(variant) - 1) % #PALETTE + 1]
+end
+
+-- ── ROUND-11 #2: the citizens' LOOK (Roblox-classic R6 avatars, not boxes) ──────────────────
+-- User requirement: "NPCs look like characters playable in Roblox — R6-style, not boxes". Classic
+-- R6 proportions, 5 studs from the soles to the top of the head:
+--
+--   0     sole          Legs 1 x 2 x 1   (centres x = +-0.5, y = 1)
+--   2     hip           Torso 2 x 2 x 1  (centre y 3), Arms 1 x 2 x 1 at x = +-1.5
+--   4     shoulders     Head 1 x 1 x 1   (centre y 4.5) + the BUNDLED smiley texture
+--   5     head top      one hair part on 90% of the crowd (cap / short / long)
+--
+-- The face is 'rbxasset://textures/face.png', which ships inside the Roblox client: no upload, no
+-- asset id to forget, and it renders for every player. That is 6 body parts + at most 1 hair part
+-- = 7 per citizen (the pre-round-11 rig was 5: torso, head, hair, two legs and no arms), so the
+-- ADR-009 part budget becomes 400 x 7 = 2,800 parts instead of 400 x 5 = 2,000 — still far under
+-- the city's ~30k-part world, and the reason CityLife.stats() reports the count.
+--
+-- WHY THE CONTRACT LIVES HERE: the engine half (CityLife.buildPedModel) is not Lune-testable, so
+-- the proportions, the 7-part ceiling and the face/hair placement are DATA in this module, and
+-- tests/life_plan.spec.luau asserts them. rigParts() turns one appearance into the exact part list
+-- the engine instantiates, which is also what makes "400 citizens x <= 7 parts" checkable.
+
+export type Appearance = {
+	-- 1-based index + resolved colour, so the engine paints and the spec indexes.
+	skinIndex: number,
+	skin: Rgb,
+	shirtIndex: number,
+	shirt: Rgb,
+	pantsIndex: number,
+	pants: Rgb,
+	-- 1-based index into LifePlan.HAIR_STYLES (1 = "none", i.e. no hair part at all).
+	hairStyleIndex: number,
+	hairStyle: string,
+	-- Which palette the hair colour came from: "hair" (HAIR_COLORS) or "cap" (CAP_COLORS).
+	hairPalette: string,
+	hairIndex: number,
+	hair: Rgb,
+	-- Body scale in RIG.scaleMin..RIG.scaleMax: the shortest walker is ~0.5 studs shorter than the
+	-- tallest, which is what makes a crowd read as adults and kids instead of clones.
+	scale: number,
+}
+
+--- A box in rig space: feet at y = 0, the torso centre at RIG.pivotY.
+export type Box3 = { x: number, y: number, z: number, sx: number, sy: number, sz: number }
+
+export type RigBodyPart = {
+	name: string,
+	box: Box3,
+	-- Which appearance colour paints it: "skin" | "shirt" | "pants".
+	paint: string,
+	-- True on the Head: the engine lays RIG.faceTexture on its Front face.
+	face: boolean?,
+}
+
+--- One instantiated part, already scaled: sizes and centres in studs, feet at y = 0.
+export type RigPart = {
+	name: string,
+	x: number,
+	y: number,
+	z: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	color: Rgb,
+	face: boolean?,
+}
+
+export type Rig = {
+	-- Torso centre above the soles (2 legs + half a torso = 3): the height a citizen's model pivot
+	-- rides at, which is why CityLife derives its ped pivot from THIS and not from a local constant.
+	pivotY: number,
+	-- Soles -> top of the head (hair sits on top of that).
+	heightStuds: number,
+	scaleMin: number,
+	scaleMax: number,
+	-- The bundled Roblox smiley: no upload, present in every client.
+	faceTexture: string,
+	-- Part-count contract (ADR-009 cost): 6 body parts + at most 1 hair part.
+	baseParts: number,
+	maxParts: number,
+	-- Body parts in creation order. The FIRST one is the Torso, i.e. the model's PrimaryPart (one
+	-- PivotTo per citizen depends on it).
+	parts: { RigBodyPart },
+	-- Hair boxes per style, in rig space. "none" has no entry: no part, no cost.
+	hair: { [string]: Box3? },
+}
+
+local RIG: Rig = {
+	pivotY = 3,
+	heightStuds = 5,
+	scaleMin = 0.95,
+	scaleMax = 1.05,
+	faceTexture = "rbxasset://textures/face.png",
+	baseParts = 6,
+	maxParts = 7,
+	parts = {
+		{ name = "Torso", box = { x = 0, y = 3, z = 0, sx = 2, sy = 2, sz = 1 }, paint = "shirt" },
+		{
+			name = "Head",
+			box = { x = 0, y = 4.5, z = 0, sx = 1, sy = 1, sz = 1 },
+			paint = "skin",
+			face = true,
+		},
+		{
+			name = "LeftArm",
+			box = { x = -1.5, y = 3, z = 0, sx = 1, sy = 2, sz = 1 },
+			paint = "shirt",
+		},
+		{
+			name = "RightArm",
+			box = { x = 1.5, y = 3, z = 0, sx = 1, sy = 2, sz = 1 },
+			paint = "shirt",
+		},
+		{
+			name = "LeftLeg",
+			box = { x = -0.5, y = 1, z = 0, sx = 1, sy = 2, sz = 1 },
+			paint = "pants",
+		},
+		{
+			name = "RightLeg",
+			box = { x = 0.5, y = 1, z = 0, sx = 1, sy = 2, sz = 1 },
+			paint = "pants",
+		},
+	},
+	-- Hair boxes are authored at scale 1 in rig space and scaled with the body. Each one leaves the
+	-- head's front face (z = -0.5) clear, so the smiley is never hidden:
+	--   cap   0.3 thick on the crown, 0.23 studs of brim past the face (reads as a baseball cap)
+	--   short 1.06 box hugging the crown, 0.03 of overhang on every side
+	--   long  1.3 tall, pushed 0.15 studs back, so it covers the crown and falls behind the head
+	hair = {
+		cap = { x = 0, y = 5.05, z = -0.08, sx = 1.14, sy = 0.3, sz = 1.3 },
+		short = { x = 0, y = 5, z = 0, sx = 1.06, sy = 0.24, sz = 1.06 },
+		long = { x = 0, y = 4.65, z = 0.15, sx = 1.1, sy = 1.3, sz = 0.85 },
+	},
+}
+
+LifePlan.RIG = RIG
+
+--- Salt of the appearance hash. Every attribute of a look is one independent draw from the citizen
+--- id: different salts keep skin from correlating with shirt (which is what a naive
+--- `id % #PALETTE` does — it repeats the whole outfit every 12 citizens).
+local LOOK_SALT = 0x51ED270B
+
+--- Deterministic 32-bit mixing hash: two integers in, one well-spread integer out. mulberry32 is
+--- the plan's PRNG, but a citizen needs five INDEPENDENT draws from one id (skin, shirt, trousers,
+--- hair style, hair colour) without allocating a generator per spawn, so the id is hashed instead.
+--- Same id -> same look, on every server and in every replay.
+local function hash32(a: number, b: number): number
+	local h = imul(u32(a) + 0x9E3779B9, 0x85EBCA6B)
+	h = bit32.bxor(h, bit32.rshift(h, 13))
+	h = imul(h, 0xC2B2AE35)
+	h = bit32.bxor(h, imul(u32(b), 0x27D4EB2F))
+	return bit32.bxor(h, bit32.rshift(h, 16))
+end
+
+--- 1-based index in 1..count picked by hashing the citizen id with `salt`.
+local function pickIndex(id: number, salt: number, count: number): number
+	return hash32(id, LOOK_SALT + salt) % count + 1
+end
+
+--- Total weight of the hair-style table (10 for the round-11 weights).
+local HAIR_WEIGHT_TOTAL = 0
+for _, weight in HAIR_STYLE_WEIGHTS do
+	HAIR_WEIGHT_TOTAL += weight
+end
+
+--- 1-based hair-style index for a hashed slot: buckets the weighted table, so the style mix is the
+--- declared 1:2:4:3 rather than a fair coin per style.
+function LifePlan.hairStyleIndexAt(hashValue: number): number
+	local slot = math.abs(math.floor(hashValue)) % HAIR_WEIGHT_TOTAL + 1
+	local running = 0
+	for index, weight in HAIR_STYLE_WEIGHTS do
+		running += weight
+		if slot <= running then
+			return index
+		end
+	end
+	return #HAIR_STYLES
+end
+
+--- The look of one citizen: a pure function of its id. Same id -> identical face, shirt, trousers,
+--- hair style, hair colour and height, in every phase and on every server (so a replay sees the
+--- same crowd, and the spec can pin the spread instead of eyeballing a screenshot).
+function LifePlan.appearance(id: number): Appearance
+	local citizen = math.max(1, math.floor(id))
+	local skinIndex = pickIndex(citizen, 1, #SKIN_TONES)
+	local shirtIndex = pickIndex(citizen, 2, #SHIRT_COLORS)
+	local pantsIndex = pickIndex(citizen, 3, #PANTS_COLORS)
+	local hairStyleIndex = LifePlan.hairStyleIndexAt(hash32(citizen, LOOK_SALT + 4))
+	local hairStyle = HAIR_STYLES[hairStyleIndex]
+	-- A cap is painted from the bright table, hair from the natural one. `none` still resolves a
+	-- colour (deterministically) so the profile always describes a complete look; nothing paints it.
+	local isCap = hairStyle == "cap"
+	local palette = if isCap then CAP_COLORS else HAIR_COLORS
+	local hairIndex = pickIndex(citizen, 5, #palette)
+	-- Height jitter in 0.1% steps across the 0.95..1.05 band (a 0.5-stud spread over a 5-stud rig).
+	local scaleSpan = RIG.scaleMax - RIG.scaleMin
+	local scale = RIG.scaleMin + (hash32(citizen, LOOK_SALT + 6) % 1001) / 1000 * scaleSpan
+
+	return {
+		skinIndex = skinIndex,
+		skin = SKIN_TONES[skinIndex],
+		shirtIndex = shirtIndex,
+		shirt = SHIRT_COLORS[shirtIndex],
+		pantsIndex = pantsIndex,
+		pants = PANTS_COLORS[pantsIndex],
+		hairStyleIndex = hairStyleIndex,
+		hairStyle = hairStyle,
+		hairPalette = if isCap then "cap" else "hair",
+		hairIndex = hairIndex,
+		hair = palette[hairIndex],
+		scale = scale,
+	}
+end
+
+--- How many parts one citizen costs: the 6 body parts plus a hair part unless it is bald.
+function LifePlan.rigPartCount(hairStyle: string): number
+	if RIG.hair[hairStyle] ~= nil then
+		return RIG.baseParts + 1
+	end
+	return RIG.baseParts
+end
+
+--- Scale and place one box: the rig is uniform, so scaling the centres from the soles is the same
+--- thing as scaling the whole model about its feet.
+local function scaled(box: Box3, scale: number): RigPart
+	return {
+		name = "",
+		x = box.x * scale,
+		y = box.y * scale,
+		z = box.z * scale,
+		sx = box.sx * scale,
+		sy = box.sy * scale,
+		sz = box.sz * scale,
+		color = { r = 255, g = 255, b = 255 },
+	}
+end
+
+--- The part list for one citizen, in creation order (the Torso first: it is the model's
+--- PrimaryPart), already scaled and painted. This is the whole citizen builder contract, engine-
+--- free, so a spec can assert "<= 7 parts, arms and legs on the right voxels, face on the head".
+function LifePlan.rigParts(look: Appearance): { RigPart }
+	local scale = math.clamp(look.scale, RIG.scaleMin, RIG.scaleMax)
+	local parts: { RigPart } = table.create(RIG.maxParts)
+
+	for _, body in RIG.parts do
+		local part = scaled(body.box, scale)
+		part.name = body.name
+		part.face = body.face
+		if body.paint == "skin" then
+			part.color = look.skin
+		elseif body.paint == "pants" then
+			part.color = look.pants
+		else
+			part.color = look.shirt
+		end
+		table.insert(parts, part)
+	end
+
+	local hairBox = RIG.hair[look.hairStyle]
+	if hairBox ~= nil then
+		local part = scaled(hairBox, scale)
+		part.name = "Hair"
+		part.color = look.hair
+		table.insert(parts, part)
+	end
+
+	return parts
 end
 
 return LifePlan

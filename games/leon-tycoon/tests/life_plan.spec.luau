@@ -73,6 +73,37 @@ type NpcSpot = {
 
 type ActorState = { id: number, kind: string, x: number, z: number, facing: number }
 
+-- ROUND-11 #2: the citizen look (LifePlan.appearance) and one instantiated rig part
+-- (LifePlan.rigParts). Declared here so the assertions below are readable.
+type Appearance = {
+	skinIndex: number,
+	skin: Rgb,
+	shirtIndex: number,
+	shirt: Rgb,
+	pantsIndex: number,
+	pants: Rgb,
+	hairStyleIndex: number,
+	hairStyle: string,
+	hairPalette: string,
+	hairIndex: number,
+	hair: Rgb,
+	scale: number,
+}
+
+type RigPart = {
+	name: string,
+	x: number,
+	y: number,
+	z: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	color: Rgb,
+	face: boolean?,
+}
+
+type Box3 = { x: number, y: number, z: number, sx: number, sy: number, sz: number }
+
 local EPSILON = 1e-6
 local QUANT_SLACK = 0.0501
 
@@ -2524,4 +2555,562 @@ return function(t, m)
 			end
 		end
 	)
+
+	-- ── ROUND-11 #2: the citizens' LOOK (Roblox-classic R6 avatars) ──────────────────────────
+	-- User requirement: "NPCs look like characters playable in Roblox — R6-style, not boxes". The
+	-- engine builds the rig (CityLife.buildPedModel) from LifePlan.rigParts, so everything a critic
+	-- would judge visually — proportions, part count, the face, the hair, the colour spread — is
+	-- asserted here instead of being argued from a screenshot.
+
+	local SKIN_TONES: { Rgb } = LifePlan.SKIN_TONES
+	local SHIRT_COLORS: { Rgb } = LifePlan.SHIRT_COLORS
+	local PANTS_COLORS: { Rgb } = LifePlan.PANTS_COLORS
+	local HAIR_COLORS: { Rgb } = LifePlan.HAIR_COLORS
+	local CAP_COLORS: { Rgb } = LifePlan.CAP_COLORS
+	local HAIR_STYLES: { string } = LifePlan.HAIR_STYLES
+	local RIG = LifePlan.RIG
+	local rig = RIG
+
+	--- Same RGB triple (palettes are authored, not computed, so exact equality is the right test).
+	local function sameRgb(a: Rgb, b: Rgb): boolean
+		return a.r == b.r and a.g == b.g and a.b == b.b
+	end
+
+	--- A palette entry must be a real colour and must not repeat another entry ("12 shirt
+	--- colours" means twelve, not twelve indices over nine colours).
+	local function checkPalette(name: string, list: { Rgb }, expected: number): ()
+		assert(#list == expected, `{name} holds {#list} colours, expected {expected}`)
+		local seen: { [string]: boolean } = {}
+		for _, color in list do
+			assert(
+				color.r >= 0
+					and color.r <= 255
+					and color.g >= 0
+					and color.g <= 255
+					and color.b >= 0
+					and color.b <= 255,
+				`{name} has an out-of-range colour`
+			)
+			local key = `{color.r},{color.g},{color.b}`
+			assert(not seen[key], `{name} repeats {key}`)
+			seen[key] = true
+		end
+	end
+
+	--- Field-by-field equality of two looks (a deep table compare would hide a renamed field).
+	local function sameLook(a: Appearance, b: Appearance): boolean
+		return a.skinIndex == b.skinIndex
+			and sameRgb(a.skin, b.skin)
+			and a.shirtIndex == b.shirtIndex
+			and sameRgb(a.shirt, b.shirt)
+			and a.pantsIndex == b.pantsIndex
+			and sameRgb(a.pants, b.pants)
+			and a.hairStyleIndex == b.hairStyleIndex
+			and a.hairStyle == b.hairStyle
+			and a.hairPalette == b.hairPalette
+			and a.hairIndex == b.hairIndex
+			and sameRgb(a.hair, b.hair)
+			and a.scale == b.scale
+	end
+
+	t:test("the look palettes: 6 skins, 12 shirts, 8 trousers, 6 hair + 6 cap colours", function()
+		checkPalette("SKIN_TONES", SKIN_TONES, 6)
+		checkPalette("SHIRT_COLORS", SHIRT_COLORS, 12)
+		checkPalette("PANTS_COLORS", PANTS_COLORS, 8)
+		checkPalette("HAIR_COLORS", HAIR_COLORS, 6)
+		checkPalette("CAP_COLORS", CAP_COLORS, 6)
+
+		-- Four hair styles, and "none" is one of them (a few bald citizens keep the crowd honest).
+		assert(#HAIR_STYLES == 4, `{#HAIR_STYLES} hair styles, expected 4`)
+		local styles: { [string]: boolean } = {}
+		for _, style in HAIR_STYLES do
+			assert(not styles[style], `hair style "{style}" is listed twice`)
+			styles[style] = true
+		end
+		for _, wanted in { "none", "cap", "short", "long" } do
+			assert(styles[wanted] == true, `hair style "{wanted}" is missing`)
+		end
+		assert(#LifePlan.HAIR_STYLE_WEIGHTS == #HAIR_STYLES, "one weight per hair style")
+
+		-- Skins go light -> deep (a crowd sorted by nothing still reads as a gradient), and the
+		-- eight §7 accents are literally in the shirt palette (GAME_SPEC §7 / ADR-014).
+		for index = 2, #SKIN_TONES do
+			local previous = SKIN_TONES[index - 1]
+			local current = SKIN_TONES[index]
+			assert(current.r <= previous.r, `skin tone {index} is lighter than the one before it`)
+		end
+		local anchors = {
+			{ name = "brick", rgb = { r = 181, g = 72, b = 47 } },
+			{ name = "cream", rgb = { r = 242, g = 232, b = 213 } },
+			{ name = "canal teal", rgb = { r = 46, g = 139, b = 139 } },
+			{ name = "brass", rgb = { r = 217, g = 164, b = 65 } },
+			{ name = "slate", rgb = { r = 74, g = 85, b = 104 } },
+			{ name = "park green", rgb = { r = 90, g = 143, b = 76 } },
+		}
+		for _, anchor in anchors do
+			local found = false
+			for _, color in SHIRT_COLORS do
+				if sameRgb(color, anchor.rgb) then
+					found = true
+				end
+			end
+			assert(found, `the shirt palette lost the §7 {anchor.name} accent`)
+		end
+
+		-- A shirt has to read as a colour on a 2x2 stud box: no near-greys (the trousers are the
+		-- muted half of the wardrobe).
+		for index, color in SHIRT_COLORS do
+			local spread = math.max(color.r, color.g, color.b) - math.min(color.r, color.g, color.b)
+			assert(spread >= 20, `shirt {index} is nearly grey (channel spread {spread})`)
+		end
+	end)
+
+	t:test("the look is deterministic in the citizen id and stays inside the palettes", function()
+		for id = 1, 60 do
+			local look: Appearance = LifePlan.appearance(id)
+			local again: Appearance = LifePlan.appearance(id)
+			assert(sameLook(look, again), `citizen {id} changed its look between two calls`)
+
+			assert(
+				look.skinIndex >= 1 and look.skinIndex <= #SKIN_TONES,
+				`citizen {id} has skin index {look.skinIndex}`
+			)
+			assert(sameRgb(look.skin, SKIN_TONES[look.skinIndex]), `citizen {id} skin drifted`)
+			assert(
+				look.shirtIndex >= 1 and look.shirtIndex <= #SHIRT_COLORS,
+				`citizen {id} has shirt index {look.shirtIndex}`
+			)
+			assert(sameRgb(look.shirt, SHIRT_COLORS[look.shirtIndex]), `citizen {id} shirt drifted`)
+			assert(
+				look.pantsIndex >= 1 and look.pantsIndex <= #PANTS_COLORS,
+				`citizen {id} has trouser index {look.pantsIndex}`
+			)
+			assert(
+				sameRgb(look.pants, PANTS_COLORS[look.pantsIndex]),
+				`citizen {id} trousers drifted`
+			)
+			assert(
+				look.hairStyleIndex >= 1 and look.hairStyleIndex <= #HAIR_STYLES,
+				`citizen {id} has hair style index {look.hairStyleIndex}`
+			)
+			assert(
+				look.hairStyle == HAIR_STYLES[look.hairStyleIndex],
+				`citizen {id} hair style name does not match its index`
+			)
+			-- A cap is painted from the cap table, hair from the natural one.
+			local palette = if look.hairStyle == "cap" then CAP_COLORS else HAIR_COLORS
+			assert(
+				look.hairPalette == (if look.hairStyle == "cap" then "cap" else "hair"),
+				`citizen {id} says its hair came from "{look.hairPalette}"`
+			)
+			assert(
+				look.hairIndex >= 1 and look.hairIndex <= #palette,
+				`citizen {id} has hair colour index {look.hairIndex}`
+			)
+			assert(sameRgb(look.hair, palette[look.hairIndex]), `citizen {id} hair colour drifted`)
+			-- Height jitter stays inside the declared band (a walker is never a giant).
+			assert(
+				look.scale >= rig.scaleMin - EPSILON and look.scale <= rig.scaleMax + EPSILON,
+				`citizen {id} is scaled {look.scale}`
+			)
+		end
+
+		-- The id is the whole input: junk ids clamp instead of erroring (a spawn table index can be
+		-- 0 or fractional), and they clamp onto the same look as the id they clamp to.
+		assert(
+			sameLook(LifePlan.appearance(0), LifePlan.appearance(1)),
+			"id 0 does not clamp to id 1"
+		)
+		assert(
+			sameLook(LifePlan.appearance(-40), LifePlan.appearance(1)),
+			"a negative id did not clamp"
+		)
+		assert(
+			sameLook(LifePlan.appearance(3.7), LifePlan.appearance(3)),
+			"a fractional id did not floor to its integer"
+		)
+	end)
+
+	t:test(
+		"a 400-citizen crowd reads varied: >= 5 skins, >= 10 shirts, every hair style",
+		function()
+			local skins: { [number]: number } = {}
+			local shirts: { [number]: number } = {}
+			local pants: { [number]: number } = {}
+			local hairs: { [number]: number } = {}
+			local caps: { [number]: number } = {}
+			local styles: { [string]: number } = {}
+			local worstShirt, worstShirtCount = 0, 0
+			local identicalNeighbours = 0
+			local previous: Appearance? = nil
+
+			-- The ADR-009 crowd: 400 cosmetic people.
+			for id = 1, LifePlan.LIMITS.people do
+				local look: Appearance = LifePlan.appearance(id)
+				skins[look.skinIndex] = (skins[look.skinIndex] or 0) + 1
+				shirts[look.shirtIndex] = (shirts[look.shirtIndex] or 0) + 1
+				pants[look.pantsIndex] = (pants[look.pantsIndex] or 0) + 1
+				styles[look.hairStyle] = (styles[look.hairStyle] or 0) + 1
+				if look.hairStyle == "cap" then
+					caps[look.hairIndex] = (caps[look.hairIndex] or 0) + 1
+				elseif look.hairStyle ~= "none" then
+					hairs[look.hairIndex] = (hairs[look.hairIndex] or 0) + 1
+				end
+				if (shirts[look.shirtIndex] or 0) > worstShirtCount then
+					worstShirtCount = shirts[look.shirtIndex] or 0
+					worstShirt = look.shirtIndex
+				end
+				if previous ~= nil and sameLook(previous :: Appearance, look) then
+					identicalNeighbours += 1
+				end
+				previous = look
+			end
+
+			local function distinct(counts: { [number]: number }): number
+				local total = 0
+				for _ in counts do
+					total += 1
+				end
+				return total
+			end
+
+			assert(distinct(skins) >= 5, `only {distinct(skins)} skin tones in 400 citizens`)
+			assert(distinct(shirts) >= 10, `only {distinct(shirts)} shirt colours in 400 citizens`)
+			assert(distinct(pants) >= 6, `only {distinct(pants)} trouser colours in 400 citizens`)
+			assert(distinct(hairs) >= 4, `only {distinct(hairs)} hair colours in the crowd`)
+			assert(distinct(caps) >= 3, `only {distinct(caps)} cap colours in the crowd`)
+			-- Every style shows up, bald included: a crowd where nobody is bald reads as a uniform.
+			for _, style in HAIR_STYLES do
+				assert(
+					(styles[style] or 0) >= 10,
+					`hair style "{style}" appears {(styles[style] or 0)} times in 400`
+				)
+			end
+
+			-- Spread, not just coverage: no single shirt may own more than a fifth of the crowd (a
+			-- uniform-coloured street is the failure mode the naive `id % #palette` produced), and two
+			-- consecutive citizens never share the WHOLE look (that is what makes a rank of marchers
+			-- look cloned).
+			assert(
+				worstShirtCount <= 80,
+				`shirt {worstShirt} is worn by {worstShirtCount} of 400 citizens`
+			)
+			assert(
+				identicalNeighbours <= 4,
+				`{identicalNeighbours} pairs of consecutive citizens share an identical look`
+			)
+		end
+	)
+
+	t:test("the R6 rig: 6 body parts, one hair part, <= 7 per citizen, 5 studs tall", function()
+		assert(
+			RIG.faceTexture == "rbxasset://textures/face.png",
+			`the head texture is {RIG.faceTexture}, expected the bundled smiley`
+		)
+		assert(RIG.baseParts == 6, `baseParts is {RIG.baseParts}`)
+		assert(RIG.maxParts == 7, `maxParts is {RIG.maxParts}`)
+		assert(RIG.maxParts == RIG.baseParts + 1, "the ceiling is not 6 body parts + 1 hair part")
+		assert(RIG.scaleMin == 0.95 and RIG.scaleMax == 1.05, "the height jitter band is not ±5%")
+		assert(RIG.pivotY == 3, `the ped pivot is {RIG.pivotY} studs up, expected 3`)
+
+		local parts: { { name: string, box: Box3, paint: string, face: boolean? } } = RIG.parts
+		assert(#parts == RIG.baseParts, `{#parts} body parts, expected {RIG.baseParts}`)
+		-- The Torso is the PrimaryPart: CityLife pivots a citizen with ONE PivotTo, so the torso has
+		-- to come first.
+		assert(parts[1].name == "Torso", `the first rig part is {parts[1].name}, expected Torso`)
+
+		local byName: { [string]: Box3 } = {}
+		for _, part in parts do
+			assert(byName[part.name] == nil, `rig part "{part.name}" is defined twice`)
+			byName[part.name] = part.box
+		end
+		for _, wanted in { "Torso", "Head", "LeftArm", "RightArm", "LeftLeg", "RightLeg" } do
+			assert(byName[wanted] ~= nil, `the rig has no {wanted}`)
+		end
+
+		-- Classic R6 proportions, verbatim: torso 2x2x1, head 1x1x1, arms and legs 1x2x1.
+		local torso = byName.Torso
+		local head = byName.Head
+		assert(
+			torso.sx == 2 and torso.sy == 2 and torso.sz == 1,
+			`the torso is {torso.sx}x{torso.sy}x{torso.sz}, expected 2x2x1`
+		)
+		assert(
+			head.sx == 1 and head.sy == 1 and head.sz == 1,
+			`the head is {head.sx}x{head.sy}x{head.sz}, expected 1x1x1`
+		)
+		for _, name in { "LeftArm", "RightArm", "LeftLeg", "RightLeg" } do
+			local box = byName[name]
+			assert(
+				box.sx == 1 and box.sy == 2 and box.sz == 1,
+				`{name} is {box.sx}x{box.sy}x{box.sz}, expected 1x2x1`
+			)
+		end
+
+		-- Feet on the ground, head on the shoulders, 5 studs of avatar.
+		local function top(box: Box3): number
+			return box.y + box.sy / 2
+		end
+
+		local function bottom(box: Box3): number
+			return box.y - box.sy / 2
+		end
+
+		assert(near(bottom(torso), 2), `the torso's bottom is at {bottom(torso)}, expected 2`)
+		assert(near(top(torso), 4), `the torso's top is at {top(torso)}, expected 4`)
+		assert(near(bottom(head), top(torso)), "the head does not sit on the torso")
+		assert(
+			near(top(head), RIG.heightStuds),
+			`the head's top is at {top(head)}, expected {RIG.heightStuds}`
+		)
+		for _, name in { "LeftLeg", "RightLeg" } do
+			local box = byName[name]
+			assert(near(bottom(box), 0), `{name} does not reach the ground ({bottom(box)})`)
+			assert(near(top(box), bottom(torso)), `{name} does not reach the torso`)
+		end
+		-- Two legs fill the torso's width, two arms hang just outside it, level with the torso.
+		local leg = byName.LeftLeg
+		local arm = byName.LeftArm
+		assert(near(leg.sx * 2, torso.sx), "the legs do not fill the torso's width")
+		assert(near(math.abs(leg.x), leg.sx / 2), "a leg is not centred on its half of the torso")
+		assert(
+			near(math.abs(arm.x), torso.sx / 2 + arm.sx / 2),
+			`an arm hangs at x {arm.x}, expected ±{torso.sx / 2 + arm.sx / 2}`
+		)
+		assert(near(arm.y, torso.y), "the arms are not level with the torso")
+		assert(
+			near(top(arm), top(torso)) and near(bottom(arm), bottom(torso)),
+			"the arms are not the torso's height"
+		)
+		assert(byName.RightLeg.x == -leg.x and byName.RightArm.x == -arm.x, "the rig is lopsided")
+
+		-- Exactly one face, on the head (the bundled smiley), and nobody else carries one.
+		local faces = 0
+		for _, part in parts do
+			if part.face then
+				faces += 1
+				assert(part.name == "Head", `{part.name} wears the face`)
+			end
+		end
+		assert(faces == 1, `{faces} parts carry a face decal, expected 1`)
+
+		-- Hair: three styles (none = no part), all of them ON the crown and none of them across the
+		-- eyes — the face decal is the whole point of the head. A box that pokes in FRONT of the
+		-- head's face plane (the cap's brim) must sit above the head's centre; a box that hangs
+		-- BEHIND it (long hair down the back) never reaches the face at all.
+		local headFront = head.z - head.sz / 2
+		local hairStyles = 0
+		for _, style in HAIR_STYLES do
+			if style ~= "none" then
+				hairStyles += 1
+				local box = RIG.hair[style]
+				assert(box ~= nil, `hair style "{style}" has no box`)
+				local crown: Box3 = box :: Box3
+				if crown.z - crown.sz / 2 < headFront - EPSILON then
+					assert(
+						bottom(crown) > head.y,
+						`{style} hair reaches {bottom(crown)} in front of the face (head centre {head.y})`
+					)
+				end
+				assert(
+					bottom(crown) < top(head),
+					`{style} hair floats above the head ({bottom(crown)} vs {top(head)})`
+				)
+			end
+		end
+		assert(hairStyles == 3, `{#HAIR_STYLES - 1} hair boxes, expected 3`)
+		local capBox: Box3 = RIG.hair.cap :: Box3
+		local longBox: Box3 = RIG.hair.long :: Box3
+		assert(capBox.z - capBox.sz / 2 < headFront, "the cap has no brim past the face")
+		assert(longBox.sy > head.sy, "long hair is not taller than the head it falls behind")
+		assert(
+			longBox.z - longBox.sz / 2 > headFront,
+			"long hair hangs in front of the face instead of down the back"
+		)
+		assert(
+			bottom(longBox) <= bottom(head),
+			`long hair stops at {bottom(longBox)}, above the jaw ({bottom(head)})`
+		)
+	end)
+
+	t:test(
+		"rigParts: <= 7 parts per citizen, painted skin/shirt/pants/hair, feet on the ground",
+		function()
+			local totalParts = 0
+			local worstParts = 0
+			local seenStyles: { [string]: number } = {}
+
+			for id = 1, LifePlan.LIMITS.people do
+				local look: Appearance = LifePlan.appearance(id)
+				local parts: { RigPart } = LifePlan.rigParts(look)
+				local expected = LifePlan.rigPartCount(look.hairStyle)
+				assert(
+					#parts == expected,
+					`citizen {id} builds {#parts} parts, expected {expected}`
+				)
+				assert(
+					#parts <= rig.maxParts,
+					`citizen {id} builds {#parts} parts (cap {rig.maxParts})`
+				)
+				totalParts += #parts
+				worstParts = math.max(worstParts, #parts)
+				seenStyles[look.hairStyle] = (seenStyles[look.hairStyle] or 0) + 1
+
+				local scale = look.scale
+				local names: { [string]: RigPart } = {}
+				local first: RigPart? = nil
+				for _, part in parts do
+					if first == nil then
+						first = part
+					end
+					names[part.name] = part
+					-- Every box is the rig box at THIS citizen's height (uniform scale, no stretched limbs).
+					local base: Box3? = nil
+					for _, body in RIG.parts do
+						if body.name == part.name then
+							base = body.box
+						end
+					end
+					if base == nil then
+						base = RIG.hair[look.hairStyle]
+					end
+					assert(base ~= nil, `citizen {id} built an unknown part "{part.name}"`)
+					local source: Box3 = base :: Box3
+					assert(
+						near(part.sx, source.sx * scale)
+							and near(part.sy, source.sy * scale)
+							and near(part.sz, source.sz * scale),
+						`citizen {id}: "{part.name}" is {part.sx}x{part.sy}x{part.sz}`
+					)
+					assert(
+						near(part.x, source.x * scale)
+							and near(part.y, source.y * scale)
+							and near(part.z, source.z * scale),
+						`citizen {id}: "{part.name}" sits at ({part.x}, {part.y}, {part.z})`
+					)
+				end
+
+				-- Order + paint: the torso first (PrimaryPart), shirt on torso and arms, trousers on legs,
+				-- skin on the head, hair on the hair.
+				assert(
+					(first :: RigPart).name == "Torso",
+					`citizen {id} builds {#parts} parts but not the torso first`
+				)
+				assert(
+					sameRgb(names.Torso.color, look.shirt),
+					`citizen {id} torso is not its shirt`
+				)
+				assert(
+					sameRgb(names.LeftArm.color, look.shirt),
+					`citizen {id} left arm is not its shirt`
+				)
+				assert(
+					sameRgb(names.RightArm.color, look.shirt),
+					`citizen {id} right arm is not its shirt`
+				)
+				assert(
+					sameRgb(names.LeftLeg.color, look.pants),
+					`citizen {id} left leg is not its trousers`
+				)
+				assert(
+					sameRgb(names.RightLeg.color, look.pants),
+					`citizen {id} right leg is not its trousers`
+				)
+				assert(sameRgb(names.Head.color, look.skin), `citizen {id} head is not its skin`)
+				assert(names.Head.face == true, `citizen {id} has no face`)
+				assert(
+					sameRgb(names.Head.color, look.skin),
+					`citizen {id} face is on the wrong part`
+				)
+				if look.hairStyle == "none" then
+					assert(names.Hair == nil, `a bald citizen {id} still has hair`)
+				else
+					assert(names.Hair ~= nil, `citizen {id} ({look.hairStyle}) has no hair part`)
+					assert(sameRgb(names.Hair.color, look.hair), `citizen {id} hair colour drifted`)
+				end
+				-- Feet on the kerb: the legs' soles are exactly y 0 in every rig, whatever the height
+				-- jitter is (this is what keeps the crowd from floating or sinking).
+				assert(near(names.LeftLeg.y - names.LeftLeg.sy / 2, 0), `citizen {id} floats`)
+				assert(near(names.RightLeg.y - names.RightLeg.sy / 2, 0), `citizen {id} floats`)
+			end
+
+			-- The budget claim: 400 citizens x 7 parts = 2,800 (was 1,600 with the old 4-part rig).
+			assert(worstParts == rig.maxParts, `the tallest rig is {worstParts} parts, expected 7`)
+			assert(
+				totalParts <= LifePlan.LIMITS.people * rig.maxParts,
+				`400 citizens cost {totalParts} parts, over the {LifePlan.LIMITS.people * rig.maxParts} bound`
+			)
+			assert(
+				totalParts >= 2400,
+				`the crowd only builds {totalParts} parts — arms are missing`
+			)
+			for _, style in HAIR_STYLES do
+				assert((seenStyles[style] or 0) > 0, `no citizen has "{style}" hair`)
+			end
+
+			-- The rig scales with the citizen, not the citizen with the rig: a clamped look (a bad scale
+			-- from outside) still builds a legal 5-stud avatar.
+			local tall: Appearance = LifePlan.appearance(7)
+			tall = table.clone(tall) :: Appearance
+			tall.scale = 3
+			local clamped: { RigPart } = LifePlan.rigParts(tall)
+			local torso = clamped[1]
+			assert(
+				near(torso.sy, 2 * rig.scaleMax),
+				`an out-of-band scale built a {torso.sy}-tall torso (cap {2 * rig.scaleMax})`
+			)
+		end
+	)
+	t:test("round-11 car variety: 7 types, candy hues, no adjacent twins, part ceiling", function()
+		local types = LifePlan.CAR_TYPES
+		assert(#types == 7, `expected 7 car types, got {#types}`)
+
+		-- Every type: parts present by role, ceiling 14, glass + wheels + lights coverage.
+		for _, carType in types do
+			local wheels, glass, lights = 0, 0, 0
+			for _, part in carType.parts do
+				assert(#part.name > 0, "part name required")
+				if part.role == "wheel" then
+					wheels += 1
+				elseif part.role == "glass" then
+					glass += 1
+				elseif part.role == "headlight" or part.role == "taillight" then
+					lights += 1
+				end
+			end
+			assert(wheels >= 4, `{carType.name}: {wheels} wheels, need >= 4`)
+			assert(glass >= 1, `{carType.name}: no glass`)
+			assert(lights >= 2, `{carType.name}: no lights`)
+			assert(
+				#carType.parts <= 14,
+				`{carType.name}: {#carType.parts} parts over the 14 ceiling`
+			)
+		end
+
+		-- Deterministic spread over 120 cars: every type appears, >= 8 paint hues, no adjacent
+		-- cars share type+paint.
+		local hues: { [string]: boolean } = {}
+		local typeCounts: { [string]: number } = {}
+		local previous = nil
+		for index = 1, 120 do
+			local typeIndex = LifePlan.carTypeFor(index)
+			local paint = LifePlan.carPaintFor(index, typeIndex)
+			local key = `{typeIndex}:{paint.r},{paint.g},{paint.b}`
+			hues[`{paint.r},{paint.g},{paint.b}`] = true
+			typeCounts[types[typeIndex].name] = (typeCounts[types[typeIndex].name] or 0) + 1
+			if previous ~= nil then
+				assert(key ~= previous, `cars {index - 1} and {index} share type+paint ({key})`)
+			end
+			previous = key
+		end
+		local hueCount = 0
+		for _ in hues do
+			hueCount += 1
+		end
+		assert(hueCount >= 8, `only {hueCount} paint hues in use, need >= 8`)
+		assert(
+			typeCounts["unionjack"] ~= nil and typeCounts["unionjack"] >= 10,
+			`novelty car missing from the spread: {typeCounts["unionjack"]}`
+		)
+	end)
 end

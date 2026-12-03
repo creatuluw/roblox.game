@@ -10,7 +10,8 @@
 --
 -- What it builds, under Workspace.City.Life (or Workspace.Life when WorldGen has not run):
 --   Sidewalks/  32 anchored ledges, tagged "Sidewalk"
---   Citizens/   <= 400 Models of 5 parts (torso, head, hair, two legs), tagged "Citizen"
+--   Citizens/   <= 400 Models of an R6 rig: torso, head (+face decal), 2 arms, 2 legs, hair (<= 7
+--               parts, LifePlan.rigParts), tagged "Citizen"
 --   Cars/       <= 120 Models of 6 parts (body, cabin, 4 wheel stubs), tagged "Vehicle"
 --   Buses/        <= 6 Models of 9 parts (long body, cabin, 6 wheels, roof sign), tagged "Vehicle"
 --
@@ -18,6 +19,10 @@
 --   * citizens walk the curb ring around every block — 48 rings, 216 studs each — half of them
 --     backwards, so both directions populate every sidewalk, at 1.6-2.2 studs/s with a gentle
 --     bob (2 cm of sine on the pivot height; no humanoid, no animation asset, no physics).
+--     ROUND-11 #2: they are built to Roblox-classic R6 proportions with the bundled smiley face
+--     texture, a shirt, trousers and a hair cap (LifePlan.appearance / LifePlan.rigParts), and a
+--     client swings their arms and legs (LifeView) — the server still owns every position and
+--     pays nothing for the walk cycle.
 --   * cars drive the same block ring on the road centreline in the +3 right-hand lane, four
 --     turns per lap, with cosmetic 1-2 s pauses every 25-70 s. Seven in ten cars ride the four
 --     long AVENUE loops instead (park ring, perimeter, and the two circuits through the
@@ -190,30 +195,15 @@ local BOB_HEIGHT = 0.09
 local BOB_RATE = 6
 local ROLL_RADIANS = 0.05
 
--- Citizen: two legs, a torso, a head and a hair cap (5 parts, ~2.4 studs tall).
-local LEG_HEIGHT = 0.85
-local LEG_SIZE = Vector3.new(0.36, LEG_HEIGHT, 0.38)
-local LEG_X = 0.21
-local LEG_Y = LEG_HEIGHT / 2
-local TORSO_SIZE = Vector3.new(0.9, 0.95, 0.5)
-local TORSO_Y = LEG_HEIGHT + TORSO_SIZE.Y / 2
-local HEAD_SIZE = Vector3.new(0.52, 0.52, 0.52)
-local HEAD_Y = LEG_HEIGHT + TORSO_SIZE.Y + HEAD_SIZE.Y / 2
-local HAIR_SIZE = Vector3.new(0.56, 0.15, 0.56)
-local HAIR_Y = LEG_HEIGHT + TORSO_SIZE.Y + HEAD_SIZE.Y - 0.075
+-- Citizen: Roblox-classic R6 proportions live in LifePlan.RIG (torso 2x2x1, head 1x1x1 + the
+-- bundled face texture, arms and legs 1x2x1, one hair part) so the rig contract is spec-covered.
+-- This file only turns LifePlan.rigParts into Parts. The pivot height depends on each citizen's
+-- own height jitter, hence pedPivotY() instead of a constant.
+local FACE_DECAL_NAME = "Face"
 
 -- Cars are 4.4 long on Z (Roblox forward is -Z, which is what CFrame.lookAt aims), 2.2 wide, with
 -- a glass cabin and four 0.68 wheel stubs sitting on the asphalt.
-local CAR_WIDTH = 2.2
-local CAR_BODY_SIZE = Vector3.new(CAR_WIDTH, 0.7, 4.4)
 local CAR_BODY_Y = 0.72
-local CAR_CABIN_SIZE = Vector3.new(1.7, 0.6, 1.9)
-local CAR_CABIN_Y = 1.32
-local CAR_CABIN_Z = -0.15
-local CAR_WHEEL_SIZE = Vector3.new(0.68, 0.68, 0.68)
-local CAR_WHEEL_X = 1
-local CAR_WHEEL_Y = 0.34
-local CAR_WHEEL_Z = 1.45
 
 -- Buses are 8.6 long, 2.4 wide, canal teal, and carry a roof sign so they read as buses at zoom.
 local BUS_WIDTH = 2.4
@@ -232,13 +222,18 @@ local BUS_SIGN_Y = 2.14
 -- Model:PivotTo aims the PrimaryPart (the torso / the vehicle body), so the pivot height is the
 -- surface the feet or wheels rest on PLUS that part's centre offset. Feet land on the curb top,
 -- wheels on the asphalt: get one of these wrong and the whole crowd sinks into the ground.
-local PED_PIVOT_Y = LifePlan.GEOMETRY.sidewalkTopY + TORSO_Y
 local CAR_PIVOT_Y = LifePlan.GEOMETRY.roadTopY + CAR_BODY_Y
 local BUS_PIVOT_Y = LifePlan.GEOMETRY.roadTopY + BUS_BODY_Y
 
+--- Pivot height of one citizen: the curb top plus ITS OWN torso centre (the rig is scaled ±5% per
+--- citizen, so a short walker's pivot is lower than a tall one's — a single constant would float
+--- half the crowd above the kerb and sink the other half).
+local function pedPivotY(look: LifePlan.Appearance): number
+	return LifePlan.GEOMETRY.sidewalkTopY + LifePlan.RIG.pivotY * look.scale
+end
+
 local GLASS_COLOR = Color3.fromRGB(38, 46, 56)
 local WHEEL_COLOR = Color3.fromRGB(32, 34, 38)
-local TROUSER_COLOR = Color3.fromRGB(58, 63, 70) -- asphalt #3A3F46
 local BUS_BODY_COLOR = Color3.fromRGB(46, 139, 139) -- canal teal #2E8B8B
 
 -- Plan material names (strings — the plan stays engine-free) mapped to real materials. An
@@ -277,6 +272,12 @@ export type LifeStats = {
 	-- wallWalkers, a fixed ring of >= 6 in every phase), and that ring's length in studs.
 	wallCrowd: number,
 	wallRingStuds: number,
+	-- ROUND-11 #2: what the R6 look costs. Citizens are 6-part rigs plus a hair part on ~90% of the
+	-- crowd, so `citizenParts` is the LIVE count and `citizenPartsMax` the hard bound the ADR-009 cap
+	-- implies (400 x LifePlan.RIG.maxParts = 2,800, vs 400 x 5 = 2,000 before round-11: the arms and
+	-- the face decal are new).
+	citizenParts: number,
+	citizenPartsMax: number,
 }
 
 export type CityLifeModule = {
@@ -305,10 +306,14 @@ type Actor = {
 	-- The plan's lane inset in studs (vehicles only; already baked into `route`, kept for QA).
 	laneOffset: number,
 	-- Height the model pivot rides at: curb top + torso offset for people, asphalt + body offset
-	-- for vehicles (see PED_PIVOT_Y / CAR_PIVOT_Y / BUS_PIVOT_Y).
+	-- for vehicles (see pedPivotY / CAR_PIVOT_Y / BUS_PIVOT_Y).
 	baseY: number,
-	-- 1-based LifePlan.PALETTE index.
+	-- 1-based LifePlan.PALETTE index (roster/proxy colour: car paint, citizen fallback).
 	variant: number,
+	-- ROUND-11 #2: the citizen's skin/shirt/pants/hair/height profile (LifePlan.appearance). Set for
+	-- every actor because it is one hash per spawn and it removes a nil check from the ped path;
+	-- vehicles simply never read it.
+	look: LifePlan.Appearance,
 	-- Studs walked (pedestrians) — drives the bob without accumulating float error in t.
 	walked: number,
 	-- Cosmetic stop state (vehicles).
@@ -379,6 +384,9 @@ local lastRebuildAt = 0
 local lastDensity: { LifePlan.PoseOccupancy } = {}
 -- The canonical poses' computed exposure for the pool above (round-08, LifePlan.poseEstimates).
 local lastPoseEstimates: { LifePlan.PoseEstimate } = {}
+-- ROUND-11 #2: live part count of the citizen pool (6 or 7 per citizen), so the ADR-009 budget can
+-- be read instead of recomputed. Maintained by rebuildPool.
+local pedParts = 0
 -- ROUND-10: the plaza wall audience (LifePlan.wallWalkers) — counted out of the same pool, so the
 -- ADR-009 caps still hold and `stats().wallCrowd` plus `stats().npcs` always add up.
 local wallCount = 0
@@ -480,76 +488,127 @@ local function buildSidewalks(life: Folder): number
 	return count
 end
 
---- One citizen: legs, torso, head, hair — pivoted on a zero-size-free torso so the whole rig
---- follows a single Model:PivotTo. Torso carries the shirt colour, hair the hair colour.
+--- One citizen: a Roblox-classic R6 rig. LifePlan.rigParts owns the geometry (torso 2x2x1, head
+--- 1x1x1 with the bundled face decal, arms and legs 1x2x1, one hair part on 90% of the crowd),
+--- already scaled to this citizen's height jitter and painted with its skin / shirt / trousers /
+--- hair. This function only instantiates: the Torso comes first from the plan, so it is the model's
+--- PrimaryPart and one PivotTo still moves the whole rig.
 local function buildPedModel(actor: Actor): Model
-	local palette = LifePlan.variantColor(actor.variant)
-	local skin = LifePlan.SKIN_TONES[(actor.id - 1) % #LifePlan.SKIN_TONES + 1]
-	local hair = LifePlan.HAIR_COLORS[(actor.id - 1) % #LifePlan.HAIR_COLORS + 1]
-
 	local model = Instance.new("Model")
 	model.Name = `Ped_{actor.id}`
 
-	local torso = newPart("Torso", TORSO_SIZE, colorOf(palette), Enum.Material.SmoothPlastic)
-	local pivot = CFrame.new(Vector3.new(0, TORSO_Y, 0))
-	torso.CFrame = pivot
-	torso.Parent = model
-	model.PrimaryPart = torso
-
-	place(
-		model,
-		newPart("Head", HEAD_SIZE, colorOf(skin), Enum.Material.SmoothPlastic),
-		pivot,
-		Vector3.new(0, HEAD_Y - TORSO_Y, 0)
-	)
-	place(
-		model,
-		newPart("Hair", HAIR_SIZE, colorOf(hair), Enum.Material.SmoothPlastic),
-		pivot,
-		Vector3.new(0, HAIR_Y - TORSO_Y, 0)
-	)
-	for _, sign in { -1, 1 } do
-		place(
-			model,
-			newPart("Leg", LEG_SIZE, TROUSER_COLOR, Enum.Material.SmoothPlastic),
-			pivot,
-			Vector3.new(sign * LEG_X, LEG_Y - TORSO_Y, 0)
+	for _, spec in LifePlan.rigParts(actor.look) do
+		local part = newPart(
+			spec.name,
+			Vector3.new(spec.sx, spec.sy, spec.sz),
+			colorOf(spec.color),
+			Enum.Material.SmoothPlastic
 		)
+		part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z))
+		if spec.face then
+			-- The bundled Roblox smiley: 'rbxasset://textures/face.png' ships with the client, so this
+			-- costs no upload and cannot rot into a broken-asset box.
+			local decal = Instance.new("Decal")
+			decal.Name = FACE_DECAL_NAME
+			decal.Texture = LifePlan.RIG.faceTexture
+			decal.Face = Enum.NormalId.Front
+			decal.Parent = part
+		end
+		part.Parent = model
+		if model.PrimaryPart == nil then
+			model.PrimaryPart = part
+		end
 	end
 
+	-- ROUND-11 #2 QA: what a critic can read off one citizen without picking colours out of a
+	-- screenshot (LifeView also finds the limbs by name, see its walk-cycle section).
+	model:SetAttribute("hairStyle", actor.look.hairStyle)
+	model:SetAttribute("scale", actor.look.scale)
 	return model
 end
 
 --- A car: painted body, dark cabin and four wheel stubs (6 parts).
+-- Round-11: cars are DATA now — LifePlan.CAR_TYPES holds per-type part recipes (body/glass/
+-- wheels/lights/bumpers, sizes + pivot-relative offsets), and this builder instantiates the
+-- recipe for the car's deterministic type. Silhouettes differ per type; candy paint per car.
+local CAR_ROLE_COLORS: { [string]: Color3 } = {
+	glass = Color3.fromRGB(140, 210, 215),
+	wheel = Color3.fromRGB(43, 43, 43),
+	bumper = Color3.fromRGB(235, 235, 235),
+	headlight = Color3.fromRGB(255, 240, 200),
+	taillight = Color3.fromRGB(220, 50, 50),
+	detail = Color3.fromRGB(60, 60, 70),
+}
+
+local function rgbOf(rgb: LifePlan.Rgb): Color3
+	return Color3.fromRGB(rgb.r, rgb.g, rgb.b)
+end
+
 local function buildCarModel(actor: Actor): Model
 	local model = Instance.new("Model")
 	model.Name = `Car_{actor.id}`
 
-	local body = newPart(
-		"Body",
-		CAR_BODY_SIZE,
-		colorOf(LifePlan.variantColor(actor.variant)),
-		Enum.Material.SmoothPlastic
-	)
-	local pivot = CFrame.new(Vector3.new(0, CAR_BODY_Y, 0))
-	body.CFrame = pivot
-	body.Parent = model
-	model.PrimaryPart = body
+	local typeIndex = LifePlan.carTypeFor(actor.id)
+	local recipe = LifePlan.CAR_TYPES[typeIndex]
+	local paint = rgbOf(LifePlan.carPaintFor(actor.id, typeIndex))
 
-	place(
-		model,
-		newPart("Cabin", CAR_CABIN_SIZE, GLASS_COLOR, Enum.Material.Glass),
-		pivot,
-		Vector3.new(0, CAR_CABIN_Y - CAR_BODY_Y, CAR_CABIN_Z)
-	)
-	for _, xSign in { -1, 1 } do
-		for _, zSign in { -1, 1 } do
-			place(
-				model,
-				newPart("Wheel", CAR_WHEEL_SIZE, WHEEL_COLOR, Enum.Material.Plastic),
-				pivot,
-				Vector3.new(xSign * CAR_WHEEL_X, CAR_WHEEL_Y - CAR_BODY_Y, zSign * CAR_WHEEL_Z)
-			)
+	local pivotY = 1.35
+	if recipe.name == "van" then
+		pivotY = 1.95
+	elseif recipe.name == "pickup" then
+		pivotY = 1.35
+	elseif recipe.name == "sports" or recipe.name == "unionjack" then
+		pivotY = 1.15
+	elseif recipe.name == "wagon" then
+		pivotY = 1.25
+	end
+	local pivot = CFrame.new(0, pivotY, 0)
+
+	for partIndex, spec in recipe.parts do
+		local color: Color3
+		if spec.fixedColor ~= nil then
+			color = rgbOf(spec.fixedColor)
+		elseif spec.role == "body" then
+			color = paint
+		elseif spec.role == "glass" then
+			color = CAR_ROLE_COLORS.glass
+		elseif spec.role == "wheel" then
+			color = CAR_ROLE_COLORS.wheel
+		elseif spec.role == "headlight" then
+			color = CAR_ROLE_COLORS.headlight
+		elseif spec.role == "taillight" then
+			color = CAR_ROLE_COLORS.taillight
+		elseif spec.role == "bumper" then
+			color = CAR_ROLE_COLORS.bumper
+		else
+			color = CAR_ROLE_COLORS.detail
+		end
+
+		local part: BasePart
+		if spec.shape == "wedge" then
+			part = Instance.new("WedgePart")
+		else
+			part = Instance.new("Part")
+			if spec.shape == "cylinder" then
+				(part :: Part).Shape = Enum.PartType.Cylinder
+			end
+		end
+		part.Name = `{recipe.name}_{partIndex}_{spec.name}`
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanTouch = false
+		part.CanQuery = false
+		part.CastShadow = false
+		part.Size = Vector3.new(spec.size.x, spec.size.y, spec.size.z)
+		part.Color = color
+		part.Material = if spec.role == "glass"
+			then Enum.Material.Glass
+			elseif spec.role == "wheel" then Enum.Material.Plastic
+			elseif spec.role == "headlight" or spec.role == "taillight" then Enum.Material.Neon
+			else Enum.Material.SmoothPlastic
+		place(model, part, pivot, Vector3.new(spec.offset.x, spec.offset.y, spec.offset.z))
+		if partIndex == 1 then
+			model.PrimaryPart = part
 		end
 	end
 
@@ -905,7 +964,9 @@ local function folderFor(kind: string): Folder?
 	return busFolder
 end
 
---- A blank actor, with its batch state table allocated once and then mutated forever.
+--- A blank actor, with its batch state table allocated once and then mutated forever. `look` is
+--- ROUND-11's appearance profile, hashed from the actor id (one hash per spawn, and it saves a nil
+--- check in the ped path; vehicles never read it).
 local function newActor(id: number, kind: string, route: LifePlan.Route): Actor
 	local state: LifePlan.ActorState = { id = id, kind = kind, x = 0, z = 0, facing = 0 }
 	return {
@@ -919,6 +980,7 @@ local function newActor(id: number, kind: string, route: LifePlan.Route): Actor
 		laneOffset = 0,
 		baseY = 0,
 		variant = 1,
+		look = LifePlan.appearance(id),
 		walked = 0,
 		pauses = {},
 		pauseIndex = 1,
@@ -965,6 +1027,7 @@ local function rebuildPool(demand: Demand): ()
 	roster = {}
 	rosterEntries = {}
 	pedCount = 0
+	pedParts = 0
 	carCount = 0
 	busCount = 0
 
@@ -985,11 +1048,12 @@ local function rebuildPool(demand: Demand): ()
 		actor.speed = spot.speedStudsPerSec
 		actor.dir = if spot.reverse then -1 else 1
 		actor.t = spot.startT
-		actor.baseY = PED_PIVOT_Y
+		actor.baseY = pedPivotY(actor.look)
 		actor.variant = LifePlan.variantOf(spot.tintSeed)
 		actor.walked = spot.startT * 23
 		addActor(actor)
 		pedCount += 1
+		pedParts += LifePlan.rigPartCount(actor.look.hairStyle)
 	end
 	wallCount = #wallSpots
 
@@ -1006,12 +1070,13 @@ local function rebuildPool(demand: Demand): ()
 			actor.speed = spot.speedStudsPerSec
 			actor.dir = if spot.reverse then -1 else 1
 			actor.t = spot.startT
-			actor.baseY = PED_PIVOT_Y
+			actor.baseY = pedPivotY(actor.look)
 			actor.variant = LifePlan.variantOf(spot.tintSeed)
 			-- Desync the walk cycle so a row of citizens never bobs in lockstep.
 			actor.walked = spot.startT * 23
 			addActor(actor)
 			pedCount += 1
+			pedParts += LifePlan.rigPartCount(actor.look.hairStyle)
 		end
 	end
 
@@ -1170,6 +1235,14 @@ function CityLife.init(): ()
 		`[CityLife] {pedCount} citizens, {carCount} cars, {busCount} buses (phase {phase}, `
 			.. `{LifePlan.BATCH.headerBytes + #actors * LifePlan.BATCH.entryBytes} B/tick)`
 	)
+	-- ROUND-11 #2: the look costs parts. R6 rigs are 6 parts + a hair part on ~90% of the crowd, so
+	-- the hard bound is 400 x 7 = 2,800 (the pre-round-11 rig was 5 parts). Printed on every boot so
+	-- the ADR-009 budget is a number in the log, not a claim in a comment; stats() carries it too.
+	print(
+		`[CityLife] citizen parts {pedParts}/{LifePlan.LIMITS.people * LifePlan.RIG.maxParts} `
+			.. `(R6 rigs, <= {LifePlan.RIG.maxParts} each; sidewalks {LifePlan.COUNTS.sidewalks}, `
+			.. `citizens {pedParts}, cars {carCount * 6}, buses {busCount * 9})`
+	)
 	print(`[CityLife] density {densityLine()}`)
 	print(`[CityLife] pose beats {poseLine()}`)
 	print(
@@ -1193,6 +1266,8 @@ function CityLife.stats(): LifeStats
 		poseEstimates = lastPoseEstimates,
 		wallCrowd = wallCount,
 		wallRingStuds = LifePlan.wallRoute().length,
+		citizenParts = pedParts,
+		citizenPartsMax = LifePlan.LIMITS.people * LifePlan.RIG.maxParts,
 	}
 end
 
@@ -1237,6 +1312,7 @@ function CityLife.stop(): ()
 	roster = {}
 	rosterEntries = {}
 	pedCount = 0
+	pedParts = 0
 	carCount = 0
 	busCount = 0
 	inited = false
