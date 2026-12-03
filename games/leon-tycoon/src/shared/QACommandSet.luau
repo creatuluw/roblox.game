@@ -118,6 +118,16 @@ for _, name in CAMERA_POSES do
 	CAMERA_POSE_SET[name] = true
 end
 
+-- The capture viewport the critic rig shoots at (1690x1080, the MCP screenshot size). `Camera.spec`
+-- prints the LIVE camera ViewportSize and names the drift when it differs, so a frame that cannot be
+-- blind-compared with an earlier round is caught by the log instead of by a critic's eye (round-07).
+local CAPTURE_VIEWPORT = { x = 1690, y = 1080 }
+
+-- How long a capture pose is re-asserted before the camera is handed back (CameraRig.hold). The Studio
+-- MCP wrapper reclaims a Scriptable camera between tool calls, so a pose written once is gone by the
+-- time the screenshot runs; the hold re-asserts every frame and then auto-releases.
+local CAMERA_HOLD_SECONDS = 30
+
 -- The asset whose consumer nobody could find (round-01..round-03b: `rbxassetid://203785492 failed
 -- due to: Asset type does not match requested type`, 3x at client boot, script_grep found nothing).
 -- One number, owned here, so the client boot scan and the `Asset.scan` QA command cannot drift.
@@ -189,6 +199,26 @@ local ASSET_SCAN_BOOT_HINTS: { string } = {
 		.. "place's StarterGui/StarterPlayer/ReplicatedFirst trees and assets/CREDITS.md next",
 }
 
+-- ── asset scan closure (round-08) ─────────────────────────────────────────────────────────────
+-- ROUND-07 asked for a DECISION instead of a re-scan on every boot. Evidence, taken from the BUILT
+-- place and the source tree (`grep -c 203785492 build/leon-tycoon/dev.rbxlx` -> 4):
+--   * 4 textual occurrences of the id in the build, ALL of them inside this module's own source (the
+--     constant and its three comments) - i.e. the scan's own id, never a consumer;
+--   * 0 instances whose CONTENT properties (ASSET_CONTENT_PROPERTIES) name it, in the build or in the
+--     live DataModel (round-05's exhaustive, per-root walk).
+-- An id that no instance references, failing 3x before PlayerGui even exists, therefore comes from the
+-- engine or the Studio client plugin - not from this experience. Boot prints ONE closing line and stops
+-- walking; `Asset.scan` keeps the exhaustive walk for whoever wants to re-open the case.
+local ASSET_SCAN_EVIDENCE = {
+	buildOccurrences = 4,
+	buildOccurrencesOutsideThisModule = 0,
+	contentReferences = 0,
+	round = "round-08",
+}
+-- Boot no longer walks the DataModel. Kept as a VALUE (not a comment) so `Asset.scan` can print the
+-- status it is re-opening and a spec can pin the flag.
+local ASSET_SCAN_CLOSED = true
+
 -- The rate-limiter window every `Net.limiter` uses (src/shared/Net.luau, WINDOW_SECONDS). Mirrored
 -- here so the QA log can print the window it is actually measured against, and so a spec pins it:
 -- 6/min is a SLIDING 60 s window, not a calendar-minute bucket (the round-03b "+7s/+12s refused"
@@ -241,6 +271,8 @@ QACommandSet.MAX_SIMULATE_HOURS = MAX_SIMULATE_HOURS
 QACommandSet.SOUND_GROUPS = SOUND_GROUPS
 QACommandSet.INPUT_ACTIONS = INPUT_ACTIONS
 QACommandSet.CAMERA_POSES = CAMERA_POSES
+QACommandSet.CAPTURE_VIEWPORT = CAPTURE_VIEWPORT
+QACommandSet.CAMERA_HOLD_SECONDS = CAMERA_HOLD_SECONDS
 QACommandSet.ASSET_SCAN_ID = ASSET_SCAN_ID
 QACommandSet.ASSET_SCAN_ROOTS = ASSET_SCAN_ROOTS
 QACommandSet.ASSET_CONTENT_PROPERTIES = ASSET_CONTENT_PROPERTIES
@@ -621,6 +653,25 @@ local COMMANDS: { CommandSpec } = {
 		},
 		aliases = {},
 		example = 'Manage.open { slabId = "B12:S34" }',
+	},
+	-- ── round-08: the two screens the round-07 critic could not open at all (§10 cosmetics, LTY-20
+	-- boards). Both are client panels behind a client control, so the command only relays; the client
+	-- branch calls the SAME open path the row/chip does and prints the evidence line it got back.
+	{
+		name = "Cosmetics.open",
+		summary = "Open the §10 Cosmetics screen through the client's own panel API (the settings "
+			.. "panel's STYLE row calls the same open), so a capture can show it OPEN.",
+		args = {},
+		aliases = {},
+		example = "Cosmetics.open {}",
+	},
+	{
+		name = "Leaderboards.open",
+		summary = "Open the city map and swap its board for the LTY-20 leaderboards through the "
+			.. "client's own Boards chip, so a capture can show the boards OPEN.",
+		args = {},
+		aliases = {},
+		example = "Leaderboards.open {}",
 	},
 	{
 		name = "Offline.rejoin",
@@ -1060,6 +1111,62 @@ function QACommandSet.assetScanStamp(assetId: number, rows: { AssetScanRow }, hi
 	end
 	return `rbxassetid://{printedId}: no consumer in DataModel ({total} instance(s) checked across `
 		.. `{#rows} root(s), {#ASSET_CONTENT_PROPERTIES} content properties)`
+end
+
+--- Is the round-01..round-07 asset hunt closed? Boot reads this before deciding to walk (round-08).
+function QACommandSet.assetScanClosed(): boolean
+	return ASSET_SCAN_CLOSED
+end
+
+--- The ONE line boot prints INSTEAD of walking the DataModel (round-08 closure). Pure, so the spec
+--- pins the wording and the evidence numbers cannot drift from the report that quotes them.
+function QACommandSet.assetScanBootStamp(): string
+	local evidence = ASSET_SCAN_EVIDENCE
+	local printedId = string.format("%d", ASSET_SCAN_ID)
+	return `[asset-scan] id {printedId} absent from place + build `
+		.. `({evidence.buildOccurrences} build hit(s), {evidence.buildOccurrencesOutsideThisModule} `
+		.. `outside this module; {evidence.contentReferences} content-property reference(s)) - `
+		.. `error originates outside the game (engine/plugin); closing as environmental. `
+		.. `Boot walk stopped; Asset.scan still walks on demand`
+end
+
+-- ── deterministic capture (round-08) ──────────────────────────────────────────────────────────
+-- ROUND-07 CRITIC: "Camera.spec prints the viewport but nothing says whether it is the RIGHT one".
+-- The predicate AND the wording live here (pure), so the client branch, the help text, a spec and a
+-- playtest note cannot disagree about what a comparable frame is.
+
+--- The canonical capture size, as a value (1690x1080).
+function QACommandSet.captureViewport(): { x: number, y: number }
+	return { x = CAPTURE_VIEWPORT.x, y = CAPTURE_VIEWPORT.y }
+end
+
+--- True when a live camera viewport is exactly the capture size. No tolerance: 1690x1080 is what the
+--- rig shoots, and one pixel off is one pixel of an uncomparable frame.
+function QACommandSet.viewportMatches(width: number, height: number): boolean
+	local w = math.floor(finiteNumber(width, -1) + 0.5)
+	local h = math.floor(finiteNumber(height, -1) + 0.5)
+	return w == CAPTURE_VIEWPORT.x and h == CAPTURE_VIEWPORT.y
+end
+
+--- The clause `Camera.spec` prints after moving the camera: the live viewport plus a verdict. A size
+--- that cannot be read prints WARNING (never a silent pass); a different size names BOTH deltas.
+function QACommandSet.captureViewportStamp(width: number, height: number): string
+	local w = math.floor(finiteNumber(width, 0) + 0.5)
+	local h = math.floor(finiteNumber(height, 0) + 0.5)
+	local expected = `{CAPTURE_VIEWPORT.x}x{CAPTURE_VIEWPORT.y}`
+	if w <= 0 or h <= 0 then
+		return `viewport=unknown expected={expected} WARNING cannot prove the capture size`
+	end
+	if w == CAPTURE_VIEWPORT.x and h == CAPTURE_VIEWPORT.y then
+		return `viewport={w}x{h} match expected={expected}`
+	end
+	return `viewport={w}x{h} DRIFT dx={w - CAPTURE_VIEWPORT.x} dy={h - CAPTURE_VIEWPORT.y} `
+		.. `expected={expected} - WARNING this frame cannot be blind-compared with an earlier round`
+end
+
+--- How long a capture pose is re-asserted before the camera is handed back (CameraRig.hold).
+function QACommandSet.captureHoldSeconds(): number
+	return CAMERA_HOLD_SECONDS
 end
 
 -- ── map header counts (round-06) ────────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 {
-  "run": "#34 investigate node — round-07 bundle verification pass",
+  "run": "#34 investigate node — round-07 bundle verification pass; re-verified by run #38 investigate node (2026-12-03)",
   "date": "2026-12-03",
   "checks": [
     { "id": "handler-coverage", "check": "QA handler coverage 33/33 commands", "source": "logs/console-boot.txt:19 ('handler coverage 33/33 commands (0 missing, 0 orphaned)'; round-07 adds Camera.spec, 32->33) + data/qa-state.json boot.handlerCoverage", "result": "PASS" },
@@ -15,5 +15,11 @@
     { "id": "gate-head", "check": "gate re-run at HEAD cf7ff0f green", "source": "logs/gate-run-head.txt: 627 passed / 0 failed / 25 files, GATE GREEN, EXIT=0 (clean git worktree; working-tree run 1 RED only from uncommitted WIP selene warning)", "result": "PASS" },
     { "id": "typography", "check": "judged Theme.luau fonts: BuilderSans (UI) + RobotoMono (all numbers)", "source": "git show round-07:games/leon-tycoon/src/client/ui/Theme.luau lines 89-90: SANS_FAMILY='rbxasset://fonts/families/BuilderSans.json', MONO_FAMILY='rbxasset://fonts/families/RobotoMono.json' (round-04 40963b9 type system)", "result": "PASS", "shots": ["shots/after-ui-hud.jpg", "shots/after-ui-manage-OPEN.jpg", "shots/after-ui-map-OPEN.jpg"], "note": "all three UI captures judged this round show the BuilderSans UI + RobotoMono numerals contract" }
   ],
-  "summary": "12/12 checks PASS. Round-07 judgment stands at 10 ACCEPT / 10 REJECT, avg 7.90 (corrected from stale 9/11/7.80 headline), 7 new bugs + RESEND list unchanged; bundle internally consistent and pinned to tag round-07 (057502d)."
+  "rechecks": [
+    { "id": "verdict-recount-r38", "check": "mechanical recount from data/scores.json rows: 10 ACCEPT / 10 REJECT, r07 avg 7.90", "source": "node -e count over scores.json rows: ACCEPT=10 (B8,C14,C15,C16,C17,C18,D20,E1,R8,R9), REJECT=10 (A1,A2,A3,A4,A5,A7,B9,B10,B11,D19), sum 158/20 = 7.9000; all 20 (id,r06,r07,verdict) rows re-diffed vs ROUND.md verdict table: 20/20 identical", "result": "PASS" },
+    { "id": "build-identity-r38", "check": "build identity pinned: tag round-07 = 057502d, HEAD at run #38 = dd61300, evidence-only delta", "source": "git rev-parse round-07^{commit} = 057502d671ff2614b6807a90b6aba85d9aa7d7f6 (annotated tag object c9319860); git rev-parse HEAD = dd61300f6c2d7f3a789e38be47d4f5be97b78b36; git diff --name-only cf7ff0f dd61300 = 44 files, 0 outside games/leon-tycoon/design/rounds/round-07/", "result": "PASS" },
+    { "id": "integrity-r38", "check": "bundle integrity re-sweep: all evidence artifacts present + non-empty, shared md5 shots-vs-MT-refs = 0", "source": "logs/bundle-integrity-r38.txt: 17 shots + 8 ab jpg + KEY_blind.txt + 4 log txts + 8 vision-fallback-raw + 4 data files, empty-count 0; 'PASS: shared md5 count = 0'; ab sanity map pair1_X==after-avenue, pair2_Y==after-business-row, pair3_X==after-bakery-corner, pair4_Y==after-aerial", "result": "PASS", "note": "supersedes the misleading early 'OVERLAP FOUND' line in old bundle-integrity.txt (wrong relative path artifact)" },
+    { "id": "gate-head-r38", "check": "gate re-run at HEAD dd61300 in clean detached worktree: selene 0/0, tests 627/0/25, GATE GREEN, exit 0", "source": "logs/gate-run-head-r38.txt: '0 errors / 0 warnings', 'tests: 627 passed, 0 failed, 25 files', 'GATE GREEN - leon-tycoon', 'EXIT=0'; worktree E:/roblox.game-headcheck-r38 removed after run", "result": "PASS" }
+  ],
+  "summary": "12/12 checks PASS (run #34) + 4/4 re-checks PASS (run #38). Round-07 judgment stands at 10 ACCEPT / 10 REJECT, avg 7.90 (corrected from stale 9/11/7.80 headline), 7 new bugs + RESEND list unchanged; bundle internally consistent, pinned to tag round-07 (057502d), HEAD dd61300 adds evidence only, gate green at dd61300."
 }

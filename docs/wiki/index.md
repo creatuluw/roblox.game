@@ -7,7 +7,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 112 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T07:06:34.559Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 115 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T12:37:39.693Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -126,6 +126,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Specs are linted not type-checked; selene fails on module-name type annotations](learnings/specs-are-linted-not-type-checked.md) — Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene —
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named `nul`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it before committing wh
 - [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If `screen_capture` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. Restoring the window
+- [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: `--task EditPlace --placeId ...`. This solves the recurring problem of 
 - [Studio edit lock blocks place uploads with 'Server is busy'](learnings/studio-edit-lock-blocks-place-uploads.md) — While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cl
 - [Studio MCP pipeline verified end-to-end on LeonTycoon](learnings/studio-mcp-pipeline-verified-end-to-end.md) — The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, `pers
 - [Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas](learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md) — Studio MCP facts for E:\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops:
@@ -136,6 +137,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](learnings/studio-ships-studiomcp-exe-not-mcp-bat.md) — Current Roblox Studio builds bundle MCP support as `StudioMCP.exe`; older docs/layouts referencing `mcp.bat` no longer apply. The studio-mcp wrapper was rewritt
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife `supervise()` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly (with a console prin
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats `/PID` flags (use double-sla
+- [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, `pi -p` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
 - [wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install](learnings/wally-ignores-server-and-dev-sections.md) — Symptom
 - [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads show
 
@@ -143,6 +145,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 
 - [~10-14 archetypes for v1 (focused scope over faithful)](preferences/archetypes-v1-focused-scope.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark
 - [Judge screenshots with native vision — no external vision delegation](preferences/judge-screenshots-with-native-vision.md) — PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context
+- [Signage technology switch to BillboardGui](preferences/signage-technology-switch-to-billboardgui.md) — Name signs should use BillboardGui rather than surface/legacy signage — they render crisp at any distance, matching MT's always-readable name behavior.
 <!-- wiki-nav:end -->
 
 An [OKF](https://github.com/earendil-works/okf) bundle documenting this project.

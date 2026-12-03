@@ -68,6 +68,11 @@ local Hud = require(uiFolder:WaitForChild("Hud"))
 local ManagePanel = require(uiFolder:WaitForChild("ManagePanel"))
 local CityMap = require(uiFolder:WaitForChild("CityMap"))
 local SettingsPanel = require(uiFolder:WaitForChild("SettingsPanel"))
+-- Round-08 QA relays: both panels are built by ANOTHER screen (SettingsPanel owns Cosmetics, CityMap
+-- owns Leaderboards), so the relay resolves the live instance through each module's `current` handle
+-- instead of reaching into those screens' internals.
+local CosmeticsPanel = require(uiFolder:WaitForChild("CosmeticsPanel"))
+local LeaderboardPanel = require(uiFolder:WaitForChild("LeaderboardPanel"))
 local Theme = require(uiFolder:WaitForChild("Theme"))
 local LifeView = require(script:WaitForChild("life"):WaitForChild("LifeView"))
 
@@ -483,7 +488,15 @@ local function reportAssetScan(assetId: number): ()
 	end
 end
 
+-- ROUND-08: the hunt is CLOSED at boot. The id is not referenced by any instance in the place or the
+-- build (evidence in QACommandSet.ASSET_SCAN_EVIDENCE: 4 textual hits, all inside this game's own QA
+-- module; 0 content-property references), so the error comes from the engine/Studio plugin, not from
+-- this experience. One line, no walk - and `Asset.scan` still runs the exhaustive walk on demand.
 task.delay(2, function()
+	if QACommandSet.assetScanClosed() then
+		print(QACommandSet.assetScanBootStamp())
+		return
+	end
 	reportAssetScan(ASSET_SCAN_ID)
 end)
 
@@ -552,14 +565,46 @@ local function onQACommand(action: unknown, args: unknown): ()
 			warn(`[QA] Camera.spec without a known pose (got {tostring(pose)})`)
 			return
 		end
+		-- ROUND-08: a single CFrame write does not survive the Studio MCP wrapper (it reclaims a
+		-- Scriptable camera between tool calls), so the pose is HELD: CameraRig re-asserts it every
+		-- frame for the advertised window and then hands the camera back by itself.
+		local poseCFrame = CFrame.new(poseData.pos, poseData.look)
+		local held = CameraRig.hold(poseCFrame, QACommandSet.captureHoldSeconds())
 		local cam = workspace.CurrentCamera
-		cam.CameraType = Enum.CameraType.Scriptable
-		cam.CFrame = CFrame.new(poseData.pos, poseData.look)
-		local vp = cam.ViewportSize
+		local vp = if cam ~= nil then cam.ViewportSize else Vector2.zero
 		print(
-			`[QA] Camera.spec {pose} -> viewport={vp.X}x{vp.Y} cframe=`
-				.. `{cam.CFrame.Position} look={cam.CFrame.LookVector}`
+			`[QA] Camera.spec {pose} -> {QACommandSet.captureViewportStamp(vp.X, vp.Y)} `
+				.. `hold={held}s holding={tostring(CameraRig.holding())} `
+				.. `cframe={poseCFrame.Position} look={poseCFrame.LookVector}`
 		)
+		return
+	end
+
+	if name == "Cosmetics.open" then
+		local panel = CosmeticsPanel.current
+		if panel == nil then
+			warn(
+				"[QA] Cosmetics.open - the cosmetics screen is not built yet (SettingsPanel owns it)"
+			)
+			return
+		end
+		-- The panel's own qaOpen: paint, show, and report what the screen says (same open() the
+		-- settings panel's STYLE row calls, so the capture cannot show an unreachable screen).
+		print(`[QA] Cosmetics.open -> {panel.qaOpen()}`)
+		return
+	end
+
+	if name == "Leaderboards.open" then
+		local panel = LeaderboardPanel.current
+		if panel == nil then
+			warn("[QA] Leaderboards.open - the boards panel is not built yet (CityMap owns it)")
+			return
+		end
+		-- The boards live INSIDE the map screen (the chip swaps the board), so open the map first.
+		if not cityMapApi.isOpen() then
+			cityMapApi.open()
+		end
+		print(`[QA] Leaderboards.open -> {panel.qaOpen()} map={tostring(cityMapApi.isOpen())}`)
 		return
 	end
 

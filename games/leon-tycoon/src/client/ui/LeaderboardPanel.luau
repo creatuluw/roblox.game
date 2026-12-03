@@ -77,6 +77,9 @@ export type PanelApi = {
 	apply: (payload: unknown) -> boolean,
 	-- The snapshot currently rendered (nil before the first payload).
 	snapshot: () -> LeaderboardLogic.Snapshot?,
+	--- QA hook (round-08): open through the Boards chip's own toggle and return the evidence line the
+	--- `Leaderboards.open` client relay prints (which board, how many rows, which day).
+	qaOpen: () -> string,
 }
 
 -- ── Payload decoding ───────────────────────────────────────────────────────────────────────────
@@ -221,6 +224,10 @@ type Column = {
 }
 
 local LeaderboardPanel = {}
+
+--- The panel currently built in this client, set by build(). The QA relay (src/client/init.client.luau)
+--- resolves it here because CityMap owns the only instance and the relay has no other handle.
+LeaderboardPanel.current = nil :: PanelApi?
 
 --- Build the overlay + its toggle chip. The overlay starts hidden.
 function LeaderboardPanel.build(deps: Deps): PanelApi
@@ -497,6 +504,19 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 		return frame.Visible
 	end
 
+	function api.qaOpen(): string
+		if not frame.Visible then
+			api.toggle()
+		end
+		local live = current
+		if live == nil then
+			return `leaderboards open={tostring(frame.Visible)} snapshot=none yet `
+				.. `(waiting for LeaderboardSync)`
+		end
+		return `leaderboards open={tostring(frame.Visible)} board="{live.count.header}" `
+			.. `rows={live.count.total} avg_rows={live.avg.total} day={live.day}`
+	end
+
 	chip.Activated:Connect(function()
 		api.toggle()
 	end)
@@ -524,6 +544,7 @@ function LeaderboardPanel.build(deps: Deps): PanelApi
 	end)
 
 	repaint()
+	LeaderboardPanel.current = api
 	return api
 end
 

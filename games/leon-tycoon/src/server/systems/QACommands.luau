@@ -1560,6 +1560,31 @@ local function manageOpen(player: Player, parsed: ParsedArgs): Response
 	return ok({ slabId = target, archetype = record.archetype, dispatched = true })
 end
 
+--- Cosmetics.open {}: the §10 cosmetics screen on screen. A server cannot press the settings panel's
+--- STYLE row (it is a client control), so this only relays; the client branch calls the panel's own
+--- `qaOpen` - the same open() the row calls - and prints the evidence line it got back.
+local function cosmeticsOpen(player: Player, _parsed: ParsedArgs): Response
+	if not dispatchToClient(player, "Cosmetics.open", {}) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(
+		`[QA] Cosmetics.open - dispatched to {player.Name}'s client (the settings STYLE row path)`
+	)
+	return ok({ dispatched = true })
+end
+
+--- Leaderboards.open {}: the map's LTY-20 boards on screen. The Boards chip is a client control, so the
+--- relay opens the map and swaps the board through the chip's own toggle.
+local function leaderboardsOpen(player: Player, _parsed: ParsedArgs): Response
+	if not dispatchToClient(player, "Leaderboards.open", {}) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(
+		`[QA] Leaderboards.open - dispatched to {player.Name}'s client (the map Boards chip path)`
+	)
+	return ok({ dispatched = true })
+end
+
 --- Offline.rejoin {hours}: the rejoin side of LTY-16, printed. Offline.simulate already replayed the
 --- catch-up but returned the digest silently; this prints every settled DAY of it, in panel order, so a
 --- critic can quote what the player sees after coming back.
@@ -1833,6 +1858,9 @@ local handlers: { [string]: Handler } = {
 	["Offline.rejoin"] = offlineRejoin,
 	["Campaign.drive"] = campaignDrive,
 	["Upgrade.drive"] = upgradeDrive,
+	-- Round-08: the two screens the round-07 critic could not open (§10 cosmetics, LTY-20 boards).
+	["Cosmetics.open"] = cosmeticsOpen,
+	["Leaderboards.open"] = leaderboardsOpen,
 }
 
 local function handle(player: Player, command: string, args: Args): Response

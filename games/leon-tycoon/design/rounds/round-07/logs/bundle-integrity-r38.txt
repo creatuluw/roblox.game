@@ -1,0 +1,66 @@
+=== round-07 bundle integrity re-sweep (run #38 investigate node, 2026-12-03T12:16:06Z) ===
+All paths absolute. Prior bundle-integrity.txt 'OVERLAP FOUND' line was an artifact of a wrong relative path — this sweep is authoritative.
+
+--- shots/ (expect 17 jpg, all non-empty) ---
+17
+empty-count: 0
+
+--- ab/ (expect 8 jpg + KEY_blind.txt) ---
+8
+-rw-r--r-- 1 PTW 197121 129 Dec  3 08:36 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/KEY_blind.txt
+empty-count: 0
+
+--- logs/ txt evidence ---
+-rw-r--r-- 1 PTW 197121   7704 Dec  3 09:34 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/logs/console-boot.txt
+-rw-r--r-- 1 PTW 197121    856 Dec  3 09:32 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/logs/gate-run.txt
+-rw-r--r-- 1 PTW 197121 374915 Dec  3 12:24 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/logs/gate-run-head.txt
+-rw-r--r-- 1 PTW 197121   7010 Dec  3 09:34 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/logs/qa-transcript.txt
+--- logs/vision-fallback-raw (expect 8) ---
+8
+empty-count: 0
+
+--- data/ (expect 4 files) ---
+-rw-r--r-- 1 PTW 197121  2212 Dec  3 12:25 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/data/build.json
+-rw-r--r-- 1 PTW 197121  5552 Dec  3 09:33 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/data/qa-state.json
+-rw-r--r-- 1 PTW 197121 10131 Dec  3 12:24 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/data/scores.json
+-rw-r--r-- 1 PTW 197121  4530 Dec  3 12:25 /e/roblox.game/games/leon-tycoon/design/rounds/round-07/data/verification.json
+
+--- md5 overlap check: 17 shots vs MT refs (mt_09/mt_10/mt_11/mt_12) ---
+c2ff9c507fc3f50edac0a7111a3ae257 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-3bakeries.jpg
+578f9bbd7a1626310cb53be5d83d0eb9 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-aerial.jpg
+488a79489a3a4e7edf1b843b1dce3dac */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-avenue.jpg
+9bf3a6c4ae36abc3b35123b11a83deba */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-bakery-corner.jpg
+8e5306e4e9d0c5ba9150766aa695f920 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-business-row.jpg
+ecf1db600a3ca5fd0849e7f4dace0101 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-golden-17h.jpg
+429fa0f08dd06f305db38bf9c2d15abd */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-night-22h-aerial.jpg
+c30295df514e3c95f348adca8bdca7f4 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-night-22h-street.jpg
+ceedaf0f76ed4892a7f5f119784b7eb4 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-plaza.jpg
+2700ebef10c1679add366efeaa2f5dfd */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-street-noon.jpg
+a9f61472dcf401755460c7196a690a9f */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-chip-OK.jpg
+2589d52ce127fc613e14c77ed317e622 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-cosmetics.jpg
+4f43a41802ea9aa6dcce6fa961ef2688 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-hud.jpg
+7b2429582ccedb54d55aca26df9abda7 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-leaderboard.jpg
+a5136fc21f7ef8173165ec6f5171d3a4 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-manage-OPEN.jpg
+2906bc2a3afd221c86eb88a393b953b1 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-map-OPEN.jpg
+1643f03c9ef4385019e05154aa5d1a7d */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-ui-settings.jpg
+1487e0eb1035c7d92232ea864a065612 *E:/roblox.game/docs/reference/visual-refs/monopoly-tycoon/mt_09_oldgames_9.jpg
+ed250dafddcf9794424b76d76fe85659 *E:/roblox.game/docs/reference/visual-refs/monopoly-tycoon/mt_10_oldgames_10.jpg
+dc0e8d597ec3d8b5b73b98706fed62a9 *E:/roblox.game/docs/reference/visual-refs/monopoly-tycoon/mt_11_pcgames_97991.jpg
+6d3e59416701b142f1906b36a25d2108 *E:/roblox.game/docs/reference/visual-refs/monopoly-tycoon/mt_12_nexusmods_full.png
+
+PASS: shared md5 count = 0
+
+--- ab pair sanity map (per ab/KEY_blind.txt) ---
+488a79489a3a4e7edf1b843b1dce3dac */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair1_X.jpg
+1487e0eb1035c7d92232ea864a065612 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair1_Y.jpg
+ed250dafddcf9794424b76d76fe85659 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair2_X.jpg
+8e5306e4e9d0c5ba9150766aa695f920 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair2_Y.jpg
+9bf3a6c4ae36abc3b35123b11a83deba */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair3_X.jpg
+dc0e8d597ec3d8b5b73b98706fed62a9 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair3_Y.jpg
+6d3e59416701b142f1906b36a25d2108 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair4_X.jpg
+578f9bbd7a1626310cb53be5d83d0eb9 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/ab/pair4_Y.jpg
+expect: pair1_X == after-avenue | pair2_Y == after-business-row | pair3_X == after-bakery-corner | pair4_Y == after-aerial
+488a79489a3a4e7edf1b843b1dce3dac */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-avenue.jpg
+8e5306e4e9d0c5ba9150766aa695f920 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-business-row.jpg
+9bf3a6c4ae36abc3b35123b11a83deba */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-bakery-corner.jpg
+578f9bbd7a1626310cb53be5d83d0eb9 */e/roblox.game/games/leon-tycoon/design/rounds/round-07/shots/after-aerial.jpg

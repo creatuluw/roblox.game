@@ -380,6 +380,61 @@ end
 -- Props
 -- ---------------------------------------------------------------------------------------------
 
+-- ── ROUND-08 SIGNAGE: the plaza's name TAGS ────────────────────────────────────────────────
+-- The plaza plates (ADVISOR, PLAZA MAYOR, AUCTION BOARD, the two leaderboard wall titles) are
+-- SurfaceGui text on brass or brick — legible in Studio, unreadable in a compressed capture (round-07
+-- evidence: PLAZA MAYOR transcribed 0 times from the plaza pose). Same fix as the shops: hang a
+-- BillboardGui over the plate. Its TextLabel is rasterised at SCREEN resolution, so the glyphs never
+-- resample; Size's scale components are STUD extents, so the tag stays proportional to its plate.
+local SIGN_TAG_INK = Color3.fromRGB(255, 255, 255)
+local SIGN_TAG_BACKING = Color3.fromRGB(74, 85, 104) -- slate #4A5568
+local SIGN_TAG_BACKING_ALPHA = 0.18
+local SIGN_TAG_MAX_DISTANCE = 150
+local SIGN_TAG_FILL = UDim2.fromScale(0.94, 0.88)
+
+--- Hang a name tag `lift` studs above a plate's centre (clear of the plate and its frame), `sizeX` x
+--- `sizeY` studs, always facing the camera. AlwaysOnTop stays FALSE so a tag never bleeds through the
+--- park trees or the wall in front of it; LightInfluence = 0 keeps it readable at night.
+local function addSignTag(
+	part: BasePart,
+	text: string,
+	sizeX: number,
+	sizeY: number,
+	lift: number
+): ()
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "NameTag"
+	gui.Size = UDim2.fromScale(sizeX, sizeY)
+	gui.StudsOffset = Vector3.new(0, lift, 0)
+	gui.MaxDistance = SIGN_TAG_MAX_DISTANCE
+	gui.AlwaysOnTop = false
+	gui.LightInfluence = 0
+	gui.ClipsDescendants = false
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Name"
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.5)
+	label.Size = SIGN_TAG_FILL
+	label.BackgroundColor3 = SIGN_TAG_BACKING
+	label.BackgroundTransparency = SIGN_TAG_BACKING_ALPHA
+	label.BorderSizePixel = 0
+	label.FontFace = SIGN_FONT
+	-- Caps, one line, filling the plate: a plaza sign is a sign, not a sentence.
+	label.Text = string.upper(text)
+	label.TextColor3 = SIGN_TAG_INK
+	label.TextScaled = true
+	label.TextWrapped = false
+	label.TextTruncate = Enum.TextTruncate.None
+	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	label.TextStrokeTransparency = 0.35
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.Parent = gui
+
+	gui.Parent = part
+end
+
 --- One leaderboard wall: a brick billboard on two brass legs with a brass frame and three empty
 --- panels (header / list / footer). `faceX`/`faceZ` is the unit direction its readable face points.
 local function buildLeaderboardWall(
@@ -458,6 +513,9 @@ local function buildLeaderboardWall(
 	-- The title is a sibling of the three panels, not a child of Panel1: the panels are the M2 slot and
 	-- stay empty, so the board reader can plant its own text without fighting ours.
 	makeLabel(surface, "Title", title, UDim2.fromScale(0.06, 0.08), UDim2.fromScale(0.88, 0.14))
+	-- ROUND-08: the wall's own name as a screen-resolution tag over its brass top rail, so "BUSINESS
+	-- COUNT" is transcribable from the plaza pose instead of being a smear on an 8.5-stud wall.
+	addSignTag(body, title, WALL_WIDTH * 0.62, 1.8, WALL_HEIGHT / 2 + 1.3)
 	return model
 end
 
@@ -568,6 +626,8 @@ local function buildAuctionBoard(parent: Instance, x: number, z: number, groundY
 		UDim2.fromScale(0.05, 0.07),
 		UDim2.fromScale(0.9, 0.14)
 	)
+	-- ROUND-08: the board's name as a screen-resolution tag above its top trim (A7).
+	addSignTag(body, "AUCTION BOARD", AUCTION_WIDTH * 0.78, 1.7, AUCTION_HEIGHT / 2 + 1.2)
 	for row = 1, 5 do
 		local top = (row - 1) / 5
 		local frame = makePanel(
@@ -670,6 +730,9 @@ local function buildAdvisorStand(parent: Instance, x: number, z: number, groundY
 		UDim2.fromScale(0.04, 0.06),
 		UDim2.fromScale(0.92, 0.88)
 	)
+	-- ROUND-08: the kiosk's name as a screen-resolution tag above the brass sign (A7 asks for the
+	-- plaza kiosk name to be legible, which a 1.6-stud brass plate on a 4.2-stud face never was).
+	addSignTag(board, "ADVISOR", 3.8, 1.5, 1.9)
 end
 
 --- The brass frame around the slate spawn inlay, so the spawn reads as a plaza medallion instead of
@@ -729,6 +792,9 @@ local function buildNameplate(parent: Instance, centreX: number, z: number, grou
 		UDim2.fromScale(0.04, 0.05),
 		UDim2.fromScale(0.92, 0.9)
 	)
+	-- ROUND-08 / A7: PLAZA MAYOR was transcribed 0 times in round-06. The plate keeps its SurfaceGui
+	-- and gains a screen-resolution tag 2.6 studs above it (above the plinth, clear of the avenue).
+	addSignTag(plate, "PLAZA MAYOR", 7.2, 1.7, 2.6)
 end
 
 --- One bench: two slate legs, a brass seat, a brass back. Every bench turns its front at the plaza

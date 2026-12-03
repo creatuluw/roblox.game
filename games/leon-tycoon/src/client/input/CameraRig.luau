@@ -27,6 +27,11 @@
 --          local rig = CameraRig.current
 --          if rig ~= nil then rig.release("screenshot") end
 --      `release` restores CameraType.Custom and never touches the camera afterwards.
+--   5. QA CAPTURE HOLD (round-08): `CameraRig.hold(cframe, seconds)` takes the camera for a bounded
+--      window and RE-ASSERTS it every frame, because the Studio MCP screenshot wrapper resets a
+--      Scriptable camera between tool calls - a pose written once is gone by the time the capture
+--      runs. The hold releases itself (CameraType.Custom) when the window ends, so a playtest is
+--      never left with a frozen camera, and `releaseHold()` is exported for the `stop` case.
 --
 -- Respawn: the focus point is resolved every frame, so a new character is followed automatically;
 -- the rig releases on CharacterRemoving (a dead character has no focus, and a frozen camera during
@@ -104,6 +109,39 @@ CameraRig.LIMITS = {
 --- `CameraRig.current.release("screenshot")` to take the camera without a fight (see header).
 CameraRig.current = nil :: Api?
 
+-- ── QA capture hold (round-08) ────────────────────────────────────────────────────────────────
+-- One hold at a time: a second `hold` from the same window REPLACES the pose and restarts the clock
+-- instead of stacking connections. `HOLD_SECONDS` is the default window (QACommandSet mirrors it, so
+-- the QA help text and this module cannot advertise different numbers).
+local HOLD_SECONDS = 30
+
+type Hold = {
+	cframe: CFrame,
+	deadline: number,
+	connection: RBXScriptConnection?,
+}
+
+local activeHold: Hold? = nil
+
+--- Give the camera back after a hold: disconnect first (so no frame can re-assert), then restore the
+--- default controller only when the camera is still the one we took.
+local function releaseHold(reason: string?): ()
+	local hold = activeHold
+	if hold == nil then
+		return
+	end
+	activeHold = nil
+	local connection = hold.connection
+	if connection ~= nil then
+		connection:Disconnect()
+	end
+	local cam = workspace.CurrentCamera
+	if cam ~= nil and cam.CameraType == Enum.CameraType.Scriptable then
+		cam.CameraType = Enum.CameraType.Custom
+	end
+	print(`[camera] qa-hold released ({reason or "window"}) - camera handed back`)
+end
+
 local DEFAULT_DISTANCE = 62
 local DEFAULT_PITCH = 46
 local DEFAULT_YAW = 0
@@ -172,6 +210,75 @@ function CameraRig.offset(distance: number, pitch: number, yaw: number): Vector3
 		math.sin(pitchRad) * CameraRig.clampDistance(distance),
 		math.cos(yawRad) * horizontal
 	)
+end
+
+--- Take the camera for a QA capture and KEEP it at `cframe` for `seconds` (default 30). Re-asserts
+--- CameraType + CFrame every Heartbeat so a wrapper that resets the camera between tool calls cannot
+--- move the frame, then hands the camera back by itself. Returns the window in seconds (0 = no camera
+--- to hold). Engine-bound, so it is covered by the playtest, not by a Lune spec.
+function CameraRig.hold(cframe: CFrame, seconds: number?): number
+	local duration = HOLD_SECONDS
+	if seconds ~= nil and seconds == seconds and seconds > 0 then
+		duration = seconds :: number
+	end
+	local existing = activeHold
+	if existing ~= nil then
+		-- Same window, new pose: keep the single connection, move the target and restart the clock.
+		existing.cframe = cframe
+		existing.deadline = os.clock() + duration
+		local cam = workspace.CurrentCamera
+		if cam ~= nil then
+			cam.CameraType = Enum.CameraType.Scriptable
+			cam.CFrame = cframe
+		end
+		return duration
+	end
+	local cam = workspace.CurrentCamera
+	if cam == nil then
+		return 0
+	end
+	-- The rig draws every frame while engaged, so it must let go BEFORE the hold takes over (and it
+	-- re-engages on the next camera gesture, which is exactly the protocol in the header).
+	local rig = CameraRig.current
+	if rig ~= nil then
+		rig.release("qa-hold")
+	end
+	cam.CameraType = Enum.CameraType.Scriptable
+	cam.CFrame = cframe
+	local hold: Hold = { cframe = cframe, deadline = os.clock() + duration, connection = nil }
+	hold.connection = RunService.Heartbeat:Connect(function()
+		if activeHold ~= hold then
+			return
+		end
+		if os.clock() >= hold.deadline then
+			releaseHold(`{math.floor(duration)}s window`)
+			return
+		end
+		local live = workspace.CurrentCamera
+		if live == nil then
+			return
+		end
+		if live.CameraType ~= Enum.CameraType.Scriptable then
+			live.CameraType = Enum.CameraType.Scriptable
+		end
+		live.CFrame = hold.cframe
+	end)
+	activeHold = hold
+	print(
+		`[camera] qa-hold {math.floor(duration)}s - re-asserting the Scriptable pose every frame `
+			.. `(a wrapper reset cannot move it)`
+	)
+	return duration
+end
+
+--- True while a hold owns the camera. `Camera.spec` prints it, so "the pose is still held" is a log fact.
+function CameraRig.holding(): boolean
+	return activeHold ~= nil
+end
+
+--- Drop a hold early (the `stop`/teardown case). Idempotent.
+function CameraRig.releaseHold(): ()
+	releaseHold("caller")
 end
 
 local function isGamepad(kind: Enum.UserInputType): boolean
@@ -433,6 +540,9 @@ function CameraRig.build(deps: Deps?): Api
 	end
 
 	function api.destroy(): ()
+		if activeHold ~= nil then
+			releaseHold("destroy")
+		end
 		release("destroy")
 		RunService:UnbindFromRenderStep(BIND_NAME)
 		for _, connection in connections do

@@ -567,8 +567,9 @@ return function(t, m)
 	t:test("round-05: every advertised QA command has a registered handler", function()
 		local names = QACommandSet.names()
 		-- 26 through round-05 + the six round-06 commands (Map.counts, Map.open, Manage.open,
-		-- Offline.rejoin, Campaign.drive, Upgrade.drive) + round-07's Camera.spec.
-		assert(#names == 33, `the surface advertises {#names} commands, expected 33`)
+		-- Offline.rejoin, Campaign.drive, Upgrade.drive) + round-07's Camera.spec + round-08's two
+		-- panel relays (Cosmetics.open, Leaderboards.open).
+		assert(#names == 35, `the surface advertises {#names} commands, expected 35`)
 
 		-- The engine shell registers one handler per canonical name, so a full registry covers all.
 		local full = QACommandSet.handlerCoverage(names)
@@ -1226,11 +1227,11 @@ return function(t, m)
 			"the detail carries the invocation example"
 		)
 
-		-- The full registry covers the whole surface including Camera.spec (33 since round-07).
+		-- The full registry covers the whole surface including Camera.spec (35 since round-08).
 		local names = QACommandSet.names()
 		local coverage = QACommandSet.handlerCoverage(names)
-		assert(coverage.total == 33, `the surface advertises {coverage.total} commands`)
-		assert(coverage.covered == 33, `covered {coverage.covered} of {coverage.total}`)
+		assert(coverage.total == 35, `the surface advertises {coverage.total} commands`)
+		assert(coverage.covered == 35, `covered {coverage.covered} of {coverage.total}`)
 		assert(
 			#coverage.missing == 0 and #coverage.unknown == 0,
 			"the round-07 surface is fully covered"
@@ -1250,5 +1251,103 @@ return function(t, m)
 			"a forgotten Camera.spec must be the one missing handler"
 		)
 		assert(broken.covered == broken.total - 1, `covered {broken.covered}`)
+	end)
+
+	-- ── round-08 ─────────────────────────────────────────────────────────────────────────────────
+	-- Three contracts the round-07 critic could not verify from a log: the capture viewport, the
+	-- two panel relays, and the closed asset hunt.
+
+	t:test("round-08: the capture viewport is a contract, and drift is named not hidden", function()
+		local viewport = QACommandSet.captureViewport()
+		assert(viewport.x == 1690 and viewport.y == 1080, "the rig shoots 1690x1080")
+
+		assert(QACommandSet.viewportMatches(1690, 1080), "the capture size matches itself")
+		assert(not QACommandSet.viewportMatches(1689, 1080), "one pixel off is NOT a match")
+		assert(not QACommandSet.viewportMatches(1690, 1081), "one pixel tall is NOT a match")
+
+		local exact = QACommandSet.captureViewportStamp(1690, 1080)
+		assert(string.find(exact, "viewport=1690x1080", 1, true) ~= nil, exact)
+		assert(string.find(exact, "match", 1, true) ~= nil, exact)
+		assert(string.find(exact, "DRIFT", 1, true) == nil, "no drift on an exact frame")
+
+		-- A drifted frame names BOTH deltas and refuses to be called comparable.
+		local drift = QACommandSet.captureViewportStamp(1600, 900)
+		assert(string.find(drift, "viewport=1600x900", 1, true) ~= nil, drift)
+		assert(string.find(drift, "dx=-90", 1, true) ~= nil, drift)
+		assert(string.find(drift, "dy=-180", 1, true) ~= nil, drift)
+		assert(string.find(drift, "expected=1690x1080", 1, true) ~= nil, drift)
+		assert(
+			string.find(drift, "WARNING", 1, true) ~= nil,
+			"a drift must WARN, never pass silently"
+		)
+
+		-- An unreadable viewport is a warning too (0 is what a dead camera reports).
+		local unknown = QACommandSet.captureViewportStamp(0, 0)
+		assert(string.find(unknown, "unknown", 1, true) ~= nil, unknown)
+		assert(string.find(unknown, "WARNING", 1, true) ~= nil, unknown)
+
+		-- The hold window is one number shared with src/client/input/CameraRig.luau.
+		assert(QACommandSet.captureHoldSeconds() == 30, "the capture hold is 30 s")
+		assert(
+			QACommandSet.CAMERA_HOLD_SECONDS == QACommandSet.captureHoldSeconds(),
+			"the exported constant and the accessor cannot disagree"
+		)
+	end)
+
+	t:test(
+		"round-08: the two panel relays are zero-argument commands with a help line each",
+		function()
+			for _, name in { "Cosmetics.open", "Leaderboards.open" } do
+				local spec = QACommandSet.resolve(name)
+				assert(spec ~= nil, `{name} must be registered`)
+				local resolved = spec :: any
+				assert(#resolved.args == 0, `{name} takes no arguments`)
+				assert(#resolved.aliases == 0, `{name} has no legacy alias`)
+				assert(#resolved.summary > 0, `{name} must explain itself in help`)
+
+				-- Zero arguments means an empty table parses and any argument is refused.
+				assert(QACommandSet.parseArgs(resolved, {}) ~= nil, `{name} parses an empty call`)
+				local help = QACommandSet.help(nil)
+				assert(string.find(help, `  {name} `, 1, true) ~= nil, `{name} must be in help`)
+				local detail = QACommandSet.help(name)
+				assert(string.find(detail, name, 1, true) ~= nil, `{name} detail names itself`)
+			end
+		end
+	)
+
+	t:test("round-08: the asset hunt is closed at boot and the on-demand walk is kept", function()
+		assert(QACommandSet.assetScanClosed(), "boot must not walk the DataModel any more")
+
+		local line = QACommandSet.assetScanBootStamp()
+		assert(
+			string.find(line, "203785492", 1, true) ~= nil,
+			`the closing line names the id: {line}`
+		)
+		assert(string.find(line, "absent from place + build", 1, true) ~= nil, line)
+		assert(
+			string.find(line, "error originates outside the game", 1, true) ~= nil,
+			"the verdict is environmental"
+		)
+		assert(string.find(line, "closing as environmental", 1, true) ~= nil, line)
+		assert(
+			string.find(line, "Asset.scan still walks on demand", 1, true) ~= nil,
+			"the on-demand scan is kept, not removed"
+		)
+
+		-- The evidence the closing line quotes is the evidence the report quotes.
+		assert(
+			string.find(line, "4 build hit(s)", 1, true) ~= nil,
+			`the build count is pinned: {line}`
+		)
+		assert(
+			string.find(line, "0 content-property reference(s)", 1, true) ~= nil,
+			`the content count is pinned: {line}`
+		)
+
+		-- The on-demand path is untouched: every root and property the walker needs still exists.
+		assert(#QACommandSet.ASSET_SCAN_ROOTS >= 11, "the root list survives the closure")
+		assert(#QACommandSet.ASSET_CONTENT_PROPERTIES >= 20, "the property list survives")
+		assert(#QACommandSet.ASSET_SCAN_BOOT_HINTS == 3, "the three hints survive")
+		assert(QACommandSet.ASSET_SCAN_ID == 203785492, "the id is still the one in the report")
 	end)
 end

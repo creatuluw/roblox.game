@@ -401,10 +401,69 @@ local function addBoardLabel(part: BasePart, label: BuildingKit.LabelSpec): ()
 	end
 end
 
---- The archetype name painted onto the Neon sign board (the +Z face, i.e. NormalId.Back). Neon board or
---- not, a shop that reads "BAKERY" is the cheapest archetype identity in the game.
-local function addSignFace(signPart: BasePart, archetypeName: string): ()
-	paintFace(signPart, Enum.NormalId.Back, string.upper(archetypeName), nil, LABEL_INK)
+-- ── ROUND-08 SIGNAGE: the name TAG ───────────────────────────────────────────────────────────
+-- Same renderer switch as WorldGen's addBillboard, for the same reason: a BillboardGui's TextLabel
+-- is rasterised at SCREEN resolution, so a placed business's name survives a compressed capture at
+-- 15..40 studs — which the painted fascia board never did (four rounds of OCR + three VLMs read
+-- zero names). BuildingKit carries the text and the stud extents; this drawer builds the Gui,
+-- exactly as it builds the SurfaceGui the physical board still wears.
+-- AlwaysOnTop stays FALSE (a name must not bleed through a building in front of it) and
+-- LightInfluence = 0 stops it dimming at dusk.
+local BILLBOARD_INK = Color3.fromRGB(255, 255, 255)
+local BILLBOARD_BACKING = Color3.fromRGB(74, 85, 104) -- slate #4A5568
+local BILLBOARD_BACKING_ALPHA = 0.2
+local BILLBOARD_MAX_DISTANCE = 150
+local BILLBOARD_MIN_STUDS = 0.5
+local BILLBOARD_FILL = UDim2.fromScale(0.94, 0.88)
+-- Tag names: the facade tag hangs over the sign board, the roof tag above the whole silhouette.
+local BILLBOARD_NAME = "NameTag"
+local ROOF_BILLBOARD_NAME = "RoofNameTag"
+
+--- One name tag on one part: a `BuildingKit.BillboardSpec` in, a BillboardGui out.
+local function addBillboard(part: BasePart, spec: BuildingKit.BillboardSpec, guiName: string): ()
+	local gui = Instance.new("BillboardGui")
+	gui.Name = guiName
+	-- Scale components of a BillboardGui's Size ARE stud extents: the sign stays world-proportional
+	-- while its text is still drawn at screen resolution whatever the distance.
+	gui.Size = UDim2.fromScale(
+		math.max(spec.sizeX, BILLBOARD_MIN_STUDS),
+		math.max(spec.sizeY, BILLBOARD_MIN_STUDS)
+	)
+	gui.StudsOffset = Vector3.new(0, spec.offsetY, 0)
+	gui.MaxDistance = if spec.maxDistance > 0 then spec.maxDistance else BILLBOARD_MAX_DISTANCE
+	gui.AlwaysOnTop = false
+	gui.LightInfluence = 0
+	gui.ClipsDescendants = false
+
+	local ink = spec.ink
+	local backing = spec.backing
+	local label = Instance.new("TextLabel")
+	label.Name = "Name"
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.5)
+	label.Size = BILLBOARD_FILL
+	label.BackgroundColor3 = if backing ~= nil
+		then Color3.fromRGB(backing.r, backing.g, backing.b)
+		else BILLBOARD_BACKING
+	label.BackgroundTransparency = if spec.backingAlpha ~= nil
+		then math.clamp(spec.backingAlpha, 0, 1)
+		else BILLBOARD_BACKING_ALPHA
+	label.BorderSizePixel = 0
+	label.FontFace = LABEL_FONT
+	-- Caps, one line, filling the plate: a shop name is a SIGN, not a sentence.
+	label.Text = string.upper(spec.text)
+	label.TextColor3 = if ink ~= nil then Color3.fromRGB(ink.r, ink.g, ink.b) else BILLBOARD_INK
+	label.TextScaled = true
+	label.TextWrapped = false
+	label.TextTruncate = Enum.TextTruncate.None
+	-- One pixel of drawn outline at screen resolution: keeps white caps readable over a bright wall.
+	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	label.TextStrokeTransparency = 0.35
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.Parent = gui
+
+	gui.Parent = part
 end
 
 --- The parent "Businesses" hangs under the existing Workspace.City folder when WorldGen has built it
@@ -587,6 +646,16 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 		if label ~= nil then
 			addBoardLabel(part, label)
 		end
+		-- ROUND-08: the two name tags over that board — one clear of the Neon sign, one clear of the
+		-- whole building (see BuildingKit's BILLBOARD block for the geometry of both lifts).
+		local billboard = spec.billboard
+		if billboard ~= nil then
+			addBillboard(part, billboard, BILLBOARD_NAME)
+		end
+		local roofTag = spec.roofTag
+		if roofTag ~= nil then
+			addBillboard(part, roofTag, ROOF_BILLBOARD_NAME)
+		end
 		part.Parent = model
 		if spec.name == DOOR_PART_NAME then
 			door = part
@@ -622,10 +691,12 @@ function BuildingsSystem.placeBusiness(slabId: string, record: BusinessRecord): 
 	CollectionService:AddTag(model, BUILDING_TAG)
 	CollectionService:AddTag(model, BIZ_MODEL_TAG)
 
-	-- Paint the shop name onto the Neon board.
+	-- The Neon board carries the shop name from the PLAN (BuildingKit names it, D19), so nothing is
+	-- painted here any more: two SurfaceGuis on one face would z-fight. The part is stamped instead,
+	-- so a QA pass can still find the named sign without parsing part names.
 	local signPart = sign
 	if signPart ~= nil then
-		addSignFace(signPart, archetype.name)
+		signPart:SetAttribute("shopName", archetype.name)
 	end
 
 	local doorPart = door

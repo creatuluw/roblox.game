@@ -45,3 +45,13 @@ games/leon-tycoon/skills-lock.json
 
 # Secrets — never wiki-tracked
 .env
+
+# Chief plugin work-state (delegation reports, scratch test tasks) — session noise,
+# the delegated work's durable outcomes land in the wiki/DECISIONS/PROGRESS themselves
+.chief/
+
+# Second Monopoly-Tycoon visual reference set (round-07/08 fidelity work, incl. v2/
+# Ryan Mclean car-screen refs) — binary screenshots, same rationale as
+# docs/reference/visual-refs/ above: durable assets, per-file mtime tracking is noise
+# (set is documented in learnings/mt-visual-fidelity-refs-live-in-docs)
+games/leon-tycoon/design/visual-refs-new/

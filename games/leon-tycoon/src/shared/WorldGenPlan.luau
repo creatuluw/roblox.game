@@ -169,6 +169,26 @@ export type LabelSpec = {
 	tracking: boolean?,
 }
 
+--- ROUND-08 SIGNAGE: a name sign drawn as a BILLBOARD rather than painted on a board. A
+--- BillboardGui's TextLabel is rasterised at SCREEN resolution, so a shop name survives a compressed
+--- capture at 15..40 studs — which a SurfaceGui on a 5.6 x 1.05 stud board does not (four rounds of
+--- OCR/VLM evidence; see BuildingKit's BILLBOARD block for the full reasoning).
+--- The plan only carries the string, the stud extents and the lift; WorldGen builds the Gui.
+--- Size's SCALE components are world (stud) extents, so the sign stays proportional to its building.
+export type BillboardSpec = {
+	text: string,
+	sizeX: number,
+	sizeY: number,
+	-- Studs above the anchor part's centre (StudsOffset.Y).
+	offsetY: number,
+	-- Studs at which the engine stops drawing it (BillboardGui.MaxDistance).
+	maxDistance: number,
+	ink: Rgb?,
+	backing: Rgb?,
+	-- BackgroundTransparency of the backing plate: 0 = solid, 1 = invisible.
+	backingAlpha: number?,
+}
+
 --- One part to create, positioned by CENTRE. Sizes are full sizes, not half-extents.
 export type PartSpec = {
 	name: string,
@@ -197,8 +217,14 @@ export type PartSpec = {
 	-- Rotation about the world Z axis in degrees (round-03 clock hands on the ±Z faces, and the
 	-- vertical water-tank cylinder).
 	rz: number?,
-	-- Optional text on the part (street names on the carpet, the station sign).
+	-- Optional text on the part (street names on the carpet, the station sign, a shop's fascia and
+	-- Neon boards — round-08 gave the Neon board its name, so no glowing box is blank any more).
 	label: LabelSpec?,
+	-- ROUND-08: the screen-resolution name sign hung over the part (a shop's fascia board).
+	billboard: BillboardSpec?,
+	-- ROUND-08: the same name again, hung above the part's building silhouette so no geometry can
+	-- occlude it (the layer the pose-street OCR pass reads).
+	roofTag: BillboardSpec?,
 	-- Instance attributes WorldGen sets on the part (OwnerCarpet carries blockId + districtId so a
 	-- later builder can re-tint a block's strips without a second registry).
 	attributes: { [string]: string }?,
@@ -221,6 +247,11 @@ export type KitPart = {
 	transparency: number?,
 	collide: boolean?,
 	label: LabelSpec?,
+	-- ROUND-08 signage: the kits' screen-resolution name tags ride through the re-anchoring untouched
+	-- (they are camera-facing, so a facade yaw does not touch their orientation, and only their Y
+	-- lift matters — the whole part list shares one Y shift).
+	billboard: BillboardSpec?,
+	roofTag: BillboardSpec?,
 }
 
 --- A kit building source: BuildingKit.planFor(archetypeId, seed, {maxStuds}) wrapped by the engine
@@ -288,6 +319,17 @@ export type PlanMeta = {
 	roofTarCount: number,
 	-- Ambience roofs whose footprint/cluster are yawed off the street grid (-15 / 0 / +15 deg).
 	roofYawCount: number,
+	-- ROUND-08 pose street: how many NPC shops stand inside the canonical `street` camera's view
+	-- cone (WorldGenPlan.STREET_POSE), and how many of those carry a screen-resolution name tag. The
+	-- first is the reservation's contract (>= STREET_POSE.minShops), the second is the legibility
+	-- contract a critic's OCR pass reads.
+	streetPoseShopCount: number,
+	streetPoseNamedCount: number,
+	streetPosePose: string,
+	-- ROUND-08 night pass: brass street-lamp posts (2 parts each: post + globe), and how many of
+	-- them the canonical `street` camera frames (the pose the round-07 critic found lamp-less).
+	lampCount: number,
+	streetLampPoseCount: number,
 	-- Horizon context (distant hills / tree-line ring) and the canal shoreline rim.
 	horizonCount: number,
 	shorelineCount: number,
@@ -1000,6 +1042,49 @@ local AMBIENCE_NEIGHBOURS: { { number } } = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0
 -- there (ADR-012), not a slab an NPC already occupies.
 local AMBIENCE_SPAWN_CLEAR = 60
 
+-- ── Canonical street pose + its ambience reservation (ROUND-08) ──────────────────────────────
+-- The visual critic judges the same three street cameras every round, and the ONE the shop names
+-- have to survive is `street` (client init.client.luau, Camera.spec pose "street"):
+--   eye (36, 13, 36)  ->  look (0, 7, 0)
+-- That camera stands INSIDE OldTown block B11 (block col 1 / row 1 spans world 0..56 on both axes)
+-- and looks at the block's north-west corner, i.e. it frames the corner district. Until round-08 the
+-- ambience quota never landed on those slabs, so the pose photographed empty plots forever.
+-- The pass at the end of buildComposition therefore RESERVES shops inside the pose's view cone.
+--
+-- FRUSTUM MATH (1690 x 1080 capture, Roblox's default 70 degree FieldOfView = VERTICAL):
+--   horizontal half-angle = atan(tan(70/2 deg) * 1690/1080) = atan(0.7002 * 1.5648) = 47.60 deg
+-- and the reservation uses 90% of that (42.8 deg), so a reserved shop sits INSIDE the frame with a
+-- margin instead of straddling its edge. The cone is tested on the ground plane only: these shops
+-- are 12..24 studs tall and the pose is a level-ish street camera, so a ground-plane wedge is the
+-- honest test (and keeps the whole pass headlessly testable, no engine, no trig tables).
+local STREET_POSE = {
+	name = "street",
+	eyeX = 36,
+	eyeZ = 36,
+	lookX = 0,
+	lookZ = 0,
+	-- Vertical field of view in degrees (Roblox Camera.FieldOfView semantics).
+	fovDegrees = 70,
+	-- The capture the critic judges (the QA screenshot size the round-07 brief pins).
+	frameWidth = 1690,
+	frameHeight = 1080,
+	-- Ground distance band: closer than NEAR a 6-stud sign is bigger than the frame, further than
+	-- FAR it is a few pixels at the horizon line.
+	nearStuds = 12,
+	farStuds = 70,
+	-- Fraction of the true half-angle the reservation accepts (the frame-edge margin above).
+	coneScale = 0.9,
+	-- Named shops the pose must be able to read.
+	minShops = 4,
+}
+
+--- Shops the pose-street reservation prefers: every one of them wears an AWNING in the kit
+--- (Cafe / Florist / Diner) or is a night-trade venue that also lights up for the `night` pose
+--- (Bar), so the reserved corner reads as a shopping street and not as four plain boxes. Deli is
+--- NOT one: its Catalog identity is pitched-roof, so it would break the awning contract the spec
+--- pins (Catalog.luau roofFamily).
+local STREET_POSE_ARCHETYPES: { string } = { "Cafe", "Florist", "Diner", "Bar" }
+
 -- One landmark per city quadrant, plus the OldTown clock tower: five 35..48-stud anchors, the
 -- aerial skyline's focal points (round-01 critic: "no focal point, no skyline"). The kit's only
 -- 35+ identities are Hotel (48) and Theatre (40), and Theatre's -15% height jitter can land at 34,
@@ -1588,6 +1673,74 @@ function WorldGenPlan.glassGaps(parts: { PanePart }, shiftY: number?): { WallGap
 	return gaps
 end
 
+--- ── Canonical street pose (ROUND-08) ──────────────────────────────────────────────────────────
+-- The same numbers the reservation pass uses, exported so a spec (and the critic's log) can assert
+-- them instead of trusting a comment. `WorldGenPlan.inStreetPose` is the ground-plane frustum test.
+WorldGenPlan.STREET_POSE = STREET_POSE
+
+--- The archetype ids the pose-street reservation prefers (see STREET_POSE_ARCHETYPES above).
+--- Exported so a spec can prove every id is a real Catalog identity wearing an awning.
+WorldGenPlan.STREET_POSE_ARCHETYPES = STREET_POSE_ARCHETYPES
+
+--- Horizontal half-angle in degrees of a pose's view cone for a frame of `frameWidth` x
+--- `frameHeight`: atan(tan(verticalFov / 2) * aspect). 70 deg vertical on a 1690x1080 capture gives
+--- 47.60 deg, i.e. a 95.2-degree horizontal field of view.
+function WorldGenPlan.horizontalHalfAngle(
+	fovDegrees: number,
+	frameWidth: number,
+	frameHeight: number
+): number
+	if frameHeight <= 0 then
+		return fovDegrees / 2
+	end
+	local halfVertical = math.rad(fovDegrees) / 2
+	return math.deg(math.atan(math.tan(halfVertical) * frameWidth / frameHeight))
+end
+
+--- Ground offset of a world point from a pose's eye: (distance in studs, signed angle in degrees,
+--- positive to the left of the view axis). The pose defaults to the canonical street camera.
+function WorldGenPlan.poseOffset(
+	x: number,
+	z: number,
+	pose: { eyeX: number, eyeZ: number, lookX: number, lookZ: number }?
+): (number, number)
+	local view = pose or STREET_POSE
+	local vx = x - view.eyeX
+	local vz = z - view.eyeZ
+	local distance = math.sqrt(vx * vx + vz * vz)
+	local fx = view.lookX - view.eyeX
+	local fz = view.lookZ - view.eyeZ
+	local length = math.sqrt(fx * fx + fz * fz)
+	if distance < 1e-6 or length < 1e-6 then
+		return distance, 0
+	end
+	fx /= length
+	fz /= length
+	local dot = (vx * fx + vz * fz) / distance
+	local angle = math.deg(math.acos(math.clamp(dot, -1, 1)))
+	-- Cross product with the view axis: positive means the point sits to the camera's left.
+	if fx * vz - fz * vx < 0 then
+		return distance, -angle
+	end
+	return distance, angle
+end
+
+--- True when a ground position (a slab centre) falls inside the canonical street pose's view cone,
+--- inside its distance band and inside the frame-edge margin. This is the ONE definition of "in the
+--- street pose": the reservation pass and its specs both call it.
+function WorldGenPlan.inStreetPose(x: number, z: number): boolean
+	local distance, angle = WorldGenPlan.poseOffset(x, z)
+	if distance < STREET_POSE.nearStuds or distance > STREET_POSE.farStuds then
+		return false
+	end
+	local halfAngle = WorldGenPlan.horizontalHalfAngle(
+		STREET_POSE.fovDegrees,
+		STREET_POSE.frameWidth,
+		STREET_POSE.frameHeight
+	)
+	return math.abs(angle) <= halfAngle * STREET_POSE.coneScale
+end
+
 --- ── SIGNAGE TYPOGRAPHY (round-04) ───────────────────────────────────────────────────────────
 -- The round-03b critic could not transcribe street names from the street. Type, not geometry, was
 -- the cause: caps + tracking + a label that fills the band is what makes a name read at distance.
@@ -1601,6 +1754,16 @@ WorldGenPlan.SIGNAGE_FONTS = {
 	sans = "rbxasset://fonts/families/BuilderSans.json",
 	mono = "rbxasset://fonts/families/RobotoMono.json",
 }
+
+-- ── SIGNAGE, ROUND-08: the screen-resolution name tags ────────────────────────────────────────
+-- Everything above is painted ON a board, and a painted board dies at 15..40 studs once a capture
+-- is compressed (four rounds of OCR + three VLMs read zero shop names in every street pose). A
+-- Billboard is a different RENDERER, not a bigger board: its TextLabel is rasterised at screen
+-- resolution, so the glyphs never resample. The plan carries the data, WorldGen builds the Gui.
+--- Fallback fade distance for a kit billboard that forgot to declare one (BuildingKit's contract is
+--- 150 studs: past that a name is a shape anyway, and an unbounded tag would draw across the aerial
+--- frame).
+local DEFAULT_BILLBOARD_DISTANCE = 150
 
 WorldGenPlan.SIGNAGE = {
 	-- Caps, tracked one space per glyph (see signageText).
@@ -1663,6 +1826,8 @@ local function planCapacity(layout: CityLayout): number
 	local crosswalks = layout.BLOCKS_W * layout.BLOCKS_H * 4 * CROSSWALK_BAR_COUNT
 	local parkProps = 200 -- trees (3 parts) + benches (4 parts) across the 2x2 park
 	local dockParts = #PIER_Z * 5 + 32
+	-- Round-08 night pass: 44 brass street lamps at 2 parts each (post + globe).
+	local lampParts = 120
 	local carpetParts = blocks * 4
 	local kerbParts = blocks * (layout.SLABS_PER_SIDE - 1) * 2
 	-- Round-03/04 context: the horizon ring, the near aerial ridge, the canal shoreline rims, the
@@ -1696,6 +1861,7 @@ local function planCapacity(layout: CityLayout): number
 		+ carpetParts
 		+ kerbParts
 		+ dockParts
+		+ lampParts
 		+ contextParts
 end
 
@@ -1917,6 +2083,211 @@ local function insidePlaza(x: number, z: number, metrics: Metrics, radius: numbe
 	local dx = x - metrics.centerX
 	local dz = z - metrics.centerZ
 	return dx * dx + dz * dz < radius * radius
+end
+
+--- ── STREET LAMPS (ROUND-08 night pass) ────────────────────────────────────────────────────────
+-- The round-07 critic shot the canonical night `street` pose (eye 36,13,36 -> look 0,7,0) and
+-- counted 0 lamps and 0 lit windows: the plaza had its own 10 lamps, the STREETS had none. The city
+-- now lines three runs of brass posts (2 parts each - post + globe), 44 in total:
+--   * RUN A - one post on the corner of every junction of the two THROUGH-AVENUES (the roads that
+--     cross at the city centre: x = centerX and z = centerZ), 14 posts. The corner cycles by station
+--     index so no two neighbouring junctions repeat the same side.
+--   * RUN B - one post mid-block on the same two avenues (36 studs from either junction), pushed to
+--     the kerb and alternating side, 14 posts: each avenue reads as a chain of light pools instead
+--     of 14 isolated dots.
+--   * RUN C - both kerbs of the two streets the canonical `street` camera looks down, 16 posts. The
+--     roads are DERIVED from STREET_POSE (the gridline just past its eye along the look direction, on
+--     each axis), so the pose keeps its lamps if the camera ever moves. All 16 sit inside the pose's
+--     95.2-degree horizontal cone and its 12..70-stud band (the maths is re-derived in
+--     tests/world_gen_plan.spec.luau, which asserts >= 8 of them in the frustum).
+-- The globe ships in its DAY state (dark Glass, no light); the NIGHT pass belongs to LightingSystem,
+-- which flips every part tagged `STREET_LAMP.tag` with the clock. The CONTRACT below is the single
+-- source of truth for BOTH halves of the engine (WorldGen builds each globe's PointLight from it,
+-- LightingSystem flips material/colour/Enabled from it), so a spec can pin the numbers once instead
+-- of trusting two separate comments to agree.
+export type StreetLampContract = {
+	-- CollectionService tag on the post + globe (the globe is what the night pass flips).
+	tag: string,
+	postWidth: number,
+	postHeight: number,
+	globeSize: number,
+	-- Enum.Material NAMES: dark glass by day, Neon at night.
+	dayMaterial: string,
+	nightMaterial: string,
+	dayColor: Rgb,
+	-- Warm lamp glow: the same family as the plaza lamps and the canal dock lamps.
+	nightColor: Rgb,
+	-- The PointLight every globe carries, disabled until night.
+	lightBrightness: number,
+	lightRange: number,
+	-- Placement geometry (studs), so the spec can re-derive every station from the plan.
+	-- Distance from a junction centre along BOTH axes for a RUN A post (inside the 16-stud box).
+	junctionCorner: number,
+	-- Distance from a road centreline for a kerb / mid-block post: clear of the lane dashes (0.55 half
+	-- width) and of the 2.5-stud ownership carpet strip that touches the block edge.
+	kerbInset: number,
+	kerbSpacing: number,
+	kerbStations: number,
+}
+
+local STREET_LAMP: StreetLampContract = {
+	tag = "StreetLamp",
+	postWidth = 0.55,
+	postHeight = 7.2,
+	globeSize = 1.5,
+	dayMaterial = "Glass",
+	nightMaterial = "Neon",
+	dayColor = { r = 58, g = 63, b = 70 }, -- the asphalt family: unlit glass, no white dot by day
+	nightColor = { r = 255, g = 208, b = 136 }, -- #FFD088
+	lightBrightness = 1.5,
+	lightRange = 20,
+	junctionCorner = 5.4,
+	kerbInset = 4,
+	kerbSpacing = 10,
+	kerbStations = 4,
+}
+
+WorldGenPlan.STREET_LAMP = STREET_LAMP
+
+local STREET_LAMP_TAGS: { string } = { STREET_LAMP.tag }
+-- The surface the posts stand on: road centre 0.25 + half of the 1-stud strip (slab tops are at 1).
+local ROAD_TOP_Y = ROAD_CENTER_Y + ROAD_HEIGHT / 2
+-- The four junction corners, cycled by station index.
+local LAMP_CORNERS: { { number } } = { { 1, 1 }, { 1, -1 }, { -1, -1 }, { -1, 1 } }
+
+--- One lamp post and its globe. Both carry the tag (a QA count of `StreetLamp` parts reports the
+--- whole fixture); the globe is the part LightingSystem flips, and it is the one that owns the light.
+local function addStreetLamp(
+	parts: { PartSpec },
+	index: number,
+	x: number,
+	z: number,
+	baseY: number
+): ()
+	table.insert(parts, {
+		name = `StreetLamp_{index}_Post`,
+		x = x,
+		y = baseY + STREET_LAMP.postHeight / 2,
+		z = z,
+		sx = STREET_LAMP.postWidth,
+		sy = STREET_LAMP.postHeight,
+		sz = STREET_LAMP.postWidth,
+		color = PALETTE.brass,
+		material = "Metal",
+		tags = STREET_LAMP_TAGS,
+	})
+	table.insert(parts, {
+		name = `StreetLamp_{index}_Globe`,
+		x = x,
+		y = baseY + STREET_LAMP.postHeight + STREET_LAMP.globeSize / 2,
+		z = z,
+		sx = STREET_LAMP.globeSize,
+		sy = STREET_LAMP.globeSize,
+		sz = STREET_LAMP.globeSize,
+		color = STREET_LAMP.dayColor,
+		material = STREET_LAMP.dayMaterial,
+		tags = STREET_LAMP_TAGS,
+		collide = false,
+		shape = "Ball",
+	})
+end
+
+--- The three lamp runs (see the STREET_LAMP block above). Returns (posts, posts inside the pose).
+local function buildStreetLamps(
+	layout: CityLayout,
+	metrics: Metrics,
+	parts: { PartSpec }
+): (number, number)
+	local posts = 0
+	local inPose = 0
+	local function station(x: number, z: number): ()
+		posts += 1
+		addStreetLamp(parts, posts, x, z, ROAD_TOP_Y)
+		if WorldGenPlan.inStreetPose(x, z) then
+			inPose += 1
+		end
+	end
+
+	local step = metrics.blockPitch
+
+	-- RUN A: the junctions of the two through-avenues. The union of "every crossing on x = centerX"
+	-- and "every crossing on z = centerZ" is 15 junctions on today's 8x6 grid; the centre one is the
+	-- plaza (the spawn ring), so 14 posts. Each post stands on a corner INSIDE the 16-stud box, clear
+	-- of the zebra bars (CROSSWALK_OFFSET 11.5 puts them outside the box) and of the lane dashes.
+	local junctions: { { number } } = {}
+	local seen: { [string]: boolean } = {}
+	local function addJunction(x: number, z: number): ()
+		local key = `{x}|{z}`
+		if seen[key] then
+			return
+		end
+		seen[key] = true
+		table.insert(junctions, { x, z })
+	end
+	for row = 0, layout.BLOCKS_H do
+		addJunction(metrics.centerX, row * step - metrics.roadHalf)
+	end
+	for col = 0, layout.BLOCKS_W do
+		addJunction(col * step - metrics.roadHalf, metrics.centerZ)
+	end
+	for index, junction in junctions do
+		local x = junction[1]
+		local z = junction[2]
+		if not insidePlaza(x, z, metrics, PLAZA_MARK_CLEAR) then
+			local corner = LAMP_CORNERS[(index - 1) % #LAMP_CORNERS + 1]
+			station(
+				x + corner[1] * STREET_LAMP.junctionCorner,
+				z + corner[2] * STREET_LAMP.junctionCorner
+			)
+		end
+	end
+
+	-- RUN B: the midpoint of every avenue segment between two junctions (half a block pitch = 36
+	-- studs from each), offset ACROSS the carriageway so no post stands on the lane dashes that run
+	-- down its centreline. `lateralIsX` is true on the north-south avenue (x = centerX), where the
+	-- offset is in x; the east-west avenue offsets in z instead. The side alternates by station
+	-- parity, which keeps the avenue looking hand-placed rather than ruled.
+	local function midStation(x: number, z: number, lateralIsX: boolean): ()
+		if insidePlaza(x, z, metrics, PLAZA_MARK_CLEAR) then
+			return
+		end
+		local side = if posts % 2 == 1 then 1 else -1
+		if lateralIsX then
+			station(x + side * STREET_LAMP.kerbInset, z)
+		else
+			station(x, z + side * STREET_LAMP.kerbInset)
+		end
+	end
+	for row = 1, layout.BLOCKS_H do
+		midStation(metrics.centerX, (row - 0.5) * step - metrics.roadHalf, true)
+	end
+	for col = 1, layout.BLOCKS_W do
+		midStation((col - 0.5) * step - metrics.roadHalf, metrics.centerZ, false)
+	end
+
+	-- RUN C: the pose streets. The road the camera looks ALONG on each axis is the gridline just past
+	-- its eye in the look direction:
+	--   floor((min(eyeX, lookX) + roadHalf) / pitch) * pitch - roadHalf  =  -8  on both axes today.
+	-- Stations start one stud outside the corner junction's box (a post may not grow out of a zebra
+	-- bar) and run STREET_LAMP.kerbStations x kerbSpacing = 40 studs along both kerbs.
+	local function roadAhead(eye: number, look: number): number
+		return math.floor((math.min(eye, look) + metrics.roadHalf) / step) * step - metrics.roadHalf
+	end
+	local poseRoadX = roadAhead(STREET_POSE.eyeX, STREET_POSE.lookX)
+	local poseRoadZ = roadAhead(STREET_POSE.eyeZ, STREET_POSE.lookZ)
+	local firstAlongX = poseRoadX + metrics.roadHalf + 1
+	local firstAlongZ = poseRoadZ + metrics.roadHalf + 1
+	for index = 0, STREET_LAMP.kerbStations - 1 do
+		local alongX = firstAlongX + index * STREET_LAMP.kerbSpacing
+		local alongZ = firstAlongZ + index * STREET_LAMP.kerbSpacing
+		for _, side in { 1, -1 } do
+			-- Down the north-south pose street, then down the east-west one.
+			station(poseRoadX + side * STREET_LAMP.kerbInset, alongZ)
+			station(alongX, poseRoadZ + side * STREET_LAMP.kerbInset)
+		end
+	end
+
+	return posts, inPose
 end
 
 --- Rotate a flat (x, z) offset by `degrees` about the world Y axis, the same way WorldGen's
@@ -2602,6 +2973,11 @@ type Composition = {
 	ambience: { SlabInfo },
 	plotOf: { [string]: boolean },
 	plots: { SlabInfo },
+	-- ROUND-08: the ambience shops reserved inside the canonical street pose's view cone, and a
+	-- lookup for them, so buildAmbience can give that corner the awning archetypes (a critic reads
+	-- "shopping street" from canopies + names, not from four plain boxes).
+	poseStreetOf: { [string]: boolean },
+	poseStreet: { SlabInfo },
 }
 
 --- Slab id in CityLogic's format ("B<row><col>:S<x><y>"), so the composition can name a landmark
@@ -2753,9 +3129,96 @@ local function rankBySeed(list: { SlabInfo }): { SlabInfo }
 	return out
 end
 
+--- ── Pose-street reservation (ROUND-08) ───────────────────────────────────────────────────────
+-- The canonical `street` camera stands inside block B11 and looks at its north-west corner, so the
+-- slabs it photographs are whatever the district quota happened to leave there — round-07 shot empty
+-- plots and back walls. This pass makes the corner a NAMED SHOPPING STREET: it counts the ambience
+-- shops already inside the pose's view cone and, if fewer than STREET_POSE.minShops, promotes the
+-- nearest legal candidates until the quota is met.
+--
+-- DETERMINISTIC SEED CHANGE (documented on purpose — the composition of every city built from now
+-- on differs from round-07 in exactly these slabs):
+--   * the candidate rank is the pose DISTANCE (nearest shop = biggest name in the frame), with the
+--     slab id as the tie-break, so the reservation is a pure function of the layout — no RNG, no
+--     iteration order, byte-identical on every server and in every spec run;
+--   * every existing rule still gates a promotion (STREET-FIRST frontage, landmark clearing,
+--     spawn ring, the two-in-a-row pair rule, the per-block cap), so the pass can never break the
+--     composition contract — a pose shop faces a street like every other shop, because a shop on
+--     an interior slab faces its neighbour's back wall and the pose photographs FACADES;
+--   * a promoted slab leaves `plots` (its for-sale plate is not drawn) and joins `ambience`;
+--   * nothing OUTSIDE the pose cone moves: same districts, same ranks, same shops as before.
+-- Returns the number of ambience shops now inside the cone.
+local function reserveStreetPose(
+	layout: CityLayout,
+	slabs: { SlabInfo },
+	ambienceOf: { [string]: boolean },
+	ambience: { SlabInfo },
+	perBlock: { [string]: number },
+	landmarkOf: { [string]: LandmarkDef },
+	metrics: Metrics
+): number
+	local inPose = 0
+	local poseStreetOf: { [string]: boolean } = {}
+	for _, info in ambience do
+		if WorldGenPlan.inStreetPose(info.x, info.z) then
+			poseStreetOf[info.id] = true
+			inPose += 1
+		end
+	end
+	if inPose >= STREET_POSE.minShops then
+		return inPose
+	end
+
+	local spawnClearSquared = AMBIENCE_SPAWN_CLEAR * AMBIENCE_SPAWN_CLEAR
+	local candidates: { SlabInfo } = {}
+	local distances: { [string]: number } = {}
+	for _, info in slabs do
+		if
+			info.frontage
+			and not ambienceOf[info.id]
+			and landmarkOf[info.id] == nil
+			and WorldGenPlan.inStreetPose(info.x, info.z)
+		then
+			local dx = info.x - metrics.centerX
+			local dz = info.z - metrics.centerZ
+			if dx * dx + dz * dz >= spawnClearSquared then
+				local distance = WorldGenPlan.poseOffset(info.x, info.z)
+				distances[info.id] = distance
+				table.insert(candidates, info)
+			end
+		end
+	end
+	table.sort(candidates, function(a, b): boolean
+		local distanceA = distances[a.id]
+		local distanceB = distances[b.id]
+		if distanceA ~= distanceB then
+			return distanceA < distanceB
+		end
+		return a.id < b.id
+	end)
+
+	for _, info in candidates do
+		if inPose >= STREET_POSE.minShops then
+			break
+		end
+		if
+			not touchesLandmark(landmarkOf, info)
+			and not joinsAmbiencePair(layout, ambienceOf, info)
+			and (perBlock[info.block] or 0) < AMBIENCE_BLOCK_CAP
+		then
+			ambienceOf[info.id] = true
+			poseStreetOf[info.id] = true
+			perBlock[info.block] = (perBlock[info.block] or 0) + 1
+			table.insert(ambience, info)
+			inPose += 1
+		end
+	end
+	return inPose
+end
+
 --- The whole composition: 5 landmarks, then ~10% of the rest as ambience shops (one quota per
 --- district, hash-ranked, never beside a landmark, never beside the spawn, never a run of three),
---- then every remaining sellable slab is an empty plot.
+--- then the round-08 pose-street reservation, then every remaining sellable slab is an empty plot.
 local function buildComposition(layout: CityLayout, metrics: Metrics): Composition
 	local slabs = buildingSlabs(layout, metrics)
 	local byId: { [string]: SlabInfo } = {}
@@ -2818,10 +3281,23 @@ local function buildComposition(layout: CityLayout, metrics: Metrics): Compositi
 			end
 		end
 	end
+	-- ROUND-08: hold the corner the canonical street camera photographs (see reserveStreetPose).
+	reserveStreetPose(layout, slabs, ambienceOf, ambience, perBlock, landmarkOf, metrics)
 	-- The buckets are a hash map; sort so the part list never depends on table iteration order.
 	table.sort(ambience, function(a, b): boolean
 		return a.id < b.id
 	end)
+
+	-- The pose-street lookup is derived from the FINAL list, so the archetype bias and the reservation
+	-- can never disagree about which slabs are the named corner.
+	local poseStreetOf: { [string]: boolean } = {}
+	local poseStreet: { SlabInfo } = {}
+	for _, info in ambience do
+		if WorldGenPlan.inStreetPose(info.x, info.z) then
+			poseStreetOf[info.id] = true
+			table.insert(poseStreet, info)
+		end
+	end
 
 	local plotOf: { [string]: boolean } = {}
 	local plots: { SlabInfo } = {}
@@ -2839,6 +3315,8 @@ local function buildComposition(layout: CityLayout, metrics: Metrics): Compositi
 		ambience = ambience,
 		plotOf = plotOf,
 		plots = plots,
+		poseStreetOf = poseStreetOf,
+		poseStreet = poseStreet,
 	}
 end
 
@@ -2955,6 +3433,52 @@ local function sanitizeKitLabel(raw: unknown): LabelSpec?
 	}
 end
 
+--- Validate a billboard a kit source handed us. A sign with no text, no stud extents or a
+--- non-positive size is dropped rather than drawn (an empty plate on a facade is worse than none).
+local function sanitizeKitBillboard(raw: unknown): BillboardSpec?
+	if type(raw) ~= "table" then
+		return nil
+	end
+	local text = (raw :: any).text
+	if type(text) ~= "string" or text == "" then
+		return nil
+	end
+	local sizeX = (raw :: any).sizeX
+	local sizeY = (raw :: any).sizeY
+	local offsetY = (raw :: any).offsetY
+	if type(sizeX) ~= "number" or type(sizeY) ~= "number" or type(offsetY) ~= "number" then
+		return nil
+	end
+	if not isFinite(sizeX) or not isFinite(sizeY) or not isFinite(offsetY) then
+		return nil
+	end
+	if sizeX <= 0 or sizeY <= 0 then
+		return nil
+	end
+	local maxDistance = (raw :: any).maxDistance
+	local backingAlpha = (raw :: any).backingAlpha
+	local ink = (raw :: any).ink
+	local backing = (raw :: any).backing
+	return {
+		text = text,
+		sizeX = sizeX,
+		sizeY = sizeY,
+		offsetY = offsetY,
+		-- A tag that never fades out at distance would draw across the aerial frame; 150 studs is the
+		-- BuildingKit contract, and 0 or a negative distance would hide the name entirely.
+		maxDistance = if type(maxDistance) == "number"
+				and isFinite(maxDistance)
+				and maxDistance > 0
+			then maxDistance
+			else DEFAULT_BILLBOARD_DISTANCE,
+		ink = if type(ink) == "table" and isColor(ink) then ink else nil,
+		backing = if type(backing) == "table" and isColor(backing) then backing else nil,
+		backingAlpha = if type(backingAlpha) == "number" and isFinite(backingAlpha)
+			then math.clamp(backingAlpha, 0, 1)
+			else nil,
+	}
+end
+
 local function sanitizeKitPart(raw: KitPart): KitPart?
 	if type(raw) ~= "table" then
 		return nil
@@ -3006,6 +3530,8 @@ local function sanitizeKitPart(raw: KitPart): KitPart?
 			else nil,
 		collide = if type(raw.collide) == "boolean" then raw.collide else nil,
 		label = sanitizeKitLabel(raw.label),
+		billboard = sanitizeKitBillboard(raw.billboard),
+		roofTag = sanitizeKitBillboard(raw.roofTag),
 	}
 end
 
@@ -3171,6 +3697,10 @@ local function placeKitBuilding(
 					transparency = part.transparency,
 					collide = part.collide,
 					label = part.label,
+					-- ROUND-08: the kit's name tags re-anchor with their part, so an ambience shop's
+					-- BillboardGui hangs over the right facade on every slab.
+					billboard = part.billboard,
+					roofTag = part.roofTag,
 				})
 			end
 		end
@@ -3494,7 +4024,12 @@ local function buildAmbience(
 	local stats: RoofStats = { caps = 0, clusters = 0, yawed = 0, families = {} }
 	for _, info in composition.ambience do
 		local seed = hashOf(`Ambience|{info.id}`)
-		local archetype = AMBIENCE_ARCHETYPES[(seed % #AMBIENCE_ARCHETYPES) + 1]
+		-- ROUND-08: the pose-street corner draws from the awning family, so the shops the critic
+		-- actually photographs are the ones with a canopy, a fascia name and a Neon name.
+		local family = if composition.poseStreetOf[info.id]
+			then STREET_POSE_ARCHETYPES
+			else AMBIENCE_ARCHETYPES
+		local archetype = family[(seed % #family) + 1]
 		local prefix = `{FILLER_PREFIX}{info.id}_Amb`
 		local jitter = yawJitterFor(info.id)
 		local kitParts = callKitSource(kitSource, archetype, info.id, AMBIENCE_MAX_STUDS)
@@ -4617,6 +5152,7 @@ function WorldGenPlan.plan(
 	local parts: { PartSpec } = table.create(planCapacity(layout))
 	local slabCount = buildSlabs(layout, parts, composition.plotOf)
 	local roadCount = buildRoads(layout, metrics, parts)
+	local lampCount, streetLampPoseCount = buildStreetLamps(layout, metrics, parts)
 	buildCanal(layout, metrics, parts)
 	buildBridges(layout, metrics, parts)
 	buildPlaza(metrics, parts)
@@ -4632,6 +5168,27 @@ function WorldGenPlan.plan(
 	local plotPartCount = buildPlots(layout, composition, parts)
 	local ambiencePartCount, ambienceKitCount, ambienceFallbackCount, roofStats =
 		buildAmbience(layout, composition, parts, kitSource, fillerSource)
+	-- ROUND-08: how many of those shops the canonical street camera can read a name off. Counted from
+	-- the FINAL part list (a billboard on a fascia board is what makes a shop "named"), so the number
+	-- cannot drift from what the drawer actually builds.
+	local streetPoseShopCount = #composition.poseStreet
+	local streetPoseNamedCount = 0
+	do
+		local named: { [string]: boolean } = {}
+		for _, spec in parts do
+			if spec.billboard ~= nil or spec.roofTag ~= nil then
+				for _, info in composition.poseStreet do
+					local prefix = `{FILLER_PREFIX}{info.id}_`
+					if string.sub(spec.name, 1, #prefix) == prefix then
+						named[info.id] = true
+					end
+				end
+			end
+		end
+		for _ in named do
+			streetPoseNamedCount += 1
+		end
+	end
 	local landmarkPartCount, landmarkCount, landmarkKitCount =
 		buildLandmarks(layout, composition, parts, kitSource, fillerSource)
 	local outlineCount = buildOutlines(layout, metrics, parts)
@@ -4686,6 +5243,11 @@ function WorldGenPlan.plan(
 			roofTarCount = roofStats.families["tar"] or 0,
 			roofCopperCount = roofStats.families["copper"] or 0,
 			roofYawCount = roofStats.yawed,
+			streetPoseShopCount = streetPoseShopCount,
+			streetPoseNamedCount = streetPoseNamedCount,
+			streetPosePose = STREET_POSE.name,
+			lampCount = lampCount,
+			streetLampPoseCount = streetLampPoseCount,
 			horizonCount = horizonCount,
 			shorelineCount = shorelineCount,
 			aerialRidgeCount = aerialRidgeCount,

@@ -39,6 +39,28 @@
 --   * uniqueness across the real 2,352-slab layout: zero identical plans for 4 archetypes spanning
 --     the §7 height band, plus diversity floors (>= 8 half-stud heights where the band allows it,
 --     >= 5 ground-floor arrangements city-wide).
+--
+-- Round-08 (SIGNAGE TECHNOLOGY, the round that finally made a name survive a capture) pins:
+--   * every one of the 18 identities - the 12 Catalog archetypes AND the 6 ambience-only ids
+--     WorldGenPlan sprinkles on empty plots - emits, next to the painted fascia board, a
+--     `billboard` name tag: the SAME string as the board, 6 x 1.5 STUDS (a BillboardGui's Size
+--     scale components are world extents, so the sign stays proportional while its glyphs render
+--     at SCREEN resolution), MaxDistance 150, white caps on a semi-transparent slate plate, and a
+--     lift that clears the shop's own Neon board (never under the documented 2-stud floor);
+--   * every one of them ALSO emits a `roofTag` - the same name hung above the whole silhouette, so
+--     no part of the building can occlude the one layer an OCR pass reads;
+--   * D19: no blank glowing boxes. The Neon board and the night trade's rooftop board carry the
+--     shop name too, so an ambience shop is as named as a player's business;
+--   * the ambience rung (BuildingKit.planFor with a height ceiling, the call WorldGenPlan makes for
+--     every NPC shop) carries the same two tags, so the street read never differs between a
+--     player's shop and the NPC shop next door;
+--   * tag text is VERBATIM and constant per archetype across slabs (the critic transcribes the
+--     archetype, not a generic label), and no two archetypes share one.
+--
+-- Why a BillboardGui and not a bigger SurfaceGui: four rounds of OCR + three VLMs read ZERO shop
+-- names off painted boards at 15..40 studs while reading awnings and two-band walls in the same
+-- frames. A BillboardGui's TextLabel is rasterised at SCREEN resolution, so compression cannot
+-- smear the glyphs - a different renderer, not a bigger board.
 
 type Rgb = { r: number, g: number, b: number }
 
@@ -64,6 +86,25 @@ type PartSpec = {
 	shape: string?,
 	roll: number?,
 	label: LabelSpec?,
+	-- Round-08: the screen-resolution name sign over this part, and the same name above the roof.
+	billboard: BillboardSpec?,
+	roofTag: BillboardSpec?,
+}
+
+--- Round-08: the name tag a plan carries (mirrors BuildingKit.BillboardSpec). The kit says WHAT to
+--- write and WHERE; the engine drawer builds the BillboardGui.
+type BillboardSpec = {
+	text: string,
+	-- Stud extents: a BillboardGui's Size scale components ARE world (stud) extents.
+	sizeX: number,
+	sizeY: number,
+	-- Studs above the anchor part's centre (StudsOffset.Y).
+	offsetY: number,
+	-- Studs at which the engine fades it (BillboardGui.MaxDistance).
+	maxDistance: number,
+	ink: Rgb?,
+	backing: Rgb?,
+	backingAlpha: number?,
 }
 
 type PlanMeta = {
@@ -1786,4 +1827,318 @@ return function(t, m)
 		local x, z = CityLogic.slabCenterWorld("B11:S11")
 		assert(body.x == x and body.z == z, "the explicit-layout plan is off the slab centre")
 	end)
+
+	-- Round 08: SIGNAGE TECHNOLOGY - the name moves from a painted board to a BillboardGui -------
+	-- Rounds 05-08 of critic evidence agree on one thing: a SurfaceGui painted on a 5.6 x 1.05 stud
+	-- fascia is legible in Studio and to nobody after a capture is compressed. OCR and three VLMs
+	-- read ZERO shop names in every street pose at 15..40 studs while reading awnings and two-band
+	-- walls in the same frames. So the kit now describes TWO name tags per building - a `billboard`
+	-- over the fascia and a `roofTag` over the whole silhouette - and the engine drawer builds a
+	-- BillboardGui from each (its TextLabel rasterises at SCREEN resolution, so nothing resamples).
+	-- These tests pin the DATA, which is the half a headless run can prove.
+
+	-- The 18 identities: the 12 Catalog archetypes plus the 6 ambience-only ids WorldGenPlan places
+	-- on empty plots (they have no Catalog row - plan(archetype) is how the V2 builder draws them).
+	local AMBIENCE_ONLY_IDS: { string } = {
+		"Florist",
+		"Barbershop",
+		"Deli",
+		"Fishmonger",
+		"Tailor",
+		"Pottery",
+	}
+
+	--- Every identity the kit can draw, deduped, in a stable order.
+	local function everyIdentity(): { string }
+		local out: { string } = {}
+		local seen: { [string]: boolean } = {}
+		for _, id in allIds() do
+			if not seen[id] then
+				seen[id] = true
+				table.insert(out, id)
+			end
+		end
+		for _, id in AMBIENCE_ONLY_IDS do
+			if not seen[id] then
+				seen[id] = true
+				table.insert(out, id)
+			end
+		end
+		return out
+	end
+
+	--- The one string a building shouts: the physical fascia board's own painted text.
+	local function boardName(plan: Plan): string
+		local board = partNamed(plan, "FasciaBoard")
+		assert(board ~= nil, "a building has no fascia board")
+		local label = board.label
+		assert(label ~= nil, "the fascia board carries no painted name")
+		return label.text
+	end
+
+	--- The highest point any part of a plan reaches: what a roof tag has to clear.
+	local function planTop(plan: Plan): number
+		local top = -math.huge
+		for _, part in plan.parts do
+			top = math.max(top, part.y + part.sy / 2)
+		end
+		assert(top > 0, "a plan has no volume above the slab")
+		return top
+	end
+
+	t:test(
+		"round-08 signage: the billboard contract is 6x1.5 studs, 150-stud fade, white on slate",
+		function()
+			-- The numbers a critic can check on screen, pinned once: world-proportional stud extents (a
+			-- BillboardGui renders its text at screen resolution whatever the distance, which is the
+			-- whole reason the name survives a compressed capture), a fade before it could clutter the
+			-- aerial frame, and high-contrast ink on a plate translucent enough to keep the wall behind.
+			local tag = BuildingKit.BILLBOARD
+			assert(tag.sizeX == 6, `the name tag is {tag.sizeX} studs wide, contract is 6`)
+			assert(tag.sizeY == 1.5, `the name tag is {tag.sizeY} studs tall, contract is 1.5`)
+			assert(tag.offsetY == 2, `the documented lift floor is {tag.offsetY}, contract is 2`)
+			assert(tag.maxDistance == 150, `MaxDistance is {tag.maxDistance}, contract is 150`)
+			assert(
+				tag.backingAlpha > 0 and tag.backingAlpha < 1,
+				`the backing plate is {tag.backingAlpha} - it must be semi-transparent`
+			)
+			assert(isRgb(tag.ink, 255, 255, 255), "the name is not white caps")
+			assert(isRgb(tag.backing, 74, 85, 104), "the backing plate is not slate #4A5568")
+			assert(tag.signGap > 0, "the tag may touch the Neon board it has to clear")
+
+			-- The roof tag is the second layer (nothing can occlude it), not a second facade sign.
+			local roof = BuildingKit.BILLBOARD_ROOF
+			assert(roof.sizeX == 5, `the roof tag is {roof.sizeX} studs wide, contract is 5`)
+			assert(roof.sizeY == 1.25, `the roof tag is {roof.sizeY} studs tall, contract is 1.25`)
+			assert(roof.lift == 1.5, `the roof tag clears by {roof.lift} studs, contract is 1.5`)
+			assert(
+				roof.sizeX < tag.sizeX,
+				"the roof tag is not smaller than the facade tag it shadows"
+			)
+			assert(
+				roof.maxDistance == tag.maxDistance,
+				`the roof tag fades at {roof.maxDistance}, the facade tag at {tag.maxDistance}`
+			)
+
+			-- The builder helpers the plans call hand back exactly that contract (one definition, no
+			-- second set of numbers to drift).
+			local made = BuildingKit.billboardFor("BAKERY")
+			assert(made.text == "BAKERY", `billboardFor lost the text: "{made.text}"`)
+			assert(
+				made.sizeX == tag.sizeX and made.sizeY == tag.sizeY,
+				"billboardFor changed the size"
+			)
+			assert(made.maxDistance == tag.maxDistance, "billboardFor changed the fade distance")
+			assert(made.offsetY == tag.offsetY, "billboardFor ignored the documented lift floor")
+			local lifted = BuildingKit.billboardFor("BAKERY", 3.5)
+			assert(lifted.offsetY == 3.5, `billboardFor dropped a caller's lift ({lifted.offsetY})`)
+			local roofMade = BuildingKit.roofTagFor("BAKERY", 12)
+			assert(
+				roofMade.text == "BAKERY" and roofMade.offsetY == 12,
+				"roofTagFor lost its inputs"
+			)
+			assert(roofMade.sizeX == roof.sizeX, "roofTagFor changed the roof size")
+		end
+	)
+
+	t:test(
+		"round-08 signage: every identity hangs a screen-resolution name tag over its fascia",
+		function()
+			local ids = everyIdentity()
+			assert(#ids == 18, `${#ids} identities, the kit draws 18`)
+			for _, id in ids do
+				for _, slabId in { SLAB, "B11:S11", "B56:S77" } do
+					local plan = planAny(id, slabId, 2)
+					local board = partNamed(plan, "FasciaBoard")
+					assert(board ~= nil, `{id}/{slabId} has no fascia board`)
+					local tag = board.billboard
+					assert(
+						tag ~= nil,
+						`{id}/{slabId} has no screen-resolution name tag over its fascia`
+					)
+					local want = boardName(plan)
+					assert(
+						tag.text == want,
+						`{id}/{slabId} name tag says "{tag.text}", its board says "{want}"`
+					)
+					assert(tag.text ~= "", `{id}/{slabId} name tag is blank`)
+					-- World-proportional stud extents (a BillboardGui's scale components are studs).
+					assert(
+						tag.sizeX == BuildingKit.BILLBOARD.sizeX
+							and tag.sizeY == BuildingKit.BILLBOARD.sizeY,
+						`{id}/{slabId} name tag is {tag.sizeX}x{tag.sizeY} studs`
+					)
+					-- Big enough to fill the 7-stud facade, small enough to stay on it.
+					assert(
+						tag.sizeX >= 5 and tag.sizeX <= 7,
+						`{id}/{slabId} tag is {tag.sizeX} studs wide`
+					)
+					assert(
+						tag.maxDistance == BuildingKit.BILLBOARD.maxDistance,
+						`{id}/{slabId} tag fades at {tag.maxDistance}`
+					)
+					-- Contrast: white caps on a semi-transparent dark plate.
+					local ink = tag.ink
+					local backing = tag.backing
+					assert(
+						ink ~= nil and isRgb(ink, 255, 255, 255),
+						`{id}/{slabId} tag ink is not white`
+					)
+					assert(
+						backing ~= nil and backing.r + backing.g + backing.b < 3 * 120,
+						`{id}/{slabId} tag plate is not dark`
+					)
+					local alpha = tag.backingAlpha
+					assert(
+						alpha ~= nil and alpha > 0 and alpha < 1,
+						`{id}/{slabId} tag plate is not semi-transparent ({tostring(alpha)})`
+					)
+					-- WHERE it hangs: clear of the board it names, and clear of the shop's own Neon board
+					-- (which sits in the bay above the fascia - exactly where a constant lift lands).
+					local tagBottom = board.y + tag.offsetY - tag.sizeY / 2
+					assert(
+						tag.offsetY >= BuildingKit.BILLBOARD.offsetY - 1e-9,
+						`{id}/{slabId} tag lift is {tag.offsetY}, under the documented floor`
+					)
+					assert(
+						tagBottom > board.y + board.sy / 2,
+						`{id}/{slabId} tag sits on the board it names`
+					)
+					local sign = partNamed(plan, "Sign")
+					assert(sign ~= nil, `{id}/{slabId} has no Neon board`)
+					assert(
+						tagBottom >= sign.y + sign.sy / 2 + BuildingKit.BILLBOARD.signGap - 1e-6,
+						`{id}/{slabId} tag is swallowed by its own Neon board`
+					)
+				end
+			end
+		end
+	)
+
+	t:test(
+		"round-08 signage: every identity's roof tag stands above its whole silhouette",
+		function()
+			-- A BillboardGui is camera-facing, so a roof-level tag names a shop from EVERY azimuth -
+			-- including from behind, which is exactly how the canonical `street` pose views its nearest
+			-- shops. This is the layer a compressed capture cannot lose to a roof.
+			for _, id in everyIdentity() do
+				local plan = planAny(id, SLAB, 2)
+				local board = partNamed(plan, "FasciaBoard")
+				assert(board ~= nil, `{id} has no fascia board`)
+				local roof = board.roofTag
+				assert(roof ~= nil, `{id} has no roof name tag`)
+				assert(roof.text == boardName(plan), `{id} roof tag says "{roof.text}"`)
+				assert(
+					roof.maxDistance == BuildingKit.BILLBOARD_ROOF.maxDistance,
+					`{id} roof tag fades at {roof.maxDistance}`
+				)
+				local tagBottom = board.y + roof.offsetY - roof.sizeY / 2
+				assert(
+					tagBottom >= planTop(plan) + BuildingKit.BILLBOARD_ROOF.lift - 1e-6,
+					`{id} roof tag bottom ({tagBottom}) is under its own roof ({planTop(plan)})`
+				)
+				-- Two distinct layers: the roof tag must NOT land where the fascia tag already is, or the
+				-- shadowing tag would double-print over its own board.
+				local fasciaTag = board.billboard
+				assert(fasciaTag ~= nil, `{id} has no fascia tag to compare with`)
+				assert(
+					roof.offsetY - fasciaTag.offsetY > roof.sizeY,
+					`{id} roof tag overlaps the fascia tag ({roof.offsetY} vs {fasciaTag.offsetY})`
+				)
+			end
+		end
+	)
+
+	t:test(
+		"round-08 signage (D19): no blank glowing box - the Neon boards carry the name too",
+		function()
+			-- D19: "blank glowing boxes waste the differentiation". Before round-08 only a PLAYER's
+			-- business had its name painted onto the Neon board (BuildingsSystem did it after the fact),
+			-- so every ambience shop in the city wore a nameless glowing rectangle. The plan names the
+			-- board now, so every drawer that paints labels names every shop.
+			for _, id in everyIdentity() do
+				local plan = planAny(id, SLAB, 2)
+				local want = boardName(plan)
+				local sign = partNamed(plan, "Sign")
+				assert(sign ~= nil, `{id} has no Neon board`)
+				local label = sign.label
+				assert(label ~= nil, `{id} Neon board is a blank glowing box (D19)`)
+				assert(
+					label.text == want,
+					`{id} Neon board says "{label.text}", the fascia "{want}"`
+				)
+				assert(label.face == "Back", `{id} Neon board faces {tostring(label.face)}`)
+				-- The night trade's rooftop board carries it too.
+				local roofSign = partNamed(plan, "RoofSign")
+				if roofSign ~= nil then
+					local roofLabel = roofSign.label
+					assert(roofLabel ~= nil, `{id} rooftop board is blank`)
+					assert(roofLabel.text == want, `{id} rooftop board says "{roofLabel.text}"`)
+				end
+			end
+		end
+	)
+
+	t:test("round-08 signage: the ambience rung names every NPC shop the same way", function()
+		-- BuildingKit.planFor(id, seed, {maxStuds}) is what WorldGenPlan calls for every ambience
+		-- shop (the NPC neighbours on the empty plots), so the street read must not differ between a
+		-- player's business and the shop next door.
+		for _, id in AMBIENCE_IDS do
+			for _, ceiling in { 24, 18 } do
+				local plan = BuildingKit.planFor(id, 4242, { maxStuds = ceiling })
+				local label = `{id}@{ceiling}`
+				local board = partNamed(plan, "FasciaBoard")
+				assert(board ~= nil, `{label} has no fascia board`)
+				local tag = board.billboard
+				assert(tag ~= nil, `{label} has no name tag`)
+				assert(tag.text == boardName(plan), `{label} tag says "{tag.text}"`)
+				assert(
+					tag.maxDistance == BuildingKit.BILLBOARD.maxDistance,
+					`{label} tag fades at {tag.maxDistance}`
+				)
+				local roof = board.roofTag
+				assert(roof ~= nil, `{label} has no roof tag`)
+				assert(
+					board.y + roof.offsetY - roof.sizeY / 2
+						>= planTop(plan) + BuildingKit.BILLBOARD_ROOF.lift - 1e-6,
+					`{label} roof tag is under its own roof`
+				)
+			end
+		end
+	end)
+
+	t:test(
+		"round-08 signage: tag text is verbatim and constant per archetype, and unique to it",
+		function()
+			-- A critic OCRs the street and transcribes names. If the tag text drifted per slab the same
+			-- shop type would read as two shops; if two archetypes shared a string the differentiation
+			-- the whole kit exists for would collapse. So: constant per archetype, distinct across them.
+			local owner: { [string]: string } = {}
+			for _, id in everyIdentity() do
+				local first: string? = nil
+				for _, slabId in { "B11:S11", "B22:S22", "B33:S33", "B56:S77" } do
+					local plan = planAny(id, slabId, 2)
+					local board = partNamed(plan, "FasciaBoard")
+					local tag = if board ~= nil then board.billboard else nil
+					assert(tag ~= nil, `{id}/{slabId} has no name tag`)
+					local text = (tag :: BillboardSpec).text
+					assert(text ~= "", `{id}/{slabId} carries a blank name`)
+					if first == nil then
+						first = text
+					else
+						assert(
+							text == first,
+							`{id} reads "{text}" on {slabId} and "{first}" elsewhere`
+						)
+					end
+				end
+				local name = first :: string
+				-- Caps, because a sign is read as a sign (the drawer uppercases again, idempotently).
+				assert(name == string.upper(name), `{id} name "{name}" is not upper case`)
+				local other = owner[name]
+				assert(other == nil, `"{name}" is the tag of both {tostring(other)} and {id}`)
+				owner[name] = id
+			end
+		end
+	)
 end

@@ -100,6 +100,29 @@ export type Rgb = {
 	b: number,
 }
 
+--- ROUND-08 SIGNAGE: the name a shop shouts at the street — a BillboardGui hung in the air over the
+--- physical fascia board. A painted SurfaceGui dies at 15..25 studs once a capture is compressed
+--- (four rounds of OCR/VLM evidence: zero readable signs anywhere), whereas a BillboardGui draws its
+--- text at SCREEN resolution whatever the distance — that is the whole reason a name survives.
+--- The kit stays engine-free: it carries the text and the stud extents, the drawer builds the Gui.
+export type BillboardSpec = {
+	text: string,
+	-- Width / height in STUDS. A BillboardGui's Size scale components ARE stud extents, so a 6 x 1.5
+	-- sign is world-proportional and its label still renders at screen resolution.
+	sizeX: number,
+	sizeY: number,
+	-- Studs above the board this sign hangs over (StudsOffset.Y), clear of the fascia and its band.
+	offsetY: number,
+	-- Studs at which the engine stops drawing it (BillboardGui.MaxDistance).
+	maxDistance: number,
+	-- Text ink. Absent means the drawer's white shop ink.
+	ink: Rgb?,
+	-- Backing plate colour (dark, so white caps have contrast against any wall behind them).
+	backing: Rgb?,
+	-- Backing opacity as BackgroundTransparency: 0 = solid, 1 = invisible.
+	backingAlpha: number?,
+}
+
 --- Text the engine drawer paints onto a board (mirrors WorldGenPlan.LabelSpec so the same drawer
 --- habits work in both halves). The kit only says WHAT to write and WHERE; SurfaceGuis are engine
 --- objects and are never created here.
@@ -140,8 +163,16 @@ export type PartSpec = {
 	-- Rotation about the part's own Z axis in degrees, applied after `yaw` (so it stays in the
 	-- facade's plane). The diamond and chevron marks are boxes raked in that plane.
 	roll: number?,
-	-- Text the drawer paints on this part's labelled face (fascia board, blade board).
+	-- Text the drawer paints on this part's labelled face (fascia board, blade board, Neon board).
 	label: LabelSpec?,
+	-- ROUND-08: the screen-resolution name sign hung over this part (the fascia board). The board's
+	-- SurfaceGui is still painted — this is the readable layer ADDED on top of it.
+	billboard: BillboardSpec?,
+	-- ROUND-08 second layer: the SAME name, hung above the ROOFLINE. A BillboardGui faces the camera,
+	-- so a roof-level tag names a shop from every azimuth — including from behind, which is exactly
+	-- the direction the canonical street pose views its nearest shops from (see the ROOF TAG block
+	-- below). Anchored on the fascia board part too, at a much larger StudsOffset.Y.
+	roofTag: BillboardSpec?,
 }
 
 --- The slice of Catalog.Archetype a building needs (Catalog.Archetype is a superset).
@@ -407,6 +438,48 @@ local LABEL_PIXELS_PER_STUD = 50
 local PLAN_FOR_STARS = 3
 -- Archetype id used when a caller hands planFor something that is not a usable string.
 local DEFAULT_ID = "Shop"
+
+-- ROUND-08 SIGNAGE — the name technology change.
+-- Rounds 05-08 of critic evidence agree on one thing: a SurfaceGui painted on a 5.6 x 1.05 stud
+-- fascia is legible to its author and to nobody after a screenshot is compressed. OCR and three
+-- VLMs read ZERO shop signs in every street pose at 15..25 studs, while the very same frames read
+-- awnings and two-band walls correctly. The fix is not a bigger SurfaceGui; it is a different
+-- renderer: a BillboardGui is a camera-facing quad whose TextLabel is rasterised at SCREEN
+-- resolution, so the glyphs never resample no matter how far the board is or how hard the capture
+-- is compressed. Size's SCALE components are stud extents, so the sign stays world-proportional
+-- (6 x 1.5 studs) and still fills the frame the way a painted board would.
+-- The physical board stays: that is what a player walks up to. The BillboardGui hangs over it as
+-- the shouting layer, and both carry the same string.
+local BILLBOARD_INK: Rgb = { r = 255, g = 255, b = 255 } -- white caps: maximum contrast per §7
+local BILLBOARD_BACKING: Rgb = { r = 74, g = 85, b = 104 } -- slate #4A5568 plate behind the caps
+local BILLBOARD_SIZE_X = 6 -- studs wide: fills the 7-stud facade without reaching the 8x8 edge
+local BILLBOARD_SIZE_Y = 1.5 -- studs tall: ~1.1-stud caps (~34 px at 25 studs on a 1690x1080 frame)
+local BILLBOARD_OFFSET_Y = 2 -- studs above the fascia board's centre (the FLOOR: see below)
+local BILLBOARD_MAX_DISTANCE = 150 -- studs: past this a name is a shape, not a pixel, anyway
+local BILLBOARD_BACKING_ALPHA = 0.15 -- BackgroundTransparency: readable plate, wall still visible
+
+-- WHERE THE TAG ACTUALLY HANGS (round-08: why the offset is not the constant 2).
+-- A BillboardGui draws a camera-facing quad whose text is rasterised at SCREEN resolution, but with
+-- AlwaysOnTop = false it is still depth-tested, so a tag is only readable while nothing stands
+-- between it and the camera. Two things do:
+--   * the shop's own Neon sign board, which sits one bay ABOVE the fascia — exactly where a 2-stud
+--     lift lands (fascia centre 7.3 -> tag 9.3, Neon board 8.9..10.1), so a constant-2 tag is
+--     half-swallowed by the shop's own sign;
+--   * from the canonical street camera (36,13,36 -> 0,7,0) the shop's own MASS: that camera stands
+--     INSIDE block B11 looking at its north-west corner, so the shops nearest to it face away and
+--     their fascia boards sit on the far side of their roofs.
+-- So every business carries TWO screen-resolution tags, both anchored on the fascia board part:
+--   * `billboard` — clears the Neon board (lift computed per plan from the sign's top edge, never
+--                    under BILLBOARD_OFFSET_Y): the physical board's shouting layer.
+--   * `roofTag`   — clears the whole SILHOUETTE (roof crowns and spire included), so no part of the
+--                    building can occlude it from a street camera at any azimuth. This is the layer
+--                    an OCR pass reads, and the one that survives capture compression at 20..40
+--                    studs because the glyphs are never resampled.
+local BILLBOARD_SIGN_GAP = 0.18 -- studs between the Neon board's top frame edge and the tag's bottom
+local ROOF_TAG_SIZE_X = 5 -- smaller than the fascia tag: a roof board, not a second facade sign
+local ROOF_TAG_SIZE_Y = 1.25
+local ROOF_TAG_LIFT = 1.5 -- studs from the silhouette's highest point to the tag's bottom edge
+local ROOF_TAG_BACKING_ALPHA = 0.3 -- BackgroundTransparency: a lighter plate, it stands in open sky
 
 -- Blade board: the cross-street sign a corner shop hangs on its side wall. Two faces (±X) so the
 -- name reads from both directions of the cross street.
@@ -878,6 +951,64 @@ BuildingKit.CREAM = CREAM
 BuildingKit.BRICK = BRICK
 BuildingKit.BRASS = BRASS
 
+-- ROUND-08 signage contract, exported so a spec can assert the numbers WITHOUT a live Instance.
+BuildingKit.BILLBOARD = {
+	-- Size in STUDS: the scale components of BillboardGui.Size are world extents, and the label's
+	-- glyphs are still drawn at screen resolution whatever the distance.
+	sizeX = BILLBOARD_SIZE_X,
+	sizeY = BILLBOARD_SIZE_Y,
+	-- The MINIMUM lift over the fascia board; the plan raises it when the Neon board is in the way.
+	offsetY = BILLBOARD_OFFSET_Y,
+	maxDistance = BILLBOARD_MAX_DISTANCE,
+	backingAlpha = BILLBOARD_BACKING_ALPHA,
+	ink = BILLBOARD_INK,
+	backing = BILLBOARD_BACKING,
+	signGap = BILLBOARD_SIGN_GAP,
+}
+
+-- ROUND-08 rooftop-tag contract (the layer no building can occlude).
+BuildingKit.BILLBOARD_ROOF = {
+	sizeX = ROOF_TAG_SIZE_X,
+	sizeY = ROOF_TAG_SIZE_Y,
+	lift = ROOF_TAG_LIFT,
+	backingAlpha = ROOF_TAG_BACKING_ALPHA,
+	maxDistance = BILLBOARD_MAX_DISTANCE,
+	ink = BILLBOARD_INK,
+	backing = BILLBOARD_BACKING,
+}
+
+--- The shout layer for one name, as plan data. Every plan that draws a fascia board (a placed
+--- business AND an ambience NPC shop — they share buildFascia) calls this, so the street read can
+--- never differ between a player's shop and the NPC shop next door. `offsetY` comes from the plan
+--- (it depends on where that shop's Neon board sits); the default is the documented floor.
+function BuildingKit.billboardFor(text: string, offsetY: number?): BillboardSpec
+	return {
+		text = text,
+		sizeX = BILLBOARD_SIZE_X,
+		sizeY = BILLBOARD_SIZE_Y,
+		offsetY = if offsetY ~= nil then offsetY else BILLBOARD_OFFSET_Y,
+		maxDistance = BILLBOARD_MAX_DISTANCE,
+		ink = BILLBOARD_INK,
+		backing = BILLBOARD_BACKING,
+		backingAlpha = BILLBOARD_BACKING_ALPHA,
+	}
+end
+
+--- The rooftop name tag (the always-visible layer). `offsetY` is measured from the fascia board's
+--- centre, like the fascia tag — both hang on the same part, so a plan only carries one anchor.
+function BuildingKit.roofTagFor(text: string, offsetY: number): BillboardSpec
+	return {
+		text = text,
+		sizeX = ROOF_TAG_SIZE_X,
+		sizeY = ROOF_TAG_SIZE_Y,
+		offsetY = offsetY,
+		maxDistance = BILLBOARD_MAX_DISTANCE,
+		ink = BILLBOARD_INK,
+		backing = BILLBOARD_BACKING,
+		backingAlpha = ROOF_TAG_BACKING_ALPHA,
+	}
+end
+
 local boundCity: CityLayout? = nil
 
 --- Bind the layout module once (BuildingsSystem does it at boot) so later callers can call
@@ -1191,7 +1322,8 @@ local function emit(
 	color: Rgb,
 	material: string,
 	tags: { string },
-	label: LabelSpec?
+	label: LabelSpec?,
+	billboard: BillboardSpec?
 ): ()
 	table.insert(place.parts, {
 		name = name,
@@ -1206,6 +1338,7 @@ local function emit(
 		tags = tags,
 		yaw = 0,
 		label = label,
+		billboard = billboard,
 	})
 end
 
@@ -1912,8 +2045,31 @@ local function buildSignature(place: Placer, ctx: Ctx, identity: Identity): ()
 				ACCENT_TAGS
 			)
 		end
-		emit(place, "RoofSign", 0, base + 2.2, 2.5, { 4, 1, 0.2 }, ctx.accent, "Neon", SIGN_TAGS)
+		emit(
+			place,
+			"RoofSign",
+			0,
+			base + 2.2,
+			2.5,
+			{ 4, 1, 0.2 },
+			ctx.accent,
+			"Neon",
+			SIGN_TAGS,
+			-- The night trade's rooftop board carries the name too (D19: no blank glowing boxes).
+			{ text = ctx.name, face = "Back", ink = CREAM, pixelsPerStud = LABEL_PIXELS_PER_STUD }
+		)
 	end
+end
+
+--- How far above the fascia board's centre the fascia tag has to hang so the shop's own Neon board
+--- cannot occlude it: the board's top frame edge + the gap + half the tag's height, never under the
+--- documented floor of 2. Worked example (14-stud Bakery: fascia centre 7.35, sign top 10.25) gives
+--- a 3.80-stud lift, so the tag spans 10.43..11.93 — clear of the sign, still under the first
+--- window row, and 6 studs wide across the 7-stud facade.
+local function billboardLiftFor(ctx: Ctx): number
+	local signTop = ctx.signY + ctx.signHalf
+	local lift = signTop + BILLBOARD_SIGN_GAP + BILLBOARD_SIZE_Y / 2 - ctx.fasciaY
+	return math.max(BILLBOARD_OFFSET_Y, lift)
 end
 
 --- The named fascia board over the shopfront (round-02 critic gap #3): the board the shop's NAME is
@@ -1947,7 +2103,10 @@ local function buildFascia(place: Placer, ctx: Ctx): ()
 		ctx.board,
 		"SmoothPlastic",
 		SIGN_TAGS,
-		{ text = ctx.name, face = "Back", ink = CREAM, pixelsPerStud = LABEL_PIXELS_PER_STUD }
+		{ text = ctx.name, face = "Back", ink = CREAM, pixelsPerStud = LABEL_PIXELS_PER_STUD },
+		-- ROUND-08: the same name, hung over the board as a BillboardGui so it renders at SCREEN
+		-- resolution instead of board resolution (see the BILLBOARD block above).
+		BuildingKit.billboardFor(ctx.name, billboardLiftFor(ctx))
 	)
 	-- The identity band caps the board in the archetype accent colour: the constant colour cue of
 	-- the archetype, identical on every instance of it (the shop's seeded accent only paints the
@@ -2185,7 +2344,44 @@ local function buildSign(place: Placer, ctx: Ctx, identity: Identity): ()
 		ctx.trimMaterial,
 		ACCENT_TAGS
 	)
-	emit(place, "Sign", 0, y, SIGN_Z, { width, height, SIGN_DEPTH }, ctx.accent, "Neon", SIGN_TAGS)
+	emit(
+		place,
+		"Sign",
+		0,
+		y,
+		SIGN_Z,
+		{ width, height, SIGN_DEPTH },
+		ctx.accent,
+		"Neon",
+		SIGN_TAGS,
+		-- ROUND-08 / D19: a blank glowing box wastes the archetype differentiation. Until now only a
+		-- PLAYER's business had its name painted on this board (BuildingsSystem did it after the
+		-- fact), so every ambience shop in the city wore a nameless Neon rectangle. The plan names
+		-- the board, so every drawer that paints labels names every shop.
+		{ text = ctx.name, face = "Back", ink = CREAM, pixelsPerStud = LABEL_PIXELS_PER_STUD }
+	)
+end
+
+--- The lowest rung of the legibility ladder: the ROOF name tag. Hung above the whole silhouette
+--- (roof crowns, spires, chimney caps — whatever the family drew), it is the one name on a building
+--- that nothing in front of it can hide, and a BillboardGui faces the camera, so it reads from every
+--- azimuth instead of only from the street the shop faces. Called AFTER every other builder has
+--- emitted, because the lift is measured from the real top of the part list.
+local function attachRoofTag(place: Placer, ctx: Ctx): ()
+	local top = ctx.topY
+	for _, part in place.parts do
+		local partTop = part.y + part.sy / 2
+		if partTop > top then
+			top = partTop
+		end
+	end
+	local lift = top + ROOF_TAG_LIFT + ROOF_TAG_SIZE_Y / 2 - ctx.fasciaY
+	for _, part in place.parts do
+		if part.name == "FasciaBoard" then
+			part.roofTag = BuildingKit.roofTagFor(ctx.name, lift)
+			return
+		end
+	end
 end
 
 --- No part may leave the 8x8 slab: a kit bug has to be loud, not a building hanging over a road.
@@ -2413,6 +2609,8 @@ local function buildPlan(request: Request): Plan
 	buildFascia(place, ctx)
 	buildMarker(place, ctx)
 	buildBlade(place, ctx)
+	-- ROUND-08: the roof-level tag last, so it measures the finished silhouette.
+	attachRoofTag(place, ctx)
 
 	stampYaw(place.parts, request.yaw)
 	-- The offsets are the slab-local ones the drawer rotates, so the invariant holds for the parts

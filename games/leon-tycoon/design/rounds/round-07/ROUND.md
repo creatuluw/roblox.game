@@ -152,3 +152,19 @@ Read-mostly audit of this bundle; writes below are evidence artifacts only (no g
 **Cross-consistency audit.** 12/12 checks PASS (`data/verification.json`): 33/33 handler coverage (console-boot.txt:19), 0 OnClientEvent warnings / 0 script errors / 60 s quiet clean, mapCounts match=true (with the disclosed businesses-vs-blocks wording bug), motionProof 110/110 peds + 54/54 cars, captureContractObservations present (B11 basis), A/B winners identical across KEY / scores / ROUND.md, evidence-index shot list == 17 files on disk, and the judged `Theme.luau` (`git show round-07`) confirmed on BuilderSans + RobotoMono with `after-ui-hud.jpg`, `after-ui-manage-OPEN.jpg`, `after-ui-map-OPEN.jpg` as the typography evidence shots.
 
 **Bottom line:** the round-07 judgment stands at **10 ACCEPT / 10 REJECT, avg 7.90** (vs round-06's 7.85), with the 7 new bugs and RESEND list unchanged; the bundle is internally consistent and reproducibly pinned to tag `round-07` (057502d).
+
+## Verification pass re-check (run #38, investigate node) — 2026-12-03
+
+Second-pass re-verification of the same bundle after HEAD moved; writes are evidence artifacts only (no game-code edits, pre-existing WIP untouched).
+
+**Recount stands.** Fresh mechanical recount from `data/scores.json` rows: **10 ACCEPT / 10 REJECT, sum 158/20 = 7.9000** — identical to the run #34 correction; all 20 per-row (id, r-06, r-07, verdict) values re-diffed against the table above: 20/20 identical.
+
+**Build identity re-pinned.** Tag `round-07` is an annotated tag (object `c9319860`) peeling to **`057502d`** — the judged commit is unchanged. HEAD moved `cf7ff0f` → **`dd61300`** (12:52), which is exactly the evidence-bundle commit itself: `git diff --name-only cf7ff0f dd61300` = 44 files, **0 outside `games/leon-tycoon/design/rounds/round-07/`** — evidence-only delta, verdicts unaffected. Working tree still carries the same UNCOMMITTED WIP (BuildingKit / WorldGenPlan / BuildingsSystem / PlazaSystem / WorldGen / features.json + world_gen_plan.spec) — not part of the judged build. Recorded in `data/build.json` (`run38` block).
+
+**Integrity re-sweep.** All artifacts present and non-empty: 17 shots + 8 A/B jpgs + `KEY_blind.txt` + 4 log txts + 8 vision-fallback raws + 4 data files. **PASS: shared md5 count = 0** between all 17 shots and the mt_09..12 refs (authoritative sweep at absolute paths in `logs/bundle-integrity-r38.txt` — supersedes the misleading early 'OVERLAP FOUND' line in the old `bundle-integrity.txt`, which came from a wrong relative path). A/B sanity map re-verified byte-exact: pair1_X = after-avenue, pair2_Y = after-business-row, pair3_X = after-bakery-corner, pair4_Y = after-aerial, per `KEY_blind.txt`.
+
+**Gate re-run at HEAD dd61300.** Clean detached worktree (`E:/roblox.game-headcheck-r38`, removed afterwards): selene **0 errors / 0 warnings**, **627 passed / 0 failed / 25 files, GATE GREEN, EXIT=0** (`logs/gate-run-head-r38.txt`; the exploit_hardening.spec 'bad payload: forged' FuzzProbe WARN is expected noise).
+
+**Re-check ledger.** 4/4 PASS entries appended to `data/verification.json` (`verdict-recount-r38`, `build-identity-r38`, `integrity-r38`, `gate-head-r38`), each with a concrete source reference; top-level `run` field notes the re-verification.
+
+**Bottom line (unchanged):** the round-07 judgment stands at **10 ACCEPT / 10 REJECT, avg 7.90**; the bundle is internally consistent, pinned to tag `round-07` (057502d), and HEAD `dd61300` adds evidence only.

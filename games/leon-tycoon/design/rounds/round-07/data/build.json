@@ -33,5 +33,33 @@
     ],
     "note": "First gate re-run over the working tree went RED at selene (unused_variable STREET_POSE_ARCHETYPES, WorldGenPlan.luau:1073 — WIP artifact); clean-worktree re-run at HEAD is GREEN 627/0/25."
   },
-  "recordedBy": "run #34 investigate node, 2026-12-03"
+  "recordedBy": "run #34 investigate node, 2026-12-03",
+  "run38": {
+    "headAtRun38": {
+      "commit": "dd61300",
+      "fullSha": "dd61300f6c2d7f3a789e38be47d4f5be97b78b36",
+      "committedAt": "2026-12-03 12:52:10 +0100",
+      "subject": "leon-tycoon: round-07 critic evidence bundle — verdict 10/20 ACCEPT (avg 7.90), gate green 623 specs, blind-pair captures + logs"
+    },
+    "deltaVsJudged": {
+      "classification": "evidence-bundle commit only — no game code",
+      "detail": "git diff --name-only cf7ff0f dd61300 = 44 files, 0 outside games/leon-tycoon/design/rounds/round-07/; verdicts unaffected",
+      "note": "tag round-07 is an annotated tag object (c9319860) peeling to 057502d671ff2614b6807a90b6aba85d9aa7d7f6 — judged commit unchanged"
+    },
+    "gate": {
+      "passed": 627,
+      "failed": 0,
+      "files": 25,
+      "selene": "0 errors / 0 warnings",
+      "source": "logs/gate-run-head-r38.txt (run #38 re-run at dd61300, clean detached worktree E:/roblox.game-headcheck-r38, GATE GREEN, EXIT=0; exploit_hardening.spec 'bad payload: forged' FuzzProbe WARN is expected noise)"
+    },
+    "integrity": {
+      "source": "logs/bundle-integrity-r38.txt",
+      "counts": "17 shots jpg + 8 ab jpg + KEY_blind.txt + 4 log txts + 8 vision-fallback-raw + 4 data files, all non-empty",
+      "sharedMd5ShotsVsRefs": 0,
+      "abSanityMap": "pair1_X==after-avenue, pair2_Y==after-business-row, pair3_X==after-bakery-corner, pair4_Y==after-aerial — all match ab/KEY_blind.txt"
+    },
+    "workingTree": "UNCOMMITTED WIP unchanged (wiki docs + BuildingKit/WorldGenPlan/BuildingsSystem/PlazaSystem/WorldGen/features.json + tests/world_gen_plan.spec.luau) — NOT part of judged build, not touched by run #38",
+    "recordedBy": "run #38 investigate node, 2026-12-03"
+  }
 }

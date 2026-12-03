@@ -102,6 +102,9 @@ export type PanelApi = {
 	request: (itemId: string) -> boolean,
 	-- "4/7 owned | skin brick-timber" — the one-line evidence a playtest can print.
 	describe: () -> string,
+	--- QA hook (round-08): open through the STYLE row's own path and return the evidence line the
+	--- `Cosmetics.open` client relay prints, so "the screen was open" is a log fact.
+	qaOpen: () -> string,
 }
 
 -- ── Instance helpers (the same recipe the other panels use, so the cards match) ──────────────
@@ -206,6 +209,10 @@ type Row = {
 }
 
 local CosmeticsPanel = {}
+
+--- The panel currently built in this client, set by build(). The QA relay (src/client/init.client.luau)
+--- resolves it here because SettingsPanel owns the only instance and the relay has no other handle.
+CosmeticsPanel.current = nil :: PanelApi?
 
 --- Build the (hidden) panel into `deps.parent`. Returns the API plus one row per §10 item.
 function CosmeticsPanel.build(deps: Deps): PanelApi
@@ -701,6 +708,11 @@ function CosmeticsPanel.build(deps: Deps): PanelApi
 		return `{owned}/{#CosmeticsLogic.items()} owned | {CosmeticsLogic.describe(state.equipped)}`
 	end
 
+	function api.qaOpen(): string
+		api.open()
+		return `cosmetics open={tostring(scrim.Visible)} | {api.describe()}`
+	end
+
 	api.frame = scrim
 
 	-- Sync AFTER api.apply exists: the server fires the first sync during boot, before this
@@ -710,6 +722,8 @@ function CosmeticsPanel.build(deps: Deps): PanelApi
 	end)
 
 	paintAll()
+
+	CosmeticsPanel.current = api
 
 	return api
 end

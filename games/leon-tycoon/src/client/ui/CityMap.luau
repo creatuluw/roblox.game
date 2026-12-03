@@ -1214,7 +1214,10 @@ function CityMap.build(deps: Deps): MapApi
 				paintMiniTile(mini, block)
 			end
 		end
-		subtitle.Text = MapViewModel.subtitle(models)
+		local recordCount = if live ~= nil and type(live.businessSlabs) == "table"
+			then #live.businessSlabs
+			else nil
+		subtitle.Text = MapViewModel.subtitle(models, recordCount)
 		paintDetail()
 		paintLegend()
 		reportHeader()

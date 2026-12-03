@@ -6,9 +6,9 @@
 -- horizon ring that stops the city reading as a board game on a teal void).
 --
 -- What this pins:
---   * the part census and the budget: 7,121 parts without a kit source and ~15,900 with a real
---     BuildingKit plan on every ambience slab and every quadrant landmark (the live game's rung of
---     WorldGen's kit ladder), against the 18,000-part ceiling raised in round-03;
+--   * the part census and the budget: 8,128 parts without a kit source (round-08) and ~19,100
+--     with a real BuildingKit plan on every ambience slab and every quadrant landmark (the live
+--     game's rung of WorldGen's kit ladder), against the 20,000-part ceiling raised in round-04;
 --   * round-03 AERIAL READ: every ambience shop wears one of three roof families (slate cap /
 --     terracotta shingle crown / dark tar-gravel deck) plus a 2-4-part cluster (AC unit, chimney,
 --     parapet lip, water tank, vent) and a skylight on every third roof, and its roof/footprint is
@@ -32,6 +32,10 @@
 --     the slab itself);
 --   * ~10% carry one permanent NPC AMBIENCE shop per slab, spread by district quota, never in the
 --     2x2 park, never in the spawn ring, never beside a landmark and never a run of three;
+--   * round-08 POSE STREET: the canonical `street` camera (eye (36,36) -> look (0,0), inside
+--     OldTown block B11) photographs >= STREET_POSE.minShops named shops — the reservation
+--     promotes the nearest FRONTAGE slabs inside the pose's frustum wedge until the quota holds,
+--     deterministically, and every promoted slab keeps the street-first contract;
 --   * five LANDMARKS: one 35+ stud tower per city quadrant plus the slender OldTown clock tower;
 --   * ownership CARPET strips in the road along all four block edges, district-tinted, tagged
 --     OwnerCarpet with a blockId attribute, and 96 street names lying flat on the south and east
@@ -105,6 +109,13 @@ type PlanMeta = {
 	roofShingleCount: number,
 	roofTarCount: number,
 	roofYawCount: number,
+	-- Round-08 pose street (see WorldGenPlan.PlanMeta).
+	streetPoseShopCount: number,
+	streetPoseNamedCount: number,
+	streetPosePose: string,
+	-- ROUND-08 night pass.
+	lampCount: number,
+	streetLampPoseCount: number,
 	horizonCount: number,
 	shorelineCount: number,
 	-- Round-04 aerial composition (see WorldGenPlan.PlanMeta).
@@ -148,6 +159,7 @@ return function(t, m)
 	local CityLogic = m["game/CityLogic"]
 	local WorldGenPlan = m["game/WorldGenPlan"]
 	local BuildingKit = m["game/BuildingKit"]
+	local Catalog = m["game/Catalog"]
 
 	-- The default plan: no injected sources, so every ambience shop and landmark falls back to the
 	-- module's own seeded box (the "no BuildingKit at all" server).
@@ -285,18 +297,18 @@ return function(t, m)
 
 	local SLAB_LIMIT = 72 -- skyline ceiling: a 48-stud Hotel + crown, or the 65.6-stud clock tower
 
-	t:test("census: 8104 parts, 1913 plots, 238 shops, 5 landmarks, 96 street names", function()
+	t:test("census: 8128 parts, 1910 plots, 241 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
 		assert(plan.meta.roadCount == 16, `roadCount is {plan.meta.roadCount}, expected 16`)
-		assert(plan.meta.plotCount == 1913, `plotCount is {plan.meta.plotCount}, expected 1913`)
+		assert(plan.meta.plotCount == 1910, `plotCount is {plan.meta.plotCount}, expected 1910`)
 		assert(
 			plan.meta.plotPartCount == plan.meta.plotCount,
 			"every plot needs exactly one for-sale plate"
 		)
 		assert(plan.meta.kerbCount == 528, `kerbCount is {plan.meta.kerbCount}, expected 528`)
 		assert(
-			plan.meta.ambienceCount == 238,
-			`ambienceCount is {plan.meta.ambienceCount}, expected 238`
+			plan.meta.ambienceCount == 241,
+			`ambienceCount is {plan.meta.ambienceCount}, expected 241`
 		)
 		assert(
 			plan.meta.landmarkCount == 5,
@@ -330,7 +342,7 @@ return function(t, m)
 		assert(plan.meta.dockCount == 33, `dockCount is {plan.meta.dockCount}, expected 33`)
 		-- Round-03/04 aerial pass: one roof cap + a 3-5-part cluster per ambience shop (1,284 parts),
 		-- five landmarks (55 parts), both horizon rings, the ground and the canal quays.
-		assert(plan.meta.roofCapCount == 238, `roofCapCount is {plan.meta.roofCapCount}`)
+		assert(plan.meta.roofCapCount == 241, `roofCapCount is {plan.meta.roofCapCount}`)
 		assert(plan.meta.roofCapCount == plan.meta.ambienceCount, "every shop needs one roof cap")
 		assert(
 			plan.meta.roofDetailCount == plan.meta.roofCapCount + plan.meta.roofClusterCount,
@@ -379,7 +391,20 @@ return function(t, m)
 		-- Round-05: 8,104 parts. The delta from the round-04 baseline (8,038) is the visible-horizon
 		-- pass: 16 more ridge masses (24 -> 40), 24 boat parts (3 boats x 8), 10 train parts (2 cars
 		-- x 5), 4 bridge landings, 4 parapets and 8 bridge quays = +66.
-		assert(plan.meta.total == 8104, `total is {plan.meta.total}, expected 8104`)
+		-- Round-08: 8,128 parts. The pose-street reservation promoted 3 frontage slabs from plot to
+		-- ambience inside the canonical street camera's frustum: each swap removes one for-sale plate
+		-- and adds a two-band box shop with its roof cap and cluster (~+8 net per slab, 238 -> 241
+		-- shops, 1913 -> 1910 plots).
+		-- Round-08 night pass: +88 street-lamp parts (44 posts x 2), 8,216 total.
+		-- Round-08 NIGHT PASS: 44 brass street lamps at 2 parts each (post + globe) = +88 parts, so
+		-- 8,128 -> 8,216. They are the first parts the plan has ever put on a ROAD besides paint and the
+		-- ownership carpet, and LightingSystem flips their globes at night (see the lamp specs below).
+		assert(plan.meta.lampCount == 44, `lampCount is {plan.meta.lampCount}, expected 44`)
+		assert(
+			plan.meta.streetLampPoseCount >= 8,
+			`only {plan.meta.streetLampPoseCount} street lamps inside the canonical street pose`
+		)
+		assert(plan.meta.total == 8216, `total is {plan.meta.total}, expected 8216`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
 
 		-- The filler carpet is gone: no part may be tagged Filler any more.
@@ -387,6 +412,10 @@ return function(t, m)
 		-- Every tag agrees with meta, so no builder can drift out of the counters.
 		assert(#tagged("Slab") == plan.meta.slabCount, "Slab-tagged parts disagree with meta")
 		assert(#tagged("Road") == plan.meta.roadCount, "Road-tagged parts disagree with meta")
+		assert(
+			#tagged(WorldGenPlan.STREET_LAMP.tag) == plan.meta.lampCount * 2,
+			"street-lamp parts disagree with meta.lampCount (2 parts per post)"
+		)
 		assert(
 			#tagged("ForSaleSign") == plan.meta.plotPartCount,
 			"for-sale plates disagree with meta"
@@ -637,6 +666,209 @@ return function(t, m)
 			for block, count in perBlock do
 				assert(count <= 8, `block {block} carries {count} ambience shops, cap is 8`)
 			end
+		end
+	)
+
+	-- ── round-08: the pose-street reservation ──────────────────────────────────────────────
+	-- Distinct ambience slabs in a plan's parts, as a set (the pose tests count SHOPS, not parts).
+	local function ambienceSlabSet(planParts: { PartSpec }): { [string]: boolean }
+		local set: { [string]: boolean } = {}
+		for _, part in planParts do
+			if hasTag(part, "Ambience") then
+				local slab = slabOf(part)
+				assert(slab ~= nil, `ambience part "{part.name}" carries no slab id`)
+				set[slab :: string] = true
+			end
+		end
+		return set
+	end
+
+	t:test(
+		"round-08 pose street: the canonical street camera photographs >= STREET_POSE.minShops named shops, deterministically",
+		function()
+			-- The reservation's contract, read off the PARTS (not off meta): count the DISTINCT
+			-- ambience slabs whose centre the pose's ground-plane frustum accepts. The `street`
+			-- camera stands inside OldTown block B11 looking at its north-west corner; until round-08
+			-- that corner photographed empty plots forever.
+			local poseSlabs: { string } = {}
+			for slab in ambienceSlabSet(parts) do
+				local x, z = CityLogic.slabCenterWorld(slab)
+				if WorldGenPlan.inStreetPose(x, z) then
+					table.insert(poseSlabs, slab)
+				end
+			end
+			assert(
+				#poseSlabs >= WorldGenPlan.STREET_POSE.minShops,
+				`the street pose photographs {#poseSlabs} shops, contract is {WorldGenPlan.STREET_POSE.minShops}`
+			)
+			assert(
+				plan.meta.streetPoseShopCount == #poseSlabs,
+				`meta claims {plan.meta.streetPoseShopCount} pose shops, the parts say {#poseSlabs}`
+			)
+			assert(
+				plan.meta.streetPosePose == WorldGenPlan.STREET_POSE.name,
+				`meta names the pose "{plan.meta.streetPosePose}", expected "{WorldGenPlan.STREET_POSE.name}"`
+			)
+
+			-- Every reserved slab keeps the composition contract: FRONTAGE (street-first), so the
+			-- pose photographs facades with names, not interior back walls.
+			local side = CityLogic.SLABS_PER_SIDE
+			for _, slab in poseSlabs do
+				local _, _, ix, iy = CityLogic.parseSlabId(slab)
+				assert(ix ~= nil and iy ~= nil, `{slab} is malformed`)
+				local col = ix :: number
+				local row = iy :: number
+				assert(
+					col == 1 or row == 1 or col == side or row == side,
+					`pose shop {slab} sits on an interior slab (no street to face)`
+				)
+			end
+
+			-- Determinism: a second plan() call reserves the SAME slabs — the reservation is a pure
+			-- function of the layout (pose-distance rank, slab-id tie-break, no RNG).
+			local again: Plan = WorldGenPlan.plan(CityLogic)
+			local againPoseSlabs: { string } = {}
+			for slab in ambienceSlabSet(again.parts) do
+				local x, z = CityLogic.slabCenterWorld(slab)
+				if WorldGenPlan.inStreetPose(x, z) then
+					table.insert(againPoseSlabs, slab)
+				end
+			end
+			assert(
+				#againPoseSlabs == #poseSlabs,
+				`the second plan photographs {#againPoseSlabs} pose shops, the first {#poseSlabs}`
+			)
+			table.sort(poseSlabs)
+			table.sort(againPoseSlabs)
+			for index, slab in poseSlabs do
+				assert(
+					againPoseSlabs[index] == slab,
+					`pose slab {index} is {againPoseSlabs[index]} on the second call, {slab} on the first`
+				)
+			end
+		end
+	)
+
+	t:test(
+		"round-08 pose street geometry: inStreetPose is the eye's frustum wedge, poseOffset ranks from the camera",
+		function()
+			-- Frustum math pinned: 70 deg vertical on a 1690x1080 capture is a ~47.6 deg horizontal
+			-- half-angle, and the reservation accepts 90% of it (~42.84 deg) as a frame-edge margin.
+			local half = WorldGenPlan.horizontalHalfAngle(70, 1690, 1080)
+			assert(math.abs(half - 47.6) < 0.05, `horizontal half-angle is {half}, expected 47.6`)
+			assert(
+				math.abs(half * WorldGenPlan.STREET_POSE.coneScale - 42.84) < 0.05,
+				`the reservation's cone is {half * WorldGenPlan.STREET_POSE.coneScale}, expected 90% of the frame`
+			)
+
+			-- ON the view axis, inside the distance band: a B11 slab centre on the (36,36)->(0,0)
+			-- diagonal IS in the pose.
+			assert(WorldGenPlan.inStreetPose(20, 20), "an on-axis slab centre is not in the pose")
+			-- BEHIND the camera: same distance band, opposite direction — never in the pose.
+			assert(not WorldGenPlan.inStreetPose(52, 52), "a slab behind the camera is in the pose")
+			-- INSIDE the distance band but outside the cone (45 deg off-axis at ~25 studs forward).
+			assert(
+				not WorldGenPlan.inStreetPose(0, 36),
+				"a far-lateral slab inside the distance band is in the pose"
+			)
+			-- Too close (under the camera's feet): not in the pose.
+			assert(
+				not WorldGenPlan.inStreetPose(32, 32),
+				"a slab nearer than the near band is in the pose"
+			)
+			-- Too far (past the horizon band): not in the pose.
+			assert(
+				not WorldGenPlan.inStreetPose(-20, -20),
+				"a slab beyond the far band is in the pose"
+			)
+
+			-- DISTANCE rank: poseOffset grows monotonically away from the camera along the axis, so
+			-- the reservation promotes the NEAREST shop first (biggest name in the frame).
+			local nearDistance, midDistance, farDistance =
+				WorldGenPlan.poseOffset(28, 28),
+				WorldGenPlan.poseOffset(20, 20),
+				WorldGenPlan.poseOffset(4, 4)
+			assert(
+				nearDistance < midDistance and midDistance < farDistance,
+				`poseOffset distance does not grow away from the camera: {nearDistance}, {midDistance}, {farDistance}`
+			)
+
+			-- ANGLE: 0 on the axis, signed symmetric on both flanks so the cone test needs one abs().
+			local _, axisAngle = WorldGenPlan.poseOffset(20, 20)
+			assert(math.abs(axisAngle) < 1e-9, `an on-axis slab is at {axisAngle} deg`)
+			local _, leftAngle = WorldGenPlan.poseOffset(0, 36)
+			local _, rightAngle = WorldGenPlan.poseOffset(36, 0)
+			assert(
+				math.abs(leftAngle + rightAngle) < 1e-9 and leftAngle ~= 0,
+				`flanking slabs are not signed-symmetric about the axis: {leftAngle} vs {rightAngle}`
+			)
+			assert(
+				math.abs(math.abs(leftAngle) - 45) < 0.05,
+				`a 45-deg flank reads {leftAngle} deg`
+			)
+		end
+	)
+
+	t:test(
+		"round-08 pose street bias: every pose-street archetype is a real Catalog awning identity",
+		function()
+			-- The reservation's archetype bias only draws a SHOPPING STREET if every id it rotates
+			-- through is a real Catalog identity whose roof silhouette is the awning canopy.
+			assert(
+				#WorldGenPlan.STREET_POSE_ARCHETYPES >= WorldGenPlan.STREET_POSE.minShops,
+				"the pose street needs at least minShops awning identities for its seed rotation"
+			)
+			for _, id in WorldGenPlan.STREET_POSE_ARCHETYPES do
+				local identity = Catalog.identity(id)
+				assert(identity ~= nil, `pose-street archetype "{id}" has no Catalog identity`)
+				assert(
+					(identity :: any).roofFamily == "awning",
+					`pose-street archetype "{id}" has roofFamily "{(identity :: any).roofFamily}", expected "awning"`
+				)
+			end
+		end
+	)
+
+	t:test(
+		"round-08 pose street legibility: on the kit rung every photographed shop carries a screen-resolution name",
+		function()
+			-- The meta counter scans the FINAL part list for billboard/roofTag specs on pose-street
+			-- parts, so the number cannot drift from what the drawer actually builds. The BOX rung
+			-- draws no billboards (named = 0); the KIT rung gives every shop a fascia billboard + a
+			-- roof tag, so the critic's OCR pass has a name to read in the pose.
+			assert(
+				plan.meta.streetPoseNamedCount == 0,
+				`the box rung claims {plan.meta.streetPoseNamedCount} named pose shops, boxes draw no billboards`
+			)
+			local kitPlan: Plan = WorldGenPlan.plan(
+				CityLogic,
+				BuildingKit.fillerSpec,
+				function(archetypeId: string, slabId: string, _maxStuds: number)
+					local ok, built = pcall(
+						BuildingKit.plan,
+						{ id = archetypeId, name = archetypeId, window = "day" },
+						slabId,
+						3,
+						CityLogic
+					)
+					if not ok or built == nil then
+						return nil
+					end
+					local kitParts: { KitPart } = {}
+					for _, part in built.parts do
+						table.insert(kitParts, part)
+					end
+					return kitParts
+				end
+			)
+			assert(
+				kitPlan.meta.streetPoseShopCount >= WorldGenPlan.STREET_POSE.minShops,
+				`the kit rung photographs {kitPlan.meta.streetPoseShopCount} pose shops`
+			)
+			assert(
+				kitPlan.meta.streetPoseNamedCount == kitPlan.meta.streetPoseShopCount,
+				`{kitPlan.meta.streetPoseNamedCount} of {kitPlan.meta.streetPoseShopCount} pose shops carry a name tag on the kit rung`
+			)
 		end
 	)
 
@@ -1457,6 +1689,9 @@ return function(t, m)
 			Barbershop = true,
 			BookStore = true,
 			Deli = true,
+			-- ROUND-08: the pose-street corner draws from its own awning family.
+			Diner = true,
+			Bar = true,
 		}
 		local shopCalls, towerCalls = 0, 0
 		for _, call in calls do
@@ -3388,5 +3623,267 @@ return function(t, m)
 				and firstMeta.total == secondMeta.total,
 			"meta differs between calls"
 		)
+	end)
+
+	-- ── ROUND-08 NIGHT PASS: the street lamps ────────────────────────────────────────────────────
+	-- The round-07 critic shot the canonical night street pose and counted 0 lamps. These specs pin
+	-- the fixtures (geometry, tag, day state), the NIGHT CONTRACT LightingSystem applies from the same
+	-- WorldGenPlan.STREET_LAMP table it reads at runtime, the pose count the critic checks, and the two
+	-- properties that keep a lamp from landing on top of a painted marking or an ownership strip.
+
+	--- Every lamp globe, in plan order (the part LightingSystem flips at night).
+	local function lampGlobes(): { PartSpec }
+		local out: { PartSpec } = {}
+		local tag = WorldGenPlan.STREET_LAMP.tag
+		for _, part in parts do
+			if hasTag(part, tag) and string.sub(part.name, -6) == "_Globe" then
+				table.insert(out, part)
+			end
+		end
+		return out
+	end
+
+	local function lampPosts(): { PartSpec }
+		local out: { PartSpec } = {}
+		local tag = WorldGenPlan.STREET_LAMP.tag
+		for _, part in parts do
+			if hasTag(part, tag) and string.sub(part.name, -5) == "_Post" then
+				table.insert(out, part)
+			end
+		end
+		return out
+	end
+
+	-- Distance from a value to the junction gridline it belongs to (block pitch 72, offset -8).
+	local function junctionGap(value: number): number
+		return math.abs(value - nearestJunction(value))
+	end
+
+	t:test(
+		"street lamps: 44 brass posts on the avenues and the pose streets, 2 parts each",
+		function()
+			local lamp = WorldGenPlan.STREET_LAMP
+			local posts = lampPosts()
+			local globes = lampGlobes()
+			assert(#posts == 44, `{#posts} lamp posts, expected 44`)
+			assert(#globes == #posts, `{#globes} globes for {#posts} posts`)
+			assert(plan.meta.lampCount == #posts, "meta.lampCount disagrees with the post count")
+			assert(
+				#tagged(lamp.tag) == #posts * 2,
+				"a lamp fixture is two tagged parts (post + globe), never one"
+			)
+
+			-- Every post stands on the road surface (top y 0.75) with its globe above it: a globe below its
+			-- post's top would be a light buried in the pavement.
+			local roadTop = 0.75
+			local byPosition: { [string]: PartSpec } = {}
+			for _, globe in globes do
+				byPosition[`{globe.x}|{globe.z}`] = globe
+				assert(globe.shape == "Ball", `{globe.name} is the {tostring(globe.shape)} shape`)
+				assert(
+					math.abs(globe.sx - lamp.globeSize) < 1e-6
+						and math.abs(globe.sy - lamp.globeSize) < 1e-6,
+					`{globe.name} is {globe.sx}x{globe.sy}, expected {lamp.globeSize} studs`
+				)
+				assert(
+					math.abs(globe.y - (roadTop + lamp.postHeight + lamp.globeSize / 2)) < 1e-6,
+					`{globe.name} hangs at y {globe.y}`
+				)
+				assert(globe.collide == false, `${globe.name} collides - a lamp globe must not`)
+			end
+			for _, post in posts do
+				assert(
+					post.material == "Metal" and isRgb(post.color, 217, 164, 65),
+					`{post.name} is not a brass post`
+				)
+				assert(
+					math.abs(post.sx - lamp.postWidth) < 1e-6
+						and math.abs(post.sy - lamp.postHeight) < 1e-6,
+					`{post.name} is {post.sx}x{post.sy}, expected {lamp.postWidth}x{lamp.postHeight}`
+				)
+				assert(
+					math.abs(post.y - (roadTop + lamp.postHeight / 2)) < 1e-6,
+					`{post.name} stands at y {post.y}`
+				)
+				assert(byPosition[`{post.x}|{post.z}`] ~= nil, `{post.name} has no globe on top`)
+			end
+
+			-- Placement: every post is on the carriageway of a road (within half a 16-stud road of that
+			-- road's centreline on at least one axis), and classified: a junction corner is offset by
+			-- junctionCorner on BOTH axes, a kerb/mid-block post by junctionCorner on one and kerbInset on
+			-- the other (a kerb post sits 4 studs off a centreline, a junction post 5.4 into the box).
+			local junctionLamps = 0
+			local midLamps = 0
+			local poseLamps = 0
+			for _, globe in globes do
+				local onVertical = junctionGap(globe.x) <= 8 + 1e-6
+				local onHorizontal = junctionGap(globe.z) <= 8 + 1e-6
+				assert(onVertical or onHorizontal, `${globe.name} stands off the road grid`)
+				local cornerX = junctionGap(globe.x) <= lamp.junctionCorner + 1e-6
+				local cornerZ = junctionGap(globe.z) <= lamp.junctionCorner + 1e-6
+				if cornerX and cornerZ then
+					junctionLamps += 1
+				elseif cornerX or cornerZ then
+					midLamps += 1
+				end
+				if WorldGenPlan.inStreetPose(globe.x, globe.z) then
+					poseLamps += 1
+				end
+			end
+			-- 14 junction posts on the two through-avenues (the centre one is the plaza / spawn ring).
+			assert(junctionLamps == 14, `{junctionLamps} junction lamps, expected 14`)
+			-- 30 kerb posts: 14 avenue mid-block + 16 along the pose streets.
+			assert(midLamps == 30, `{midLamps} kerb/mid-block lamps, expected 30`)
+			assert(
+				poseLamps >= 8,
+				`{poseLamps} lamps inside the canonical street pose, expected at least 8`
+			)
+			assert(
+				poseLamps == plan.meta.streetLampPoseCount,
+				`meta says {plan.meta.streetLampPoseCount} pose lamps, the parts say {poseLamps}`
+			)
+		end
+	)
+
+	t:test("street lamps: >= 8 inside the canonical street pose (maths re-derived)", function()
+		local lamp = WorldGenPlan.STREET_LAMP
+		-- The pose is the `street` capture: eye (36,13,36) -> look (0,7,0), 70 deg vertical field of
+		-- view on a 1690x1080 frame, so
+		--   halfHorizontal = atan(tan(35 deg) * 1690/1080) = 47.61 deg, and
+		--   the pose cone   = 90% of it              = 42.85 deg (STREET_POSE.coneScale).
+		-- A point is "in the pose" when its ground distance from the eye is 12..70 studs and its bearing
+		-- off the view axis is inside that cone. Round-07 found 0 lamps there; the pose streets carry
+		-- 16, at 40.3..59.4 studs and 3.8..39.1 deg off axis - the whole kerb line of both streets the
+		-- camera looks down.
+		local halfAngle = WorldGenPlan.horizontalHalfAngle(
+			WorldGenPlan.STREET_POSE.fovDegrees,
+			WorldGenPlan.STREET_POSE.frameWidth,
+			WorldGenPlan.STREET_POSE.frameHeight
+		)
+		assert(
+			math.abs(halfAngle - 47.614) < 0.01,
+			`horizontal half angle is {halfAngle}, expected 47.61 deg`
+		)
+		local cone = halfAngle * WorldGenPlan.STREET_POSE.coneScale
+		assert(math.abs(cone - 42.853) < 0.01, `the pose cone is {cone} deg, expected 42.85`)
+
+		local inPose: { PartSpec } = {}
+		local nearest = math.huge
+		for _, globe in lampGlobes() do
+			if WorldGenPlan.inStreetPose(globe.x, globe.z) then
+				table.insert(inPose, globe)
+				local distance, angle = WorldGenPlan.poseOffset(globe.x, globe.z)
+				assert(
+					distance >= WorldGenPlan.STREET_POSE.nearStuds
+						and distance <= WorldGenPlan.STREET_POSE.farStuds,
+					`{globe.name} is {distance} studs out, outside the pose's depth band`
+				)
+				assert(
+					math.abs(angle) <= cone,
+					`{globe.name} is {angle} deg off axis, outside the {cone} deg cone`
+				)
+				nearest = math.min(nearest, distance)
+			end
+		end
+		assert(#inPose >= 8, `only {#inPose} lamps in the canonical street pose, expected >= 8`)
+		-- A lamp has to be CLOSE enough to pool light on the ground the camera frames, not a dot at the
+		-- horizon: the nearest is 40.3 studs out, the far end 59.4.
+		assert(nearest < 45, `the nearest pose lamp is {nearest} studs out - no light in the frame`)
+		-- Both pose streets get lamps: the far kerb of each (x = roadX - kerbInset, z = roadZ - kerb).
+		local roadX = -8
+		local roadZ = -8
+		local left = 0
+		local right = 0
+		for _, globe in inPose do
+			if math.abs(globe.x - (roadX - lamp.kerbInset)) < 1e-6 then
+				left += 1
+			elseif math.abs(globe.z - (roadZ - lamp.kerbInset)) < 1e-6 then
+				right += 1
+			end
+		end
+		assert(
+			left >= 4 and right >= 4,
+			`pose streets have {left}/{right} far-kerb lamps, expected 4`
+		)
+	end)
+
+	t:test("street lamps: the night flip contract LightingSystem applies", function()
+		local lamp = WorldGenPlan.STREET_LAMP
+		-- The contract LightingSystem reads at runtime (it requires this module): the tag it scans, the
+		-- day/night materials + colours it swaps, and the PointLight it enables. Pinned here so a "lamps
+		-- are not lit" regression fails a headless spec, not just a Studio playtest.
+		assert(lamp.tag == "StreetLamp", `lamp tag is "{lamp.tag}"`)
+		assert(lamp.dayMaterial == "Glass", `day material is "{lamp.dayMaterial}", expected Glass`)
+		assert(
+			lamp.nightMaterial == "Neon",
+			`night material is "{lamp.nightMaterial}", expected Neon`
+		)
+		assert(lamp.lightRange == 20, `lamp light range is {lamp.lightRange}, expected 20`)
+		assert(
+			lamp.lightBrightness == 1.5,
+			`lamp light brightness is {lamp.lightBrightness}, expected 1.5`
+		)
+		-- Warm glow: red over green over blue, and bright enough to bloom.
+		local night = lamp.nightColor
+		assert(
+			night.r >= 200 and night.r > night.g and night.g > night.b,
+			`night colour is not a warm glow ({night.r},{night.g},{night.b})`
+		)
+		-- Unlit day glass: dark, so a lamp by day is a prop and not a white dot.
+		local day = lamp.dayColor
+		assert(
+			math.max(day.r, day.g, day.b) <= 80,
+			`day colour ({day.r},{day.g},{day.b}) is too bright for unlit glass`
+		)
+		-- The placement contract the specs above re-derive every station from.
+		assert(lamp.junctionCorner == 5.4, `junction corner offset is {lamp.junctionCorner}`)
+		assert(lamp.kerbInset == 4, `kerb inset is {lamp.kerbInset}`)
+		assert(lamp.kerbSpacing == 10, `kerb spacing is {lamp.kerbSpacing}`)
+		assert(lamp.kerbStations == 4, `kerb stations is {lamp.kerbStations}`)
+
+		-- The plan ships every globe in its DAY state, so the night pass is provably a state CHANGE:
+		-- LightingSystem compares the light bucket and prints only when it flips.
+		local globes = lampGlobes()
+		assert(#globes > 0, "no lamp globes to flip")
+		for _, globe in globes do
+			assert(
+				globe.material == lamp.dayMaterial,
+				`{globe.name} ships as {globe.material}, expected the day material`
+			)
+			assert(
+				isRgb(globe.color, lamp.dayColor.r, lamp.dayColor.g, lamp.dayColor.b),
+				`{globe.name} ships off the day colour`
+			)
+		end
+	end)
+
+	t:test("street lamps never stand on street paint or an ownership strip", function()
+		local marks = tagged("RoadMarking")
+		local carpets = tagged("OwnerCarpet")
+		local posts = lampPosts()
+		assert(#marks > 0 and #carpets > 0, "the paint / carpet runs are missing")
+
+		-- A post is 0.55 studs square; its footprint must not overlap a flat marking plate (lane dash,
+		-- zebra bar) or the 2.5-stud ownership carpet. Both are painted on the road, so the test is a 2D
+		-- AABB overlap — with halfExtents(), because the east/west carpet strips are laid at ry = 90.
+		local function overlaps(x: number, z: number, half: number, part: PartSpec): boolean
+			local halfX, halfZ = halfExtents(part)
+			return math.abs(x - part.x) < halfX + half and math.abs(z - part.z) < halfZ + half
+		end
+		for _, post in posts do
+			local half = post.sx / 2
+			for _, mark in marks do
+				assert(
+					not overlaps(post.x, post.z, half, mark),
+					`{post.name} stands on the marking {mark.name}`
+				)
+			end
+			for _, carpet in carpets do
+				assert(
+					not overlaps(post.x, post.z, half, carpet),
+					`{post.name} stands on the ownership carpet {carpet.name}`
+				)
+			end
+		end
 	end)
 end

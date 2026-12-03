@@ -599,7 +599,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 111 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T05:01:02.528Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 112 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T07:06:34.559Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -669,6 +669,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models with night windows (resolved)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and r
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
+- [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the module finishes loading
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 - [Deep Red post-mortem lessons](learnings/deep-red-post-mortem-lessons.md) — From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted fa
 - [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](learnings/delegate-fan-out-failure-modes-429-stream-caps.md) — Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery:
@@ -1071,6 +1072,8 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](./execute-luau-pluginsecurity-blocks-script-writes.md) - The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](./byte-exact-studio-sync-without-rojo-hash-diff.md) - Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 - [Connect server-sync listener after the handler exists](./connect-server-sync-listener-after-handler-exists.md) - Connect server-sync listener after the handler exists
+- [Studio CLI relaunch command for place sync](./studio-cli-relaunch-command-for-place-sync.md) - The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the recurring problem of
+- [Vision fallback chain for critic captures](./vision-fallback-chain-for-critic-captures.md) - When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
@@ -1324,6 +1327,8 @@ timestamp: "2026-12-01T22:00:38.112Z"
 # MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon
 
 Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources in README.md). These are the visual-fidelity TARGET for city life: pedestrian lanes along roads, walking NPC citizens, lifelike cars driving the road grid in lanes, occasional buses. Policy: gameplay visual/E2E checks compare street-level screenshots against these refs (native-vision judging); life-level acceptance per ADR-009 caps (≤400 people / ≤120 cars). Inspiration only — no assets copied from them.
+
+**Second reference set (2026-12-03):** a larger refresh lives at \`games/leon-tycoon/design/visual-refs-new/\` (32 files — additional MT screenshots plus \`v2/\` Ryan Mclean car-screen refs), gathered for the round-07/08 fidelity work (signage readability, cars). Same policy as the mt_ set: vision-judged fidelity target, inspiration only; both dirs are \`.wiki_ignore\`d as binary assets.
 `,
   "learnings/offline-sim-makes-delegation-a-core-mechanic.md": `---
 type: Learning
@@ -1642,6 +1647,18 @@ If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, fir
 
 Debug path that wasted time: lighting was ClockTime=14, client parts were replicated, and even a Scriptable aerial camera stayed black. Check window state BEFORE probing Lighting/camera/replication.
 `,
+  "learnings/studio-cli-relaunch-command-for-place-sync.md": `---
+type: Learning
+title: Studio CLI relaunch command for place sync
+description: "The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the recurring problem of "
+tags: [studio, sync, tooling]
+timestamp: "2026-12-03T11:33:13.425Z"
+---
+
+# Studio CLI relaunch command for place sync
+
+The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the recurring problem of Studio restarts during place syncs.
+`,
   "learnings/studio-edit-lock-blocks-place-uploads.md": `---
 type: Learning
 title: Studio edit lock blocks place uploads with 'Server is busy'
@@ -1777,6 +1794,18 @@ timestamp: "2026-12-02T15:07:15.959Z"
 
 Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-slash escape), and rojo's status API is websocket-only (no HTTP status).
 `,
+  "learnings/vision-fallback-chain-for-critic-captures.md": `---
+type: Learning
+title: Vision fallback chain for critic captures
+description: When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
+tags: [critic, vision, debugging]
+timestamp: "2026-12-03T11:33:13.448Z"
+---
+
+# Vision fallback chain for critic captures
+
+When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during captures — restoring window focus fixes corrupted captures.
+`,
   "learnings/wally-ignores-server-and-dev-sections.md": `---
 type: Learning
 title: "wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install"
@@ -1861,7 +1890,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T07:06:09.520Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T11:33:13.474Z.
 
 ## Recent Decisions
 
@@ -1896,12 +1925,15 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T07
 
 ## Preferences & Conventions
 
+- [Signage technology switch to BillboardGui](preferences/signage-technology-switch-to-billboardgui.md) — Name signs should use BillboardGui rather than surface/legacy signage — they render crisp at any distance, matching MT's always-readable nam… (2026-12-03)
 - [Judge screenshots with native vision — no external vision delegation](preferences/judge-screenshots-with-native-vision.md) — PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the… (2026-12-01)
 - [~10-14 archetypes for v1 (focused scope over faithful)](preferences/archetypes-v1-focused-scope.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains … (2026-12-01)
 
 ## Recent Learnings — development patterns
 
-- [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Connect server-sync listener after the handler exists (2026-12-03)
+- [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus f… (2026-12-03)
+- [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the r… (2026-12-03)
+- [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the modul… (2026-12-03)
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-03)
 - [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-pluginsecurity-blocks-script-writes.md) — The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses t… (2026-12-02)
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` f… (2026-12-02)
@@ -1919,8 +1951,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T07
 - [Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas](learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md) — Studio MCP facts for E:\\\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops: (2026-12-02)
 - [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-02)
 - [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-02)
-- [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADR… (2026-12-02)
-- [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with b… (2026-12-01)
 
 ## Architecture
 
@@ -2313,6 +2343,7 @@ Recommendation is option B: ~10-14 archetypes covering day/night + commodity div
 
 - [~10-14 archetypes for v1 (focused scope over faithful)](./archetypes-v1-focused-scope.md) - Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark
 - [Judge screenshots with native vision — no external vision delegation](./judge-screenshots-with-native-vision-no-external-vision-dele.md) - PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context
+- [Signage technology switch to BillboardGui](./signage-technology-switch-to-billboardgui.md) - Name signs should use BillboardGui rather than surface/legacy signage — they render crisp at any distance, matching MT's always-readable name behavior.
 `,
   "preferences/judge-screenshots-with-native-vision.md": `---
 type: Preference
@@ -2325,6 +2356,18 @@ timestamp: "2026-12-01T21:31:26.009Z"
 # Judge screenshots with native vision — no external vision delegation
 
 PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context. Judge game screenshots, playtest captures, and visual QA with your own eyes — do NOT delegate visual judgment to external vision tools (zai analyze_image, vision-agent re-dispatch) unless the image truly failed to arrive. The "fresh eyes" evidence rule is still satisfied when the judge is a separate subagent building a DIFFERENT feature, or when the user asks for extra rigor — but the default is: look yourself, state what you see, verdict inline.
+`,
+  "preferences/signage-technology-switch-to-billboardgui.md": `---
+type: Preference
+title: Signage technology switch to BillboardGui
+description: Name signs should use BillboardGui rather than surface/legacy signage — they render crisp at any distance, matching MT's always-readable name behavior.
+tags: [ui, signage]
+timestamp: "2026-12-03T11:33:13.462Z"
+---
+
+# Signage technology switch to BillboardGui
+
+Name signs should use BillboardGui rather than surface/legacy signage — they render crisp at any distance, matching MT's always-readable name behavior.
 `,
   "rules/agent-must-drive-a-real-playtest-before.md": `---
 type: Rule
@@ -2541,6 +2584,7 @@ var WIKI_PAGES = [
     { path: "learnings/specs-are-linted-not-type-checked.md", label: "Specs are linted not type-checked; selene fails on module-name type annotations", group: "Learnings" },
     { path: "learnings/stray-windows-reserved-nul-file-blocks-git.md", label: "Stray Windows-reserved nul file blocks git", group: "Learnings" },
     { path: "learnings/studio-black-screenshots-minimized-occluded-window.md", label: "Studio black screenshots = minimized/occluded window", group: "Learnings" },
+    { path: "learnings/studio-cli-relaunch-command-for-place-sync.md", label: "Studio CLI relaunch command for place sync", group: "Learnings" },
     { path: "learnings/studio-edit-lock-blocks-place-uploads.md", label: "Studio edit lock blocks place uploads with 'Server is busy'", group: "Learnings" },
     { path: "learnings/studio-mcp-pipeline-verified-end-to-end.md", label: "Studio MCP pipeline verified end-to-end on LeonTycoon", group: "Learnings" },
     { path: "learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md", label: "Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas", group: "Learnings" },
@@ -2550,6 +2594,7 @@ var WIKI_PAGES = [
     { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
     { path: "learnings/supervise-rate-limiter-starved-night-restage.md", label: "supervise() rate limiter starved night restage", group: "Learnings" },
     { path: "learnings/two-rojo-serve-pids-can-be-one-logical-server.md", label: "Two rojo.exe serve PIDs can be one logical server (rokit shim + child)", group: "Learnings" },
+    { path: "learnings/vision-fallback-chain-for-critic-captures.md", label: "Vision fallback chain for critic captures", group: "Learnings" },
     { path: "learnings/wally-ignores-server-and-dev-sections.md", label: "wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install", group: "Learnings" },
     { path: "learnings/zoomed-out-view-target-locked-by-mt-01.md", label: "Zoomed-out view target locked by mt_01", group: "Learnings" },
     { path: "pages/TEMPLATES.md", label: "Page Templates", group: "Pages" },
@@ -2574,6 +2619,7 @@ var WIKI_PAGES = [
     { path: "preferences/archetypes-v1-focused-scope.md", label: "~10-14 archetypes for v1 (focused scope over faithful)", group: "Preferences" },
     { path: "preferences/judge-screenshots-with-native-vision.md", label: "Judge screenshots with native vision — no external vision delegation", group: "Preferences" },
     { path: "preferences/index.md", label: "Preferences", group: "Preferences" },
+    { path: "preferences/signage-technology-switch-to-billboardgui.md", label: "Signage technology switch to BillboardGui", group: "Preferences" },
     { path: "rules/agent-must-drive-a-real-playtest-before.md", label: "Agent must drive a real playtest before claiming done", group: "Rules" },
     { path: "rules/delegate-pure-logic-modules-to-parallel.md", label: "Delegate pure-logic modules to parallel workers, write economy-critical failures inline", group: "Rules" },
     { path: "rules/gates-must-fail-loudly-on-zero-tests.md", label: "Gates must fail loudly on zero tests", group: "Rules" },

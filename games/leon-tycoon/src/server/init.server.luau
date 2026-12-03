@@ -14,6 +14,7 @@ local ORDER = {
 	"QACommands",
 	"BuildingsSystem",
 	"WorldGen",
+	"RailSystem",
 	"CityLife",
 	"LightingSystem",
 	"PlazaSystem",

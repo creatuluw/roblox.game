@@ -134,6 +134,9 @@ export type Counts = {
 	yours: number,
 	rivals: number,
 	buildings: number,
+	-- Business RECORDS (one per business) — `buildings` counts blocks-with-businesses, which
+	-- under-reports when several blocks each hold a business (round-07: 9 records showed as 5).
+	businessRecords: number?,
 	forSale: number,
 	parks: number,
 }
@@ -628,13 +631,14 @@ function MapViewModel.neighbourId(models: { Block }, blockId: string?, delta: nu
 end
 
 --- Ownership / kind tallies for the header line.
-function MapViewModel.counts(models: { Block }): Counts
+function MapViewModel.counts(models: { Block }, businessRecords: number?): Counts
 	local counts: Counts = {
 		total = #models,
 		owned = 0,
 		yours = 0,
 		rivals = 0,
 		buildings = 0,
+		businessRecords = businessRecords,
 		forSale = 0,
 		parks = 0,
 	}
@@ -673,13 +677,16 @@ local function districtCount(models: { Block }): number
 end
 
 --- "48 blocks · 45 for sale · 3 yours" — the one-line city state under the title.
-function MapViewModel.subtitle(models: { Block }): string
-	local counts = MapViewModel.counts(models)
+function MapViewModel.subtitle(models: { Block }, businessRecords: number?): string
+	local counts = MapViewModel.counts(models, businessRecords)
 	local parts = { plural(counts.total, "block", "blocks") }
 	table.insert(parts, `{counts.forSale} for sale`)
 	table.insert(parts, `{counts.yours} yours`)
-	if counts.buildings > 0 then
-		table.insert(parts, plural(counts.buildings, "business", "businesses"))
+	-- The headline number is business RECORDS when known (never under-counts multi-block
+	-- portfolios); blocks-with-businesses is the fallback for callers without the payload.
+	local businessCount = counts.businessRecords or counts.buildings
+	if businessCount > 0 then
+		table.insert(parts, plural(businessCount, "business", "businesses"))
 	end
 	return table.concat(parts, " · ")
 end
