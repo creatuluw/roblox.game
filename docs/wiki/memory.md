@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T12:37:39.716Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T16:48:57.896Z.
 
 ## Recent Decisions
 
@@ -49,6 +49,11 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T12
 
 ## Recent Learnings — development patterns
 
+- [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **`games/leon-tycoon/src/shared/PerfBudget.luau` is the ONE place the §13 technical budget exists** (new in round-09). Previously the number… (2026-12-03)
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in `WorldGenPlan.plan()`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-03)
+- [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: `Script.Source` / `ModuleScript.Source` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assi… (2026-12-03)
+- [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-03)
+- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-03)
 - [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, `pi -p` works as a vision fallback. Separately, OS-level clicks can steal window focus f… (2026-12-03)
 - [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: `--task EditPlace --placeId ...`. This solves the r… (2026-12-03)
 - [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the modul… (2026-12-03)
@@ -61,18 +66,13 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T12
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named `nul`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife `supervise()` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing `blockId=B44` to `Business.place` silently fell through to auto-pick because the function never read `blockId`. Now resolves the nam… (2026-12-02)
-- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in `WorldGenPlan.plan()`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-02)
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
 - [Studio QA surfaces: setTimeOffset and Play-mode camera limits](learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md) — The game exposes a QA interface `setTimeOffset {value: seconds}` that shifts the real clock; day phase is 09–17h. Useful for forcing dayligh… (2026-12-02)
 - [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If `screen_capture` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. R… (2026-12-02)
-- [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](learnings/delegate-fan-out-failure-modes-429-stream-caps.md) — Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\roblox.game), each with a working recovery: (2026-12-02)
-- [Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas](learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md) — Studio MCP facts for E:\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops: (2026-12-02)
-- [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-02)
-- [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-02)
 
 ## Architecture
 
-- [File tree](architecture/file-tree.md) — Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail. (2026-12-02)
+- [File tree](architecture/file-tree.md) — Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail. (2026-12-03)
 
 ## Global Patterns
 

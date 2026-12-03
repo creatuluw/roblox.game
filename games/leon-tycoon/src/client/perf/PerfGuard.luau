@@ -24,6 +24,14 @@
 -- STUDIO-ONLY PRINTS: the `[perf]` lines are evidence for a playtest, not player-facing telemetry, so
 -- `isStudio` gates them (the ladder itself still runs on a live server — a phone is a phone).
 --
+-- BOOT AUDIT (round-09): the 3 s world audit now also prints the INSTANCE BREAKDOWN (top 8 classes,
+-- then the same census folded into part / ui / logic / other) and the §13 verdict for the instance
+-- bound, plus the StreamingEnabled radius against its ~1,000-stud target. The verdicts themselves
+-- live in `src/shared/PerfBudget.luau` (the one place §13's numbers exist) and are INJECTED as
+-- `StartDeps.budget`, because this module must stay loadable with no engine and no `require` (the
+-- spec luau.loads it from disk). `PerfGuard.auditReport` is the pure seam that turns a measurement
+-- into lines, so the print contract is spec-pinned without touching the DataModel.
+--
 -- LOAD-TIME PURITY: no service is touched and no Instance exists at module scope, so
 -- `tests/perf_guard.spec.luau` loads this file headless and asserts the ladder, the thresholds, the
 -- hysteresis, the level settings and the two report lines. Everything engine-shaped lives inside
@@ -242,6 +250,62 @@ function PerfGuard.worldLine(parts: number, instances: number, budget: number): 
 	return `[perf] world parts={parts} instances={instances} budget={budget}`
 end
 
+--- The boot audit, as data: the lines to print and the warnings to raise, in order. Pure — the
+--- caller hands in the measured world, the streaming state and the memory reading, and gets strings
+--- back. Two shapes on purpose:
+---   * `budget == nil`  — the legacy two lines (`worldLine` + the radius line) and the parts warning.
+---   * `budget ~= nil`  — the §13 verdict line, the top-8 class breakdown, the part/ui/logic/other
+---     fold, the streaming radius vs its 1,000-stud target, and the fps/memory targets it is judged
+---     against, plus a warning for EVERY bound the world breaks (parts AND instances).
+function PerfGuard.auditReport(
+	world: WorldAudit,
+	budget: BudgetApi?,
+	streaming: StreamingState,
+	memMb: number
+): AuditReport
+	local lines: { string } = {}
+	local warns: { string } = {}
+	if budget == nil then
+		table.insert(
+			lines,
+			PerfGuard.worldLine(world.parts, world.instances, PerfGuard.WORLD_PART_BUDGET)
+		)
+		table.insert(
+			lines,
+			`[perf] streaming {if streaming.enabled then "on" else "OFF"}`
+				.. ` (target radius {math.floor(streaming.radius)} studs)`
+		)
+		if world.over then
+			table.insert(
+				warns,
+				`[perf] world is {world.parts} parts, over the {PerfGuard.WORLD_PART_BUDGET}-part plan bound`
+			)
+		end
+		return { lines = lines, warns = warns }
+	end
+
+	local audit = budget.auditLine(world.parts, world.instances, budget.WORLD_PARTS)
+	table.insert(lines, audit.line)
+	table.insert(lines, budget.topLine(world.classes, budget.TOP_CLASSES))
+	table.insert(lines, budget.bucketLine(world.classes))
+	table.insert(lines, budget.streamingLine(streaming.enabled, streaming.radius))
+	table.insert(lines, budget.targetsLine(memMb))
+	if audit.overParts then
+		table.insert(
+			warns,
+			`[perf] world is {audit.parts} parts, over the {audit.budget}-part plan bound`
+		)
+	end
+	if audit.overInstances then
+		table.insert(
+			warns,
+			`[perf] instances {audit.instances} over the {audit.limit} bound`
+				.. ` ({audit.surplus} surplus at {budget.INSTANCE_MULTIPLIER}x parts)`
+		)
+	end
+	return { lines = lines, warns = warns }
+end
+
 --- One line the critic can read off a playtest without the Studio tree.
 function PerfGuard.describe(state: State): string
 	return `[perf] guard fps={state.fps} mem={state.memMb} level={state.level}`
@@ -291,6 +355,10 @@ export type StartDeps = {
 	applyLifeRange: ((studs: number) -> ())?,
 	applyClouds: ((factor: number) -> ())?,
 	applySalePops: ((enabled: boolean) -> ())?,
+	-- `src/shared/PerfBudget.luau`, injected by the boot script. Absent = the guard still prints the
+	-- plain `[perf] world parts=.. instances=..` line, it just cannot print the breakdown or the
+	-- instance/streaming verdicts (it must not require a module at load time).
+	budget: BudgetApi?,
 	-- Defaults to RunService:IsStudio(). A live phone still runs the ladder; it only loses the prints.
 	isStudio: boolean?,
 	clock: (() -> number)?,
@@ -406,11 +474,55 @@ export type WorldAudit = {
 	parts: number,
 	instances: number,
 	over: boolean,
+	-- ClassName -> count over the same walk: the instance breakdown's raw material (see PerfBudget).
+	classes: { [string]: number },
+}
+
+--- The slice of `src/shared/PerfBudget.luau` the boot audit needs. Structural on purpose: the guard
+--- never requires that module (load-time purity), `PerfGuardBoot.client.luau` injects it, and a spec
+--- can hand in the real module or a stub.
+export type BudgetAudit = {
+	parts: number,
+	instances: number,
+	budget: number,
+	limit: number,
+	surplus: number,
+	overParts: boolean,
+	overInstances: boolean,
+	pass: boolean,
+	line: string,
+}
+
+export type BudgetApi = {
+	WORLD_PARTS: number,
+	INSTANCE_MULTIPLIER: number,
+	TOP_CLASSES: number,
+	auditLine: (parts: number, instances: number, budget: number?) -> BudgetAudit,
+	topLine: (counts: { [string]: number }, topCount: number?) -> string,
+	bucketLine: (counts: { [string]: number }) -> string,
+	streamingLine: (enabled: boolean, radius: number) -> string,
+	targetsLine: (memMb: number) -> string,
+}
+
+export type StreamingState = {
+	enabled: boolean,
+	radius: number,
+}
+
+--- What the boot audit prints: printed lines in order, then warnings (parts/instances over budget).
+export type AuditReport = {
+	lines: { string },
+	warns: { string },
 }
 
 function PerfGuard.auditWorld(): WorldAudit
 	local parts = 0
+	local classes: { [string]: number } = {}
+	-- ONE walk: the part census and the class census are the same traversal, so the breakdown costs
+	-- nothing extra on a 20k-part world (a second GetDescendants pass would allocate twice).
 	for _, descendant in workspace:GetDescendants() do
+		local className = descendant.ClassName
+		classes[className] = (classes[className] or 0) + 1
 		if descendant:IsA("BasePart") then
 			parts += 1
 		end
@@ -426,6 +538,10 @@ function PerfGuard.auditWorld(): WorldAudit
 		parts = parts,
 		instances = instances,
 		over = parts > PerfGuard.WORLD_PART_BUDGET,
+		-- NOTE: `classes` is the workspace walk (what the tree holds where the guard can see it), while
+		-- `instances` is Stats.InstanceCount (everything in memory, services included). The difference
+		-- is the honest reason the bucket line can sum to less than `instances=` on the line above.
+		classes = classes,
 	}
 end
 
@@ -494,6 +610,7 @@ function PerfGuard.start(deps: StartDeps?): State
 	local log: (line: string) -> () = if options.log ~= nil then options.log else print
 	local warnFn: (line: string) -> () = if options.warnFn ~= nil then options.warnFn else warn
 	local studio = if options.isStudio ~= nil then options.isStudio else runService:IsStudio()
+	local budget = options.budget
 	local limits = PerfGuard.THRESHOLDS
 
 	local lifeApplier = if options.applyLifeRange ~= nil
@@ -547,21 +664,25 @@ function PerfGuard.start(deps: StartDeps?): State
 			return
 		end
 		local world = audit :: WorldAudit
+		local worldBudget = if budget ~= nil
+			then budget.WORLD_PARTS
+			else PerfGuard.WORLD_PART_BUDGET
 		live.worldParts = world.parts
-		live.worldBudget = PerfGuard.WORLD_PART_BUDGET
-		say(PerfGuard.worldLine(world.parts, world.instances, PerfGuard.WORLD_PART_BUDGET))
+		live.worldBudget = worldBudget
 		-- StreamingEnabled is a §13 requirement, not an option: 2,352 slabs and a ~1,000 stud radius
-		-- are why the client only ever holds a slice of the city. Printing it makes "the world streams"
-		-- a boot fact a critic can read, instead of a project-file claim.
-		local radius = workspace.StreamingTargetRadius
-		say(
-			`[perf] streaming {if workspace.StreamingEnabled then "on" else "OFF"}`
-				.. ` (target radius {math.floor(radius)} studs)`
-		)
-		if world.over then
-			warnFn(
-				`[perf] world is {world.parts} parts, over the {PerfGuard.WORLD_PART_BUDGET}-part plan bound`
-			)
+		-- are why the client only ever holds a slice of the city. Printing the radius against its
+		-- target makes "the world streams" a boot fact a critic can read off the log, not a project-file
+		-- claim (a future edit that narrows the radius now shows up in the first three seconds).
+		local streaming: StreamingState = {
+			enabled = workspace.StreamingEnabled,
+			radius = workspace.StreamingTargetRadius,
+		}
+		local report = PerfGuard.auditReport(world, budget, streaming, live.memMb)
+		for _, line in report.lines do
+			say(line)
+		end
+		for _, line in report.warns do
+			warnFn(line)
 		end
 	end)
 

@@ -10,7 +10,22 @@
 --
 -- `PerfGuard.start` is idempotent: if a later wave calls it from the bootstrap as well, the second
 -- call returns the same snapshot and no second Heartbeat connection or boot print appears.
+--
+-- ROUND-09: this script also injects `PerfBudget` (ReplicatedStorage.Game.PerfBudget) into the guard,
+-- because PerfGuard must not `require` anything at load time (its spec luau.loads it from disk with
+-- no require available). One dependency, wired here, visible at the boot site.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Game = ReplicatedStorage:WaitForChild("Game")
 
 local PerfGuard = require(script.Parent:WaitForChild("PerfGuard"))
+local PerfBudget = require(Game:WaitForChild("PerfBudget"))
 
-PerfGuard.start()
+-- `StartDeps.budget` is the SLICE of PerfBudget the boot audit reads (the guard must stay loadable
+-- with no `require`, so that contract is structural), while the module itself carries extra public
+-- members (LIFE_CAPS, BUCKETS, classifyInstance, summarise, ...). Luau table subtyping is by property
+-- set, so the slice is named here rather than left to inference: one cast, at the injection site,
+-- where the difference is visible. The guard's own calls stay checked against `PerfGuard.BudgetApi`.
+local budget: PerfGuard.BudgetApi = PerfBudget :: PerfGuard.BudgetApi
+
+PerfGuard.start({ budget = budget })

@@ -3,7 +3,7 @@ type: Artifact
 title: File tree
 description: Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail.
 resource: .moon/workspace.yml
-timestamp: "2026-12-02T01:31:38.789Z"
+timestamp: "2026-12-03T14:52:21.225Z"
 ---
 
 # File tree — structural map (2026-12-02)
@@ -42,8 +42,10 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 │       │                       #   src/server/systems: WorldGen, CitySystem, CityLife, Buildings,
 │       │                       #   Business, Staff, Settlement, Data, FillerClear, Plaza,
 │       │                       #   Lighting, Audio, Analytics, QACommands, CityStore,
-│       │                       #   Auction, Cosmetics, FTUE, Leaderboard
-│       │                       #   src/shared: WorldGenPlan, CityLogic, ClockLogic, BuildingKit,
+│       │                       #   Auction, Cosmetics, FTUE, Leaderboard, Rail (moving
+│       │                       #   rail consist, round-08)
+│       │                       #   src/shared: WorldGenPlan + WorldGenPlanData (split for the 200k Source cap),
+        #   PerfBudget (§13 budget numbers), CityLogic, ClockLogic, BuildingKit,
 │       │                       #   LifePlan, MarketLogic, SettlementLogic, BusinessLogic,
 │       │                       #   Catalog, CityStoreLogic, Net, QACommandSet, AdvisorLogic,
 │       │                       #   LeaderboardLogic, ManageViewModel, MapViewModel,

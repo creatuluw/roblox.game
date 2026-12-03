@@ -24,9 +24,20 @@ timestamp: "2026-12-03T04:57:45.283Z"
 - `string.byte(s, i, j)` with a wide range (8192) → `stack overflow (string slice too long)`; iterate one byte at a time (1.7 MB hashes in well under a second).
 - `HttpService:GetAsync` from the Assistant sandbox is allowlisted — `127.0.0.1` is denied ("not in the Assistant HTTP allowlist"), so there is no localhost side-channel; `script.Source = ...` writes work (PluginSecurity).
 - In codemode JS, `\n` inside a template literal becomes a real newline — a literal newline inside a Luau quoted string is a parse error; use `string.char(10)`. Every LeonTycoon file contains a backtick, so never put file content in a JS template literal — concatenate a `JSON.parse`d string instead.
-- Long-bracket level = (longest run of `=` before a `]` in the content) + 1; `rojo sourcemap` `filePaths` are project-relative (`src/...`), so prefix `games/<game>/` when reading from the repo root.
+- Long-bracket level = (longest run of `=` before a `]` in the content) + 1. `rojo sourcemap` `filePaths`: CORRECTED 2026-12-03 second run — the gate generates the sourcemap with `--absolute` (`tools/check.cmd`: `rojo sourcemap ... --include-non-scripts --absolute`), so `filePaths` are ABSOLUTE forward-slash paths like `E:/roblox.game/games/leon-tycoon/src/...`, not project-relative `src/...`. Filter to the game's own `src/` with a `/src/` substring match — that also catches Wally `Packages/_Index/*/src/`.
 - `rojo serve` keeps running (port 34872) during all of this; it does not interfere with direct Source writes.
 
-## Result
+## Result (first run, early 2026-12-03)
 
 21 sources updated + 12 created (+ 3 Folders `Client.ftue/juice/perf`), 56/56 hash-identical afterwards; markers `round-07-2026-12-02`/`FTUESystem` in `Server`, `GOLDEN_TINT_STRENGTH = 0` in `LightingSystem` confirmed. Studio stayed in Edit mode.
+
+## 2026-12-03 second run (round-08 diff)
+
+- **Transient `execute_luau` parse errors**: it can return "Failed to parse command code" (ExecuteLuauTool:101 / CommandExecution:54) for code that is VALID Luau — the identical body succeeded on an immediate retry. Retry once before debugging syntax. Quick local parse check: `lune run <file>`; write scratch files with ONE explicit Windows path for both writer and runner (Git Bash `/tmp` is not Python's `/tmp`).
+- **codemode sandbox has no `setTimeout` / `TextEncoder`** — no sleeping between tool calls; none was needed anyway.
+- **Stale `studio_id`**: an id copied from an earlier session can answer "not connected" — call `list_roblox_studios` and match by name/placeId (LeonTycoon = game.json placeId 130801253090344).
+- **Marker truth**: the `capture-ready` QA log marker lives in CityMap.luau, ManagePanel.luau and SettingsPanel.luau (string interpolation like `[map] capture-ready - card ...`), NOT in Hud.luau (unchanged since round-06).
+- **RunContext probe that worked**: `tostring(inst.RunContext)` returns `"Enum.RunContext.Client"` / `"Enum.RunContext.Server"`. LeonTycoon has 4 run-context scripts (init.client, juice/JuiceClient.client, perf/PerfGuardBoot.client, init.server) because `default.project.json` has `emitLegacyScripts: false`.
+- **Hard cap hit**: WorldGenPlan.luau was 215,885 bytes — over the engine's 200,000-char `Script.Source` cap, so it CANNOT be pushed by direct Source write (nor by Rojo, which sets the same property). See [[script-source-200k-cap-blocks-big-files]].
+- **Result**: before = 36 SAME / 20 STALE / 1 MISSING (RailSystem — a new ModuleScript under `ServerScriptService.Server.systems`); after = 56/57 byte-identical; only WorldGenPlan remained stale due to the cap. Studio stayed in Edit mode.
+- **Resolved in round-08/09**: WorldGenPlan was split on disk into `WorldGenPlan.luau` (145 KB) + `WorldGenPlanData.luau` (95 KB), both under the cap and both syncable by the normal procedure (each is its own instance Source write; `rojo sourcemap` lists them as separate `filePaths`). New shared modules (`PerfBudget`) and new specs sync the same way.

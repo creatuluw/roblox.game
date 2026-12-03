@@ -210,7 +210,7 @@ type: Artifact
 title: File tree
 description: Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail.
 resource: .moon/workspace.yml
-timestamp: "2026-12-02T01:31:38.789Z"
+timestamp: "2026-12-03T14:52:21.225Z"
 ---
 
 # File tree — structural map (2026-12-02)
@@ -249,8 +249,10 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 │       │                       #   src/server/systems: WorldGen, CitySystem, CityLife, Buildings,
 │       │                       #   Business, Staff, Settlement, Data, FillerClear, Plaza,
 │       │                       #   Lighting, Audio, Analytics, QACommands, CityStore,
-│       │                       #   Auction, Cosmetics, FTUE, Leaderboard
-│       │                       #   src/shared: WorldGenPlan, CityLogic, ClockLogic, BuildingKit,
+│       │                       #   Auction, Cosmetics, FTUE, Leaderboard, Rail (moving
+│       │                       #   rail consist, round-08)
+│       │                       #   src/shared: WorldGenPlan + WorldGenPlanData (split for the 200k Source cap),
+        #   PerfBudget (§13 budget numbers), CityLogic, ClockLogic, BuildingKit,
 │       │                       #   LifePlan, MarketLogic, SettlementLogic, BusinessLogic,
 │       │                       #   Catalog, CityStoreLogic, Net, QACommandSet, AdvisorLogic,
 │       │                       #   LeaderboardLogic, ManageViewModel, MapViewModel,
@@ -599,7 +601,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 112 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T07:06:34.559Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 116 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T14:55:26.266Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -677,7 +679,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Distance decay must attenuate reachable demand, not just relative capture weights](learnings/distance-decay-must-attenuate-reachable.md) — First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct mode
 - [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-pluginsecurity-blocks-script-writes.md) — The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
 - [Experience must be published before Open Cloud restriction lists it](learnings/experience-publish-before-open-cloud-limit.md) — When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in
-- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing and the horizon ring — not new server systems
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing, the horizon ring and round-08 street lamps + BillboardGui signage — not new server systems
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-roblox-tooling.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
 - [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) witho
 - [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
@@ -712,12 +714,14 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua](learnings/rojo-studio-sync-pitfalls-case.md) — Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — match disk; (2) a pl
 - [rokit add has no non-interactive trust prompt](learnings/rokit-add-has-no-non-interactive-trust-prompt.md) — \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md)
 - [Rokit trust prompts cannot be automated](learnings/rokit-trust-prompts-cannot-be-automated.md) — \`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; ro
+- [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assign property Source. 
 - [selene exclusion machinery is unreliable for defs files](learnings/selene-exclusion-unreliable-for-defs.md) — Selene's top-level \`exclude\` array and glob patterns failed to match the \`declare\`-syntax definitions file, and \`[files]\` table syntax didn't parse either. Robu
 - [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-malware-bait.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
 - [Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth](learnings/spec-artifact-doesn-t-exist-yet-adrs.md) — The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been generated. Until scaffolding happens, \`CONTEXT.md\` (glossary + decision index) and t
 - [Specs are linted not type-checked; selene fails on module-name type annotations](learnings/specs-are-linted-not-type-checked.md) — Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene —
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it before committing wh
 - [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. Restoring the window
+- [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the recurring problem of 
 - [Studio edit lock blocks place uploads with 'Server is busy'](learnings/studio-edit-lock-blocks-place-uploads.md) — While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cl
 - [Studio MCP pipeline verified end-to-end on LeonTycoon](learnings/studio-mcp-pipeline-verified-end-to-end.md) — The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, \`pers
 - [Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas](learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md) — Studio MCP facts for E:\\\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops:
@@ -728,6 +732,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](learnings/studio-ships-studiomcp-exe-not-mcp-bat.md) — Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritt
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly (with a console prin
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-sla
+- [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
 - [wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install](learnings/wally-ignores-server-and-dev-sections.md) — Symptom
 - [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads show
 
@@ -735,6 +740,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 
 - [~10-14 archetypes for v1 (focused scope over faithful)](preferences/archetypes-v1-focused-scope.md) — Recommendation is option B: ~10-14 archetypes covering day/night + commodity diversity. Rationale: LeonTycoon proved 15 archetypes sustains a lively pooled mark
 - [Judge screenshots with native vision — no external vision delegation](preferences/judge-screenshots-with-native-vision.md) — PTW's pi agent has NATIVE VISION: screenshots returned from Studio MCP screen_capture (and any image attachment) are visible directly in the agent's own context
+- [Signage technology switch to BillboardGui](preferences/signage-technology-switch-to-billboardgui.md) — Name signs should use BillboardGui rather than surface/legacy signage — they render crisp at any distance, matching MT's always-readable name behavior.
 <!-- wiki-nav:end -->
 
 An [OKF](https://github.com/earendil-works/okf) bundle documenting this project.
@@ -776,7 +782,7 @@ title: Building placement registers state before visuals
 description: "Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models with night windows (resolved)"
 tags: [buildings, boot-order, m3, lty-23, resolved]
 resource: games/leon-tycoon/src/server/systems/BuildingsSystem.luau
-timestamp: "2026-12-02T01:31:38.789Z"
+timestamp: "2026-12-03T14:52:21.225Z"
 ---
 
 # Building placement registers state before visuals
@@ -785,7 +791,9 @@ timestamp: "2026-12-02T01:31:38.789Z"
 
 **Since verified (2026-12-02):** BuildingsSystem now builds the full multi-part archetype model under \`Workspace.City.Businesses\` — Body (the only collidable part), Door with ProximityPrompt (\`Manage <name>\`), Neon Sign on a SignFrame with the archetype name painted via SurfaceGui, tagged Window/Roof/Accent parts, and attributes (slabId/archetype/height/roofShape/windowPattern/floors) so later systems never parse part names. Night windows (LTY-25): a 30 s watcher reads \`LightingSystem.isNight()\` and swaps tagged glass to warm Neon lamp colours at night, restoring day colours by day — degrading to "always day" if LightingSystem is missing. Restore pass rebuilds indexed models at boot.
 
-**Round-04 model contract grew** (still one \`Biz_<slabId>\` model per business, tag BizModel + Building): the kit's flat Body is split by the drawer into a §7 TWO-BAND elevation — \`Body\` (60% masonry plinth, still the only collidable part), \`WallUpper\` (40% plaster), \`WallSeam\` (brass string course, snapped clear of window panes) — reusing \`WorldGenPlan.wallBandParts(...)\`, the same recipe ambience shops wear. Round-04 signage: \`FasciaBoard\` (name board, cream capitals, ≥5.6×1.05 studs), \`BladeSign\` on corner-slab side walls (both faces carry the name), \`FasciaBand\` (the archetype accent stripe — the constant colour cue players learn) and \`MarkerCore\`/\`MarkerFrame\` (the archetype's signature brass mark); \`identityMarker\`/\`identityAccent\`/\`yaw\`/\`bladeSign\`/\`doorOffset\` model attributes carry the street read so QA and later systems (cosmetics skins) never parse part names. The whole model is oriented by the plan's facade yaw to face the street.
+****Round-08 signage renderer switch (2026-12-03, source-verified):** the street-readable name moved to a **BillboardGui** (BuildingKit's screen-resolution recipe, the same switch WorldGen applies to its signage) so names survive compressed captures at 15..40 studs; the physical Neon Sign board carries the shop name from the PLAN so nothing is painted at placement time any more — two SurfaceGuis on one face would z-fight — and the sign part is stamped with a \`shopName\` attribute instead, so QA can still find the named sign without parsing part names.
+
+Round-04 model contract grew** (still one \`Biz_<slabId>\` model per business, tag BizModel + Building): the kit's flat Body is split by the drawer into a §7 TWO-BAND elevation — \`Body\` (60% masonry plinth, still the only collidable part), \`WallUpper\` (40% plaster), \`WallSeam\` (brass string course, snapped clear of window panes) — reusing \`WorldGenPlan.wallBandParts(...)\`, the same recipe ambience shops wear. Round-04 signage: \`FasciaBoard\` (name board, cream capitals, ≥5.6×1.05 studs), \`BladeSign\` on corner-slab side walls (both faces carry the name), \`FasciaBand\` (the archetype accent stripe — the constant colour cue players learn) and \`MarkerCore\`/\`MarkerFrame\` (the archetype's signature brass mark); \`identityMarker\`/\`identityAccent\`/\`yaw\`/\`bladeSign\`/\`doorOffset\` model attributes carry the street read so QA and later systems (cosmetics skins) never parse part names. The whole model is oriented by the plan's facade yaw to face the street.
 `,
   "learnings/business-place-ignored-blockid-entirely.md": `---
 type: Learning
@@ -826,12 +834,23 @@ timestamp: "2026-12-03T04:57:45.283Z"
 - \`string.byte(s, i, j)\` with a wide range (8192) → \`stack overflow (string slice too long)\`; iterate one byte at a time (1.7 MB hashes in well under a second).
 - \`HttpService:GetAsync\` from the Assistant sandbox is allowlisted — \`127.0.0.1\` is denied ("not in the Assistant HTTP allowlist"), so there is no localhost side-channel; \`script.Source = ...\` writes work (PluginSecurity).
 - In codemode JS, \`\\n\` inside a template literal becomes a real newline — a literal newline inside a Luau quoted string is a parse error; use \`string.char(10)\`. Every LeonTycoon file contains a backtick, so never put file content in a JS template literal — concatenate a \`JSON.parse\`d string instead.
-- Long-bracket level = (longest run of \`=\` before a \`]\` in the content) + 1; \`rojo sourcemap\` \`filePaths\` are project-relative (\`src/...\`), so prefix \`games/<game>/\` when reading from the repo root.
+- Long-bracket level = (longest run of \`=\` before a \`]\` in the content) + 1. \`rojo sourcemap\` \`filePaths\`: CORRECTED 2026-12-03 second run — the gate generates the sourcemap with \`--absolute\` (\`tools/check.cmd\`: \`rojo sourcemap ... --include-non-scripts --absolute\`), so \`filePaths\` are ABSOLUTE forward-slash paths like \`E:/roblox.game/games/leon-tycoon/src/...\`, not project-relative \`src/...\`. Filter to the game's own \`src/\` with a \`/src/\` substring match — that also catches Wally \`Packages/_Index/*/src/\`.
 - \`rojo serve\` keeps running (port 34872) during all of this; it does not interfere with direct Source writes.
 
-## Result
+## Result (first run, early 2026-12-03)
 
 21 sources updated + 12 created (+ 3 Folders \`Client.ftue/juice/perf\`), 56/56 hash-identical afterwards; markers \`round-07-2026-12-02\`/\`FTUESystem\` in \`Server\`, \`GOLDEN_TINT_STRENGTH = 0\` in \`LightingSystem\` confirmed. Studio stayed in Edit mode.
+
+## 2026-12-03 second run (round-08 diff)
+
+- **Transient \`execute_luau\` parse errors**: it can return "Failed to parse command code" (ExecuteLuauTool:101 / CommandExecution:54) for code that is VALID Luau — the identical body succeeded on an immediate retry. Retry once before debugging syntax. Quick local parse check: \`lune run <file>\`; write scratch files with ONE explicit Windows path for both writer and runner (Git Bash \`/tmp\` is not Python's \`/tmp\`).
+- **codemode sandbox has no \`setTimeout\` / \`TextEncoder\`** — no sleeping between tool calls; none was needed anyway.
+- **Stale \`studio_id\`**: an id copied from an earlier session can answer "not connected" — call \`list_roblox_studios\` and match by name/placeId (LeonTycoon = game.json placeId 130801253090344).
+- **Marker truth**: the \`capture-ready\` QA log marker lives in CityMap.luau, ManagePanel.luau and SettingsPanel.luau (string interpolation like \`[map] capture-ready - card ...\`), NOT in Hud.luau (unchanged since round-06).
+- **RunContext probe that worked**: \`tostring(inst.RunContext)\` returns \`"Enum.RunContext.Client"\` / \`"Enum.RunContext.Server"\`. LeonTycoon has 4 run-context scripts (init.client, juice/JuiceClient.client, perf/PerfGuardBoot.client, init.server) because \`default.project.json\` has \`emitLegacyScripts: false\`.
+- **Hard cap hit**: WorldGenPlan.luau was 215,885 bytes — over the engine's 200,000-char \`Script.Source\` cap, so it CANNOT be pushed by direct Source write (nor by Rojo, which sets the same property). See [[script-source-200k-cap-blocks-big-files]].
+- **Result**: before = 36 SAME / 20 STALE / 1 MISSING (RailSystem — a new ModuleScript under \`ServerScriptService.Server.systems\`); after = 56/57 byte-identical; only WorldGenPlan remained stale due to the cap. Studio stayed in Edit mode.
+- **Resolved in round-08/09**: WorldGenPlan was split on disk into \`WorldGenPlan.luau\` (145 KB) + \`WorldGenPlanData.luau\` (95 KB), both under the cap and both syncable by the normal procedure (each is its own instance Source write; \`rojo sourcemap\` lists them as separate \`filePaths\`). New shared modules (\`PerfBudget\`) and new specs sync the same way.
 `,
   "learnings/connect-server-sync-listener-after-handler-exists.md": `---
 type: Learning
@@ -860,7 +879,7 @@ title: Day/night cycle is a gameplay signal, ruling out static lighting bakes
 description: Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 tags: [graphics, design]
 resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
-timestamp: "2026-12-01T18:57:48.125Z"
+timestamp: "2026-12-03T14:52:21.225Z"
 ---
 
 # Day/night cycle is a gameplay signal, ruling out static lighting bakes
@@ -868,6 +887,8 @@ timestamp: "2026-12-01T18:57:48.125Z"
 Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual gameplay signal. Visual direction must support dynamic day/night tied to the clock. Graphics option B (Future lighting, PBR, stylized-realistic) recommended to match the Fortnite-reference bar and give cosmetics value.
 
 **Refresh (2026-12-02, source-verified):** the user then explicitly rejected any custom golden-hour grade — \`GOLDEN_TINT_STRENGTH = 0\` in LightingSystem, normal MT-style neutral daylight + standard Roblox patterns (refs are neutral bright daylight); the \`warmthAt\` plumbing stays for HUD only. Also worth knowing: \`Lighting.Technology\` is RobloxScriptSecurity and is never read (a read raises); LightingSystem builds Atmosphere/Bloom/Sky FIRST so no optional knob can leave the place without a sky, and every clock read adds \`QACommands.state.timeOffset\` so a tester can force any hour.
+
+**Round-08 night pass (2026-12-03, source-verified):** WorldGenPlan now places 44 brass street lamps on the roads (tag \`StreetLamp\`, one \`WorldGenPlan.STREET_LAMP\` contract shared with tests/world_gen_plan.spec.luau); on every night-bucket change the night pass flips every tagged globe to Neon + enables its PointLight (\`[LightingSystem] street lamps ON/OFF (N)\`), and the night palette floor was lifted (ambient RGB(38,48,66), exposure 0.55) so lit windows and lamp pools read against the sky at 500-1,000 studs. The GOLDEN_TINT_STRENGTH = 0, never-read Technology, rig-first boot order and live timeOffset claims above all still hold.
 `,
   "learnings/deep-red-post-mortem-lessons.md": `---
 type: Learning
@@ -955,17 +976,17 @@ When restricting an API key by Experience on Roblox, an empty experience list me
   "learnings/fillers-and-block-outlines-worldgenplan.md": `---
 type: Learning
 title: "Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase"
-description: "Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing and the horizon ring — not new server systems"
+description: "Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing, the horizon ring and round-08 street lamps + BillboardGui signage — not new server systems"
 tags: [leon-tycoon, worldgen, city-map, ui, lty-26, round-03]
 resource: games/leon-tycoon/src/shared/WorldGenPlan.luau
-timestamp: "2026-12-02T08:04:31.690Z"
+timestamp: "2026-12-03T16:48:23.131Z"
 ---
 
 # Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase
 
-Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` — pure-plan additions, no new server systems. Current state after the plots-first revision (2026-12-01b, round-02) and the round-03 aerial pass (2026-12-02):
+Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` — pure-plan additions, no new server systems. Since round-08/09 the plan is TWO modules across one seam: \`WorldGenPlan.luau\` keeps the composition + \`plan()\`, \`WorldGenPlanData.luau\` owns the constants, aerial pose maths and the distant-world/street-furniture passes (\`buildHorizon\`, \`buildShoreline\`, \`buildStreetLamps\`, …) — a split forced by Roblox's 200,000-char \`Script.Source\` cap (see [[script-source-200k-cap-blocks-big-files]]). The contracts are one aliased table (\`WorldGenPlan.PALETTE == WorldGenPlanData.PALETTE\`), and the spec pins the seam. Current state after the plots-first revision (2026-12-01b, round-02) and the round-03 aerial pass (2026-12-02):
 
-- **Plots-first composition (revision 2026-12-01b)** — there is no filler carpet any more. ~90% of building slabs render as **empty plots** (paved slab + kerb + a subtle for-sale plate — 1,935 plates); ~10% (seeded, hash-ranked inside a fixed per-district quota, \`WorldGenPlan.isAmbienceSlab\` is the single source of truth) carry **permanent NPC ambience shops** (216 slabs), and 4 quadrant slabs carry **landmark towers** (44–48 studs, kit-built or box fallback + a 23-part OldTown clock tower with a real clock face on each of its four sides). \`plan(city, kitSource/fillerSource)\` still injects the look: a nil/failing/invalid kit source falls back to the plan's own seeded box, so a cross-piece API change can never break a city build. FillerClear must clear **both** plot/filler parts and ambience parts on the slab a player builds on.
+- **Plots-first composition (revision 2026-12-01b)** — there is no filler carpet any more. ~90% of building slabs render as **empty plots** (paved slab + kerb + a subtle for-sale plate — 1,910 plates after round-08); ~10% (seeded, hash-ranked inside a fixed per-district quota, \`WorldGenPlan.isAmbienceSlab\` is the single source of truth) carry **permanent NPC ambience shops** (241 slabs after round-08 — the pose-street reservation promoted 3 frontage slabs from plot to ambience inside the canonical street camera's frustum), and 4 quadrant slabs carry **landmark towers** (44–48 studs, kit-built or box fallback + a 23-part OldTown clock tower with a real clock face on each of its four sides). \`plan(city, kitSource/fillerSource)\` still injects the look: a nil/failing/invalid kit source falls back to the plan's own seeded box, so a cross-piece API change can never break a city build. FillerClear must clear **both** plot/filler parts and ambience parts on the slab a player builds on.
 - **Block outlines** — one \`BlockOutline_<blockId>\` 56 x 0.15 x 56 plate per block at y 2.2, material Neon, Transparency 0.75, tinted by district stars (1 teal #2E8B8B, 2 yellow #D9A441, 3 green #5A8F4C, 4 purple #8B4B8B, 5 red #B5482F); the four park blocks wear park green instead of their 5-star red. Totals: **48**.
 - **V2 streetscape (LTY-26)** — lane paint (two dashed centreline dashes per 72-stud segment on all 16 through roads), 3-bar zebra crossings on all four approaches of every interior intersection, park trees (trunk + two canopy balls) and brass benches jittered per slab by hash, and three timber piers with mooring posts + brass lamps + the rail-station hint across the canal (tagged \`RailStation\`). \`meta\` counts these as \`markingCount\` / \`dashCount\` / \`crosswalkCount\` / \`signCount\` / \`parkPartCount\`.
 - **Round-04 ownership presentation + signage** — four flat \`OwnerCarpet\` strips per block (2.5 studs wide, 25% transparency, district-tinted, \`blockId\`/\`districtId\` attributes so a later builder re-tints them on purchase) replaced the floating ownership plate; **street names lie flat ON the carpet** — 96 names (round-01's 22 kerbside posts are gone), set in tracking caps at a ~1.3-stud cap height (\`label\` gained \`tracking\`), and the old block-outline plates sink to y 1.35 / 0.88 transparency as a map hint.
@@ -974,7 +995,8 @@ Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` �
   - **Two-band walls shared with player shops**: \`WorldGenPlan.wallBandParts(...)\` gives every ambience shop the same 60% masonry plinth / 40% plaster / brass seam elevation BuildingsSystem applies to placed businesses — one recipe, same numbers.
   - **Skyline**: landmarks must clear the 8..20-stud roofline — a kit tower under the 40-stud floor is REFUSED, not shrunk; PartSpec gained \`rx\`/\`rz\` (XYZ-order degrees) for the clock hands that lie in the ±X/±Z tower faces.
   - **Horizon context**: \`buildHorizon\` emits 32 distant hill/tree-line masses 1,200–1,600 studs out (30–80 studs tall) plus 14 sand/clay shoreline rims along the canal, tagged \`Horizon\`/\`Shoreline\`. WorldGen puts them in **Workspace.Horizon**, a Model with \`ModelStreamingMode.Persistent\` — past the streaming radius a non-persistent model would stream out and never be seen. Idempotence counts them separately: the city marker is \`plan.meta.total\` minus the horizon parts.
-- **Budget**: part CEILING is 18,000 (\`planCapacity\` in WorldGenPlan, asserted by tests/world_gen_plan.spec.luau); box fallback ≈ 7,121 parts, live kit path ≈ 15,900 parts (each ambience shop ~44 kit parts). \`plan.meta.total\` is PARTS, not buildings.
+- **Round-08 night pass + pose street** — 44 brass street lamps on the roads (post + globe, tag \`StreetLamp\`, one \`WorldGenPlan.STREET_LAMP\` contract shared with LightingSystem and tests/world_gen_plan.spec.luau — the first plan parts ever placed on a road besides paint). They sit inside the canonical street pose's frustum; \`LifePlan.poseReservations\` reserves citizen/car floors for the five canonical cameras (\`poseBeats\`) and weights lamp-lit rings (\`litRings\`) so night poses read. Name signage switched to screen-resolution **BillboardGui** (\`WorldGenPlan.BillboardSpec\`) so shop names survive compressed captures at 15..40 studs — a SurfaceGui on a 5.6 x 1.05 stud board does not.
+- **Budget**: part CEILING is 20,000 (raised in round-04; asserted by tests/world_gen_plan.spec.luau); box fallback ≈ 8,216 parts (round-08: 8,128 pose-street baseline + 88 street-lamp parts), live kit path ≈ 19,100 parts. \`plan.meta.total\` is PARTS, not buildings. This 20,000 is the kit-city CONTENT ceiling — distinct from PerfBudget.WORLD_PARTS = 61,152 (2,352 slabs × 26), the §13 whole-world capacity bound that PerfGuard prints at boot; the content ceiling is what a worldgen regression trips, the capacity bound is what §13's playtest audit reads.
 
 Gotchas worth remembering:
 
@@ -1074,6 +1096,8 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [Connect server-sync listener after the handler exists](./connect-server-sync-listener-after-handler-exists.md) - Connect server-sync listener after the handler exists
 - [Studio CLI relaunch command for place sync](./studio-cli-relaunch-command-for-place-sync.md) - The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the recurring problem of
 - [Vision fallback chain for critic captures](./vision-fallback-chain-for-critic-captures.md) - When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
+- [Script.Source 200k cap blocks big files](./script-source-200k-cap-blocks-big-files.md) - **Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assign property Source.
+- [PerfBudget owns the §13 budget numbers](./perfbudget-owns-the-13-budget-numbers.md) - **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
@@ -1379,6 +1403,22 @@ timestamp: "2026-12-01T19:01:00.125Z"
 
 Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clamping or offset scheme is needed. Throttling is acceptable at one write per settlement per player.
 `,
+  "learnings/perfbudget-owns-the-13-budget-numbers.md": `---
+type: Learning
+title: PerfBudget owns the §13 budget numbers
+description: **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
+tags: [leon-tycoon, perf, budget, round-09]
+timestamp: "2026-12-03T16:48:49.784Z"
+---
+
+# PerfBudget owns the §13 budget numbers
+
+**\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in four places — GAME_SPEC prose, a comment in \`WorldGenPlan.planCapacity\`, \`PerfGuard.WORLD_PART_BUDGET\`, and a critic's memory — four chances to drift; \`tests/perf_budget.spec.luau\` now pins every number and format headless.
+
+The numbers: \`WORLD_PARTS = 61152\` (2,352 slabs × 26 parts plan capacity), \`INSTANCE_MULTIPLIER = 4\` (the bound §13 never wrote down — a measured playtest showed **4.19 instances per part** (19,903 parts / 83,360 instances) because each named plate carries a SurfaceGui+Label, each shop tag a BillboardGui+Label, each business a Model, each lamp a PointLight; 4.19 = 4.7% deliberately-over verdict so the surplus is a visible per-round metric, and a bound of 5 would have hidden it), \`DESKTOP_FPS = 55\`, \`PHONE_FPS = 30\` (390×844), \`MEMORY_MB = 600\`, \`LIFE_CAPS = {400 people, 120 cars, 6 buses}\` (spec asserts these agree with LifePlan.LIMITS), \`STREAMING_RADIUS = 1000\` studs, \`TOP_CLASSES = 8\`, fixed \`BUCKETS = part/ui/logic/other\` classification.
+
+**Injection gotcha:** \`PerfGuard\` must stay loadable with no engine and no \`require\` (its spec \`luau.load\`s it from disk), so it does NOT require PerfBudget — \`PerfGuardBoot.client.luau\` requires it from \`ReplicatedStorage.Game.PerfBudget\` and injects it as \`StartDeps.budget\`. \`PerfGuard.auditReport(world, budget?, streaming, memMb)\` is the pure seam: with \`budget == nil\` it prints the legacy two lines + parts warning; with a budget it prints the §13 verdict, top-8 class breakdown, part/ui/logic/other fold, streaming radius vs the 1,000-stud target, fps/memory targets, and a warning for EVERY broken bound (parts AND instances).
+`,
   "learnings/profilestore-yields-forever-in-studio.md": `---
 type: Learning
 title: ProfileStore yields forever in Studio without API access
@@ -1560,6 +1600,25 @@ timestamp: "2026-12-01T17:52:31.684Z"
 # Rokit trust prompts cannot be automated
 
 \`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; rokit add Regnum/asphalt\`).
+`,
+  "learnings/script-source-200k-cap-blocks-big-files.md": `---
+type: Learning
+title: Script.Source 200k cap blocks big files
+description: "**Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assign property Source. "
+tags: [rojo, studio-mcp, source-limit, leon-tycoon]
+resource: games/leon-tycoon/src/shared/WorldGenPlan.luau
+timestamp: "2026-12-03T16:48:23.131Z"
+---
+
+# Script.Source 200k cap blocks big files
+
+**Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assign property Source. Provided string length (215885) is greater than or equal to max length (200000)".
+
+Consequence for the sync procedure ([[byte-exact-studio-sync-without-rojo-hash-diff]]): \`games/leon-tycoon/src/shared/WorldGenPlan.luau\` is now 215,885 bytes (was 190,815 in Studio), so it cannot be pushed into Studio by a direct \`execute_luau\` Source write — and **Rojo sets the same property, so Rojo cannot sync it either**. Any source file over ~200 KB must be **split on disk** before it can land in Studio at all.
+
+**RESOLVED 2026-12-03 round-08/09:** WorldGenPlan was split along one seam — \`WorldGenPlan.luau\` (145,015 bytes) keeps the composition + \`plan()\`, \`WorldGenPlanData.luau\` (95,088 bytes) owns the constants, aerial pose maths and every distant-world/street-furniture pass (\`buildHorizon\`, \`buildStreetLamps\`, …). Both halves are far under the cap again; the shared contracts are one aliased table (\`WorldGenPlan.PALETTE == WorldGenPlanData.PALETTE\`), and \`tests/world_gen_plan.spec.luau\` pins the seam (aliases identical, every cross-seam pass exported, moved-family outputs re-derived through the data half). Watch file size during growth rounds: \`wc -c\` on the biggest src files before attempting a sync, and split at a named seam rather than truncating.
+
+Known engine limit, not an MCP quirk — DevForum threads: "Increase Script Source property character limit from 200,000", "String too long - Trying to edit source of script". Watch file size during growth rounds; check \`wc -c\` on the biggest src files before attempting a sync.
 `,
   "learnings/selene-exclusion-unreliable-for-defs.md": `---
 type: Learning
@@ -1890,7 +1949,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T11:33:13.474Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T16:48:49.808Z.
 
 ## Recent Decisions
 
@@ -1931,6 +1990,11 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T11
 
 ## Recent Learnings — development patterns
 
+- [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the number… (2026-12-03)
+- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-03)
+- [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assi… (2026-12-03)
+- [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-03)
+- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-03)
 - [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus f… (2026-12-03)
 - [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the r… (2026-12-03)
 - [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the modul… (2026-12-03)
@@ -1943,18 +2007,13 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T11
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the nam… (2026-12-02)
-- [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-02)
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
 - [Studio QA surfaces: setTimeOffset and Play-mode camera limits](learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md) — The game exposes a QA interface \`setTimeOffset {value: seconds}\` that shifts the real clock; day phase is 09–17h. Useful for forcing dayligh… (2026-12-02)
 - [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. R… (2026-12-02)
-- [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](learnings/delegate-fan-out-failure-modes-429-stream-caps.md) — Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery: (2026-12-02)
-- [Studio MCP playtest recipe for LeonTycoon: camera control, QA surface, geometry, gotchas](learnings/studio-mcp-playtest-recipe-for-leontycoon-camera.md) — Studio MCP facts for E:\\\\roblox.game (LeonTycoon playtesting), learned by the round-00/01/02 loops: (2026-12-02)
-- [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-02)
-- [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-02)
 
 ## Architecture
 
-- [File tree](architecture/file-tree.md) — Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail. (2026-12-02)
+- [File tree](architecture/file-tree.md) — Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail. (2026-12-03)
 
 ## Global Patterns
 
@@ -1967,14 +2026,14 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T11
 type: System Overview
 title: Overview
 description: What this project contains and its structure.
-timestamp: "2026-12-01T22:29:42.552Z"
+timestamp: "2026-12-03T14:52:21.225Z"
 ---
 
 # Overview
 
 **roblox.game** is a multi-game Roblox monorepo managed by [moon](https://moonrepo.dev) (moon 2.6.8). It currently holds three games — \`games/starter\`, \`games/example-arena\`, and \`games/leon-tycoon\` — sharing one strict-Luau library (\`lib/shared/\`), one pinned toolchain (\`rokit.toml\`: rojo, selene, stylua, luau-lsp, lune, wally), and one per-game quality gate (\`tools/check.cmd <game>\` / \`moon run <game>:check\`). Code lives on disk and syncs into Roblox Studio via Rojo.
 
-The current build effort is **LeonTycoon** (\`games/leon-tycoon\`), a Monopoly-Tycoon-style persistent shared-city tycoon: 16 locked decisions in \`docs/adr/0001–0016\` (grill-docs interview in \`CONTEXT.md\`), ground-truth research in \`docs/research/\`, visual fidelity refs in \`docs/reference/visual-refs/monopoly-tycoon/\`. Its M1 core loop (place → staff → settle → ledger) is playable and playtest-verified, with a city life layer (LTY-24: sidewalks, 120 NPC citizens, cars, buses), day/night lighting (LTY-25), V2 streetscape worldgen (LTY-26: lane paint, crosswalks, park trees, street names, docks), the plots-first world + round-03/05 aerial passes (plots-first composition per DECISIONS revision 2026-12-01b — implemented in WorldGenPlan, per-slab roof dressing, landmark skyline, horizon ring), and wave M3 (FTUE seven-step machine, Juice feedback, Cosmetics per ADR-013, PerfGuard fps ladder, StreamingEnabled) landed on top; round-04/06 fidelity passes covered typography, two-band walls/signage, market price elasticity (loss days reachable) and streak-chip truth, with the custom golden-hour tint disabled per user decision. Build state is tracked in \`games/leon-tycoon/design/PROGRESS.md\` and \`features.json\` (49 features, 14 done), with visual-fidelity rounds and evidence bundles under \`design/rounds/\`.
+The current build effort is **LeonTycoon** (\`games/leon-tycoon\`), a Monopoly-Tycoon-style persistent shared-city tycoon: 16 locked decisions in \`docs/adr/0001–0016\` (grill-docs interview in \`CONTEXT.md\`), ground-truth research in \`docs/research/\`, visual fidelity refs in \`docs/reference/visual-refs/monopoly-tycoon/\`. Its M1 core loop (place → staff → settle → ledger) is playable and playtest-verified, with a city life layer (LTY-24: sidewalks, 120 NPC citizens, cars, buses), day/night lighting (LTY-25), V2 streetscape worldgen (LTY-26: lane paint, crosswalks, park trees, street names, docks), the plots-first world + round-03/05 aerial passes (plots-first composition per DECISIONS revision 2026-12-01b — implemented in WorldGenPlan, per-slab roof dressing, landmark skyline, horizon ring), and wave M3 (FTUE seven-step machine, Juice feedback, Cosmetics per ADR-013, PerfGuard fps ladder, StreamingEnabled) landed on top; round-04/06 fidelity passes covered typography, two-band walls/signage, market price elasticity (loss days reachable) and streak-chip truth, with the custom golden-hour tint disabled per user decision; round-07/08 added the aerial capture pack (capture-ready QA markers, Theme.cardFits capture aids, Camera.spec pose contract), a moving RailSystem consist, 44 WorldGen street lamps + a lifted night-lighting floor, LifePlan pose beats/reservations with night citizen clustering, and the BillboardGui signage switch (WorldGenPlan is now ~216 KB — over Roblox's 200k-char \`Script.Source\` cap, so it must be split on disk before it can sync into Studio). Build state is tracked in \`games/leon-tycoon/design/PROGRESS.md\` and \`features.json\` (49 features, 14 done), with visual-fidelity rounds and evidence bundles under \`design/rounds/\`.
 
 Layout:
 
@@ -2562,6 +2621,7 @@ var WIKI_PAGES = [
     { path: "learnings/marketing-cost-optimization-levers.md", label: "New requirements: marketing and cost-optimization features", group: "Learnings" },
     { path: "learnings/offline-sim-makes-delegation-a-core-mechanic.md", label: "Offline sim makes delegation a core mechanic", group: "Learnings" },
     { path: "learnings/ordereddatastore-supports-negative.md", label: "OrderedDataStore supports negative leaderboard values", group: "Learnings" },
+    { path: "learnings/perfbudget-owns-the-13-budget-numbers.md", label: "PerfBudget owns the §13 budget numbers", group: "Learnings" },
     { path: "learnings/profilestore-yields-forever-in-studio.md", label: "ProfileStore yields forever in Studio without API access", group: "Learnings" },
     { path: "learnings/qa-remotes-take-table-args-and-return-ok-result.md", label: "QA remotes take table args and return {ok, result}", group: "Learnings" },
     { path: "learnings/repos-md-is-a-url-index-not-a-practices-doc.md", label: "repos.md is a URL index, not a practices doc", group: "Learnings" },
@@ -2578,6 +2638,7 @@ var WIKI_PAGES = [
     { path: "learnings/rojo-studio-sync-pitfalls-case.md", label: "Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua", group: "Learnings" },
     { path: "learnings/rokit-add-has-no-non-interactive-trust-prompt.md", label: "rokit add has no non-interactive trust prompt", group: "Learnings" },
     { path: "learnings/rokit-trust-prompts-cannot-be-automated.md", label: "Rokit trust prompts cannot be automated", group: "Learnings" },
+    { path: "learnings/script-source-200k-cap-blocks-big-files.md", label: "Script.Source 200k cap blocks big files", group: "Learnings" },
     { path: "learnings/selene-exclusion-unreliable-for-defs.md", label: "selene exclusion machinery is unreliable for defs files", group: "Learnings" },
     { path: "learnings/slime-tycoon-forge-malware-bait.md", label: "slime-tycoon-forge repo is malware bait, not a Roblox engine", group: "Learnings" },
     { path: "learnings/spec-artifact-doesn-t-exist-yet-adrs.md", label: "Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth", group: "Learnings" },

@@ -3886,4 +3886,153 @@ return function(t, m)
 			end
 		end
 	end)
+
+	-- ── ROUND-08 SPLIT: the 200,000-character Script.Source cap ─────────────────────────────────
+	-- WorldGenPlan reached 215,885 characters, past Roblox's cap for a Script.Source assignment, so
+	-- rojo could not sync it and Studio silently kept running the previous (round-05) plan. It is now
+	-- two modules across ONE seam: WorldGenPlanData owns the constants, the aerial pose maths and
+	-- every distant-world / street-furniture pass; WorldGenPlan keeps the composition and plan(),
+	-- which CALLS those passes in the original order. This test is the split's own contract:
+	--   * the shared contracts are one table on both halves (aliased, not copied), so they cannot
+	--     drift between the module the spec loads and the module Studio syncs;
+	--   * every pass plan() calls across the seam is exported;
+	--   * a representative output of a moved family (the 32-segment horizon ring, the moored canal
+	--     boats) is EXACTLY what plan() contains, re-derived straight from the data half with the
+	--     same metrics — so the ring the round-05 critic demanded really comes from the new module;
+	--   * the composition half still emits an ambience shop and a landmark on top of it.
+	t:test(
+		"round-08 split: WorldGenPlanData is one module with WorldGenPlan and plan() builds its distant world through it",
+		function()
+			local Data = m["game/WorldGenPlanData"]
+			assert(Data ~= nil, "WorldGenPlanData is missing from the module map")
+
+			-- The seam is an alias, not a copy: the same table is reachable from both halves.
+			assert(WorldGenPlan.PALETTE == Data.PALETTE, "PALETTE is copied between the halves")
+			assert(
+				WorldGenPlan.STREET_LAMP == Data.STREET_LAMP,
+				"STREET_LAMP is copied between the halves"
+			)
+			assert(
+				WorldGenPlan.STREET_POSE == Data.STREET_POSE,
+				"STREET_POSE is copied between the halves"
+			)
+			assert(
+				WorldGenPlan.AERIAL_EYE == Data.AERIAL_EYE,
+				"the aerial pose is copied between the halves"
+			)
+			assert(
+				WorldGenPlan.hashOf("Leon|City") == Data.hashOf("Leon|City"),
+				"hashOf differs between the halves"
+			)
+
+			-- Every pass plan() crosses the seam for is public on the data half.
+			for _, name in
+				{
+					"buildHorizon",
+					"buildShoreline",
+					"buildAerialRidge",
+					"buildTerrain",
+					"buildCityEdges",
+					"buildCanalQuays",
+					"buildCanalBoats",
+					"buildRailTrain",
+					"buildBridgeDetails",
+					"buildStreetLamps",
+					"buildRoadMarkings",
+					"buildPark",
+					"buildDocks",
+					"buildOutlines",
+				}
+			do
+				assert(
+					type(Data[name]) == "function",
+					`WorldGenPlanData is missing the {name} pass`
+				)
+			end
+
+			-- The plan's metrics, re-derived exactly as plan() derives them (metricsOf), so the passes
+			-- below are driven with the numbers plan() used.
+			local blockSpan = CityLogic.SLABS_PER_SIDE * CityLogic.SLAB_STUDS
+			local spanX = CityLogic.BLOCKS_W * blockSpan
+				+ (CityLogic.BLOCKS_W - 1) * CityLogic.ROAD_STUDS
+			local spanZ = CityLogic.BLOCKS_H * blockSpan
+				+ (CityLogic.BLOCKS_H - 1) * CityLogic.ROAD_STUDS
+			local metrics = {
+				blockPitch = blockSpan + CityLogic.ROAD_STUDS,
+				spanX = spanX,
+				spanZ = spanZ,
+				centerX = spanX / 2,
+				centerZ = spanZ / 2,
+				roadHalf = CityLogic.ROAD_STUDS / 2,
+			}
+
+			-- REPRESENTATIVE OUTPUT, horizon family: plan()'s Horizon segments are the data half's own
+			-- segments, part for part (name, centre, size, material, yaw).
+			local expectedHorizon: { PartSpec } = {}
+			assert(
+				Data.buildHorizon(metrics, expectedHorizon) == 32,
+				"the horizon pass lost a segment"
+			)
+			local horizon = tagged("Horizon")
+			assert(
+				#horizon == #expectedHorizon,
+				`plan() has {#horizon} horizon parts, the data half builds {#expectedHorizon}`
+			)
+			for index, part in horizon do
+				local want = expectedHorizon[index]
+				assert(
+					part.name == want.name
+						and part.x == want.x
+						and part.y == want.y
+						and part.z == want.z
+						and part.sx == want.sx
+						and part.sy == want.sy
+						and part.sz == want.sz
+						and part.material == want.material
+						and part.ry == want.ry,
+					`plan()'s {part.name} is not the data half's segment`
+				)
+			end
+			-- Deterministic: a second call is the same ring (no RNG anywhere in the data half).
+			local again: { PartSpec } = {}
+			Data.buildHorizon(metrics, again)
+			assert(
+				again[1].name == expectedHorizon[1].name and again[32].z == expectedHorizon[32].z,
+				"the horizon ring is not deterministic across calls"
+			)
+
+			-- REPRESENTATIVE OUTPUT, aerial life: the three moored canal boats plan() ships are the data
+			-- half's parts (the family the round-08 blocker found missing in Studio).
+			local boats: { PartSpec } = {}
+			Data.buildCanalBoats(CityLogic, metrics, boats)
+			local plannedBoats = tagged("CanalBoat")
+			assert(
+				#boats == #plannedBoats and #plannedBoats == plan.meta.canalBoatCount,
+				`the data half builds {#boats} boat parts, plan() has {#plannedBoats}, meta says {plan.meta.canalBoatCount}`
+			)
+			assert(
+				boats[1].name == plannedBoats[1].name and boats[1].x == plannedBoats[1].x,
+				"plan()'s first boat is not the data half's first boat part"
+			)
+
+			-- The COMPOSITION half still sits on top of the data half: one named ambience shop and one
+			-- landmark, both resolved through the public slab predicates.
+			local ambience = tagged("Ambience")
+			local landmarks = tagged("Landmark")
+			assert(
+				#ambience > 0 and #landmarks > 0,
+				"the plan lost its ambience shops or landmarks"
+			)
+			local ambienceSlab = slabOf(ambience[1])
+			local landmarkSlab = slabOf(landmarks[1])
+			assert(
+				ambienceSlab ~= nil and WorldGenPlan.isAmbienceSlab(ambienceSlab, CityLogic),
+				`{ambience[1].name} is not on an ambience slab`
+			)
+			assert(
+				landmarkSlab ~= nil and WorldGenPlan.isLandmarkSlab(landmarkSlab, CityLogic),
+				`{landmarks[1].name} is not on a landmark slab`
+			)
+		end
+	)
 end
