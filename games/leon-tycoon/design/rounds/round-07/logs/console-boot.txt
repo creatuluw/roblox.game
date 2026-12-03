@@ -1,0 +1,94 @@
+LEON TYCOON — CRITIC ROUND 07 — console boot log (fresh playtest, Studio session 41cc76ac-f039-4954-8277-8e6d815206d4)
+Captured by the critic at the start of the round (first get_console_output read; the Studio console rolls, so the tail after boot is in qa-transcript.txt).
+
+[perf] guard ready (1 Hz sample, 30 s report, degrade under 25 fps for 10 s, 3 steps)
+[client] boot
+[boot] DataSystem ok
+DataStoreService: StudioAccessToApisNotAllowed ... (expected: Studio API access disabled; ProfileStore falls back to in-memory)
+[profilestore]: Roblox API services unavailable - data will not be saved
+[CityStore] load failed, starting with an empty city: 502 (Studio access)
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, district look, un-owned muting, carpet-name cap floor, owner-tint harmony, tag-scoped paint: road markings stay #242,232,213 / 217,164,65)
+[boot] CitySystem ok
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest / CampaignStartRequest / UpgradeBuyRequest / SalePop)
+[boot] BusinessSystem ok
+[StaffSystem] ready (StaffRequest / StaffReply)
+[boot] StaffSystem ok
+[SettlementSystem] ready - next settlement (day 2) in 22h 37m (catch-up + SettlementDigest)
+[boot] SettlementSystem ok
+[QA] handler coverage 33/33 commands (0 missing, 0 orphaned)          <-- round-07 adds Camera.spec (32 -> 33)
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 33 commands; invoke "help")
+[QA] client relay ready (QAClientCommand: Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid run through the client's REAL remotes)
+[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report
+[QA] leaderboard evidence - see the client panel footer (row denominator) and the STUDIO PREVIEW banner when OrderedDataStore is unavailable
+[QA] clock offset now = 0s (≈ 00:00 UTC)
+[boot] QACommands ok
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] BuildingsSystem ok
+[boot] WorldGen ok
+[CityLife] 96 citizens, 54 cars, 3 buses (phase closed, 1079 B/tick)
+[CityLife] density avenue 17.8p/2.1c, business-row 9.2p/3.9c, old-town-lane 11.6p/6.3c
+[boot] CityLife ok
+[LightingSystem] rig ready: Atmosphere.Density=0.35, Bloom=0.3/24, stars=3000
+[LightingSystem] rig instances: CityHaze (Atmosphere), CityBloom (BloomEffect), CitySky (Sky)
+[LightingSystem] Lighting.LightingStyle not available in this engine build - skipped
+[LightingSystem] Lighting.PrioritizeLightingQuality not available in this engine build - skipped
+[LightingSystem] Lighting.Technology is not script-writable on this engine build; LightingStyle=Soft + PrioritizeLightingQuality=true select the same shadow-mapped renderer. For the CORE-07 engine probe set Technology=Future on the place (Studio -> Lighting -> Technology) or via rojo $properties.
+[LightingSystem] optional knobs: LightingStyle=unavailable, PrioritizeLightingQuality=false, Technology=Studio place setting only (read/write is RobloxScriptSecurity)
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[boot] LightingSystem ok
+[PlazaSystem] plaza ready - 151 props
+[SettlementSystem] digest for creatuluw77: 0 settlement line(s) over 0 day(s), net 0
+[QA] auction wiring: AuctionStartRequest=MISSING AuctionBidRequest=MISSING AuctionReply=MISSING AuctionSync=MISSING
+DataStoreService: StudioAccessToApisNotAllowed (GetSortedAsync) ...
+[LeaderboardSystem] OrderedDataStore unavailable (502) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW. Writes resume on a live server.
+[LeaderboardSystem] ready (LeaderboardSync, LTY_BusinessCount_v1 / LTY_AvgNet_v1, throttle 6s/key, STUDIO PREVIEW (in-memory boards))
+[LeaderboardSystem] creatuluw77 joined: boards count 12 / avg 12
+[PlazaSystem] leaderboard walls wired (2 walls, LeaderboardSystem live boards)
+[boot] PlazaSystem ok
+[AuctionSystem] ready - 0 active auctions (AuctionStartRequest / AuctionBidRequest / AuctionReply / AuctionSync, R9)
+[boot] AuctionSystem ok
+[boot] LeaderboardSystem ok
+[FTUE] creatuluw77: starter slab B23:S77 reserved (free, ADR-012) 119 studs from the plaza spawn
+[FTUE] creatuluw77: session opened (greet) (step=greet timed=true slab=B23:S77 walk=119 studs)
+[FTUESystem] ready (FtueSync / FtueRequest, starter slab reservation + teal beacon, free starter card + 200 signing bonus, three-lever walkthrough, ledger explainer, flags.tutorialDone)
+[boot] FTUESystem ok
+[CosmeticsSystem] ready - 7 items
+[boot] CosmeticsSystem ok
+[analytics] step Join (1/10) player=creatuluw77 funnel=CoreFunnel
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[boot] AnalyticsSystem ok
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7
+[boot] AudioSystem ok
+[server] LeonTycoon boot complete
+[sync] code state round-07-2026-12-02          <-- round-07 canary
+[Juice] ready (SettlementToast / SalePop / build-up, juice=on)
+ContentId: rbxassetid://203785492 failed due to: Asset type does not match requested type   (x3; asset-scan finds no consumer in the DataModel - stale/unused id, likely a Sky texture)
+[FTUE] sync step=greet reason=greet
+[FTUE] controller ready (step=greet slab=B23:S77 studs=119 cash=500 levers=price,staff,stock)
+[map] header "48 blocks · 44 for sale · 0 yours" (caller's cache - no CitySync yet)
+[auction] sync - 0 live auction(s), 0 leased block(s)
+[LifeView] CityLife consumer draining batches - 153 actors, phase closed, serverVisuals true
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[settings] mix: Master 0.90, Music 0.55, SFX 0.80, UI 0.70
+[perf] world parts=19903 instances=83359 budget=61152
+StreamingTargetRadius capability error (PluginOrOpenCloud) from PerfGuard:556 - engine build limitation, non-fatal
+[hud] layout 1631x1042 phone=false short=false manage=200x64 clock=196x100
+[input] hud touch targets: 3/3 at least 56 px
+[asset-scan] rbxassetid://203785492: no consumer in DataModel (25870 instances checked, 20 content properties)
+[FTUE] creatuluw77: step walk -> step place (server clock beats) -> starter placed via FtueRequest("place","Bakery"): cash 500->700, permits stayed 1 (ADR-012 chain bypass)
+[StaffRequest B23:S77 hire 2] -> StaffReply {ok=true, staff=2} (one-tap hire-2 accepted; round-06 partial-hire bug dead)
+[FTUE] creatuluw77: step levers -> ledger -> "ledger acknowledged - flags.tutorialDone persisted (step=done)"
+[FTUE] tutorial complete - the settlement digest owns the return prompt
+[map] capture-ready - card 660x820 px at (485,53), header "48 blocks · 39 for sale · 5 yours · 5 businesses", detail "B23 · OldTown"
+[input] map touch targets: 57/57 at least 56 px
+[manage] capture-ready - card 560x780 px at (535,73), "Theatre" / "B21:S77 / trades night / streak 0 -", price x1.00 (+0%), staff 3, quality 1, manager false, stock auto true, fits=true (viewport 1631x1042)
+[input] manage touch targets: 13/13 at least 56 px
+[settings] capture-ready - card 520x720 px, fits=true (viewport 1631x1042)
+[input] settings touch targets: 21/21 at least 56 px
+[QA] Camera.spec aerial -> viewport=1631.333x1042 cframe=636, 420, 508 look=-0.5025, -0.7035, -0.5025
+[Roblox][Assistant] The execute_luau changed camera type. Resetting from Enum.CameraType.Scriptable back to Enum.CameraType.Custom   <-- capture-contract breaker
+[LightingSystem] QA clock offset +16275s -> sun 12:00 (day), darkness=0.00
+... QA transcript continues in qa-transcript.txt

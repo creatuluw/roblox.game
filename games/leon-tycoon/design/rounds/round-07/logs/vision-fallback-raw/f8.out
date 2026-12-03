@@ -1,0 +1,2 @@
+modal=no ; coach=no ; bands=yes ; peds=0 ; cars=0
+Evidence: The 3D viewport is restricted to the upper-left with massive black letterboxing across the bottom and right, showing an empty night street corner with zero pedestrians and zero vehicles, alongside standard HUD elements but no open modal or tutorial coach cards.

@@ -1,0 +1,4 @@
+pair1 X=ours(avenue) Y=mt_09
+pair2 X=mt_10 Y=ours(business-row)
+pair3 X=ours(bakery-corner) Y=mt_11
+pair4 X=mt_12 Y=ours(aerial)

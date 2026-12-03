@@ -1,0 +1,2 @@
+modal=no ; coach=no ; bands=no ; peds=6 ; cars=4
+Evidence: HUD controls and business ticker visible without modal cards or tutorial prompts, rendered full-frame showing blocky pedestrians along the sidewalks and low-poly vehicles along the roadway.

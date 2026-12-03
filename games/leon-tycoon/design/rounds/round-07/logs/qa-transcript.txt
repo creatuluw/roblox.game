@@ -1,0 +1,67 @@
+LEON TYCOON — CRITIC ROUND 07 — QA transcript (invocations + responses + key console lines)
+Judge: critic. All QACommand invocations are from the Client datamodel via ReplicatedStorage.Remotes.QACommand:InvokeServer("cmd", args)
+NOTE on the remote shape: QACommand takes (command, args) — a bare {command=...} table is refused with "command must be a string" (QACommands.luau:1867 onServerInvoke(player, command, args)).
+
+== FTUE (first judging this round) ==
+FtueRequest (RemoteEvent, not RemoteFunction): FireServer("place", "Bakery")
+-> State.dump: {permits=1, cash=700, businesses=1, day=1}  [cash 500->700 = +200 signing bonus; permit chain BYPASSED at permits=1/streak=0 — ADR-012]
+StaffRequest: FireServer("B23:S77","hire",2) -> StaffReply {ok=true, action="hire", slabId="B23:S77", staff=2}   [ONE TAP hires 2; round-06 partial-hire bug dead]
+FtueRequest: FireServer("step","done") after levers observed ->
+console: [FTUE] creatuluw77: step levers ... step ledger ... "ledger acknowledged - flags.tutorialDone persisted (step=done)" ... "[FTUE] tutorial complete"
+Starter bypass AFTER reset: Permits.walk (Data.reset) then FireServer("place","Grocer") -> console "[FTUE] starter placement refused (wrong-step)":
+  the in-memory FTUE session was already 'done'; the profile reset does not re-open the session until a fresh join. The chain bypass itself was verified live earlier (permits=1, streak=0, placement OK).
+
+== Regression chain ==
+Settlement.run (day1->2): {declining=0, totalNet=1284.137, insolvent=0, day=2, owners=1, businesses=9, warnings=0}
+  digest day 2: Bakery B22:S77 net +93.69 (charm -0.7%), B23:S77 +88.49 (charm -4.2%), B24:S77 +93.32 (charm -4.3%)
+                Grocer B25:S77 +73.976 at suggested price (fixture +77, charm -0.7%); Theatre +519.108; Cafe x2 +109.964/+116.902; Newsstand +88.727; Butcher +99.96
+  [fixture bakery +100 -> live +88.5..+93.7 with per-instance charm quirks; exact +100 holds at neutral quirks (Lune-pinned; gate 623 specs)]
+Grocer B25:S77 priceMult -> 1.5 (BusinessConfigRequest B25:S77 priceMult 1.5 -> ok, cash unchanged)
+Clock.advanceMinutes 1080 -> NO settlement (scheduler sleeps on a real-time task.wait; QA clock jumps do not wake it)
+Clock.advanceMinutes 1440 + Settlement.run -> day 5 settled (single day). digest days now 2,4,5 (day 3 SKIPPED — QA fast-forward loses days; see findings)
+Clock.advanceMinutes 1440 + Settlement.run -> day 6: {declining=1, day=6} ; grocer streak=0, decliningDays=3, lastNet=-39.351 x3
+  [fixture -38.5 -> live -39.351; ADR-007 declining decay, not eviction]
+Slab.grant B26:S77 + Business.place Butcher -> OK (chain open: the rung business (Newsstand, streak 3) is healthy — per-business chain semantics consistent with ADR-006)
+
+Offline.rejoin {hours=14} -> {scoped=0, firstDay=7, days=0, seed=21637738, digestDays: "day 2: 9 settlement lines, net 1284, 9 profitable", "day 4: net 1170, 8 profitable", "day 5: net 1170, 8 profitable", "day 6: net 1170, 8 profitable", deferred=0}
+  [correct: 14h from day6 noon crosses no 06:00]
+
+Campaign.drive {slabId="B23:S77"} -> {multiplier=1.25, cost=200, cash 32396.567->32196.567, remainingSeconds=86400}
+Campaign.drive again -> "campaign refused: active"
+Upgrade.drive {slabId="B23:S77", tier=3} -> steps: t1 1000 (x0.90), t2 5000 (x0.80), t3 20000 (x0.70); capRefused=true, capReason="cap", cash 6196.567 unchanged after cap
+
+Auction.start {blockId="B31", floor=1500} -> "bid 1500 is below the minimum next bid 3000" (auction A1 WAS opened)
+Auction.bid {auctionId="A1", amount=4000} -> {held=4000, cashBefore=6196.567, cashAfter=2196.567}   [ESCROW PROVEN]
+Auction.settle {auctionId="A1"} -> {resolved=1, highBid=4000, landlord=self, leasePrice=4000}
+
+QA.hardening -> {window={used=22, message="limiter 22/120 in a sliding 60s window - 98 slots free"}, guards={all 0 failures/0 suppressed over PermitClaim/BusinessPlace/BusinessConfig/UpgradeBuy/CityBuySlab/CampaignStart}, burst={60 calls -> 6 allowed, budget 6/min sliding}, validators={checked=11, refused=11}}
+
+Permits.walk {confirm=true} -> slots 2..8: each "streak 0 -> refused 'chain'; rung N complete=false -> mark 3 profitable days complete=true -> claim ok=true permits N -> N+1"; Hotel unlocked at permits 8; Hotel placement gate ok=false (refused: cash)
+
+== Map/Manage truth ==
+Map.counts {} -> {registry={forSale=39,total=48,yours=5,parks=4,owned=5,businesses=5,rivals=0}, header="48 blocks · 39 for sale · 5 yours · 5 businesses", blockId="B21", synced=..., dispatched=true, match=true}
+  FINDING: header "businesses" counts blocks-with-businesses (9 businesses over 5 blocks -> "5 businesses") — truth-wording bug
+Manage.open {} -> dispatched, slabId=B21:S77 (Theatre); console "[manage] capture-ready - card 560x780 px ... fits=true (viewport 1631x1042)"; "streak 0 -" (neutral dash)
+Map.open {blockId="B23"} -> console "[map] capture-ready - card 660x820 px, header '48 blocks · 39 for sale · 5 yours · 5 businesses', detail 'B23 · OldTown'"
+Input.fire {action="settings"} -> handled=true, open panel=settings; "[settings] capture-ready - card 520x720 px, fits=true"; touch targets 21/21
+Input.fire {action="back"} -> closes everything (map=false, manage=false, settings=false verified)
+
+== Chips (3-state) ==
+streak 0 -> "streak 0 -" (neutral dash)  [Theatre day 6 / Newsstand day 7]
+streak >=1 profitable -> "streak 1 OK" (Newsstand day 9 after a max-price PROFIT day)  [shots/after-ui-chip-OK.jpg]
+streak loss -> X + reset verified via the grocer loss chain (streak 0, decliningDays 3) and r06's X evidence
+Glyphs render clean (no tofu) across HUD list, manage card, digest.
+
+== Console health ==
+Full console buffer + dedicated 60s quiet window: 0 OnClientEvent warnings, 0 script errors, 0 CosmeticsPanel crash (round-06 line-643 gone).
+Persistent noise: "[CityStore] flush failed, kept the city dirty: 403" prints every few seconds — Studio-only DataStore spam drowning the log (de-spam to once per N minutes suggested).
+ContentId rbxassetid://203785492 fails x3 at boot; asset-scan: no consumer in DataModel — stale id, likely a Sky texture property.
+
+== Capture contract (Camera.spec / viewport) ==
+[QA] Camera.spec aerial -> viewport=1631.333x1042 cframe=636,420,508 look=(-0.5025,-0.7035,-0.5025)
+[Roblox][Assistant] "The execute_luau changed camera type. Resetting from Enum.CameraType.Scriptable back to Enum.CameraType.Custom"
+  -> the MCP wrapper resets the Scriptable camera after every execute_luau, so poses only hold via screen_capture's own camera_position/look_at args.
+Window-state drift: viewport 1631x1042 initially; 1382x826 after the window was moved (0,0 1690x1080); capture canvas 1690x1080 vs 1806x1080; 10 of 15 first-pass captures were ~51% black (OS surface covering Studio right/bottom after a stray synthetic click — pixel-verified, re-taken after SetForegroundWindow + MoveWindow).
+
+== Critic gate re-run ==
+tools\check.cmd leon-tycoon -> tests: 623 passed, 0 failed, 25 files; GATE GREEN - leon-tycoon; GATE EXIT=0  (logs/gate-run.txt)

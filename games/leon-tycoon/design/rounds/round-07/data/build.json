@@ -1,0 +1,37 @@
+{
+  "judged": {
+    "label": "tag round-07",
+    "commit": "057502d",
+    "committedAt": "2026-12-03 08:12",
+    "subject": "leon-tycoon round-07: Camera.spec QA command (deterministic capture poses aerial/street/plaza/golden/night, viewport+cframe print, cameraPose arg kind), manage/settings capture-ready fits assertions — GATE GREEN 623 specs / 25 files",
+    "gate": { "passed": 623, "failed": 0, "files": 25, "source": "logs/gate-run.txt (critic re-run, GATE GREEN, EXIT=0)" }
+  },
+  "headAtAudit": {
+    "commit": "cf7ff0f",
+    "committedAt": "2026-12-03 09:57",
+    "subject": "leon-tycoon round-07: spec coverage for capture fits + Camera.spec QA hook — Theme.cardFits pure rule shared by manage/settings capture aids, fits=true/false pinned headlessly, Camera.spec pose contract + handler coverage tests — GATE GREEN 627 specs / 25 files",
+    "gate": { "passed": 627, "failed": 0, "files": 25, "source": "logs/gate-run-head.txt (run #34 verification pass, clean worktree re-run, GATE GREEN, EXIT=0)" },
+    "landedAfterCaptures": true,
+    "captureWindow": "2026-12-03 09:08–09:32",
+    "deltaVsJudged": {
+      "classification": "spec-coverage / capture-aids only — no gameplay surface changed, verdicts unaffected",
+      "files": [
+        "games/leon-tycoon/src/client/ui/Theme.luau (+21: cardFits pure rule)",
+        "games/leon-tycoon/src/client/ui/ManagePanel.luau (+6/-3)",
+        "games/leon-tycoon/src/client/ui/SettingsPanel.luau (+5/-1)",
+        "games/leon-tycoon/tests/mobile_layout.spec.luau (+84)",
+        "games/leon-tycoon/tests/qa_commands.spec.luau (+96/-3)"
+      ]
+    }
+  },
+  "workingTree": {
+    "status": "UNCOMMITTED post-judgment WIP — explicitly NOT part of the judged build",
+    "files": [
+      "games/leon-tycoon/src/shared/BuildingKit.luau (+208)",
+      "games/leon-tycoon/src/shared/WorldGenPlan.luau (+198)",
+      "games/leon-tycoon/design/features.json (1 line changed)"
+    ],
+    "note": "First gate re-run over the working tree went RED at selene (unused_variable STREET_POSE_ARCHETYPES, WorldGenPlan.luau:1073 — WIP artifact); clean-worktree re-run at HEAD is GREEN 627/0/25."
+  },
+  "recordedBy": "run #34 investigate node, 2026-12-03"
+}

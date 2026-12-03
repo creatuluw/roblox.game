@@ -1,0 +1,38 @@
+{
+  "captured": "2026-12-03, Studio playtest session 41cc76ac-f039-4954-8277-8e6d815206d4, canary round-07-2026-12-02",
+  "boot": {
+    "handlerCoverage": "33/33 commands (0 missing, 0 orphaned)",
+    "cityLife": "96 citizens, 54 cars, 3 buses (phase closed); density avenue 17.8p/2.1c, business-row 9.2p/3.9c, old-town-lane 11.6p/6.3c",
+    "ftue": "starter slab B23:S77 reserved (free, ADR-012) 119 studs from plaza spawn; session opened (greet)",
+    "leaderboards": "OrderedDataStore unavailable (Studio) - in-memory boards + STUDIO PREVIEW",
+    "perf": "fps=60 mem~3.1GB level=0; world parts=19903 instances=83359 budget=61152",
+    "cosmeticsPanelCrash": "none (round-06 line-643 crash absent; panel boots and renders 7 items)"
+  },
+  "stateTimeline": [
+    { "stage": "fresh join", "cash": 500, "permits": 1, "businesses": 0, "day": 1 },
+    { "stage": "FTUE starter placed via real FtueRequest path (bakery, FREE)", "cash": 700, "permits": 1, "businesses": 1, "note": "cash 500->700 = +200 signing bonus; bypassed permit chain at permits=1/streak=0 (ADR-012)" },
+    { "stage": "FTUE staff lever via real StaffRequest path", "note": "StaffRequest(\"B23:S77\",\"hire\",2) accepted in ONE tap -> staff=2 (round-06 partial-hire bug dead)" },
+    { "stage": "FTUE ledger ack", "note": "flags.tutorialDone persisted; steps greet->walk->place->levers->ledger->done all through real paths" },
+    { "stage": "city built for judging (10 businesses on B21-B26)", "cash": 26400, "permits": 10, "businesses": 10, "day": 6 },
+    { "stage": "after day-2 settlement (suggested price)", "cash": 30084.137, "grocerNet": 73.976, "bakeryNets": { "B22:S77": 93.69, "B23:S77": 88.49, "B24:S77": 93.32 }, "note": "fixture bakery +100 -> live +88.5..+93.7 with disclosed charm quirks (-0.7%..-4.2%); fixture grocer +77 -> live +73.976 (charm -0.7%)" },
+    { "stage": "grocer B25:S77 at priceMult 1.5 (max) x3 settlements", "grocer": { "net": -39.351, "repeats": 3, "streak": 0, "decliningDays": 3, "declining": true }, "note": "fixture -38.5 -> live -39.351; ADR-007 declining decay (not eviction); run result declining=1" },
+    { "stage": "Offline.rejoin {hours=14}", "scoped": 0, "firstDay": 7, "digestDays": ["day 2: 9 lines net 1284", "day 4: 9 lines net 1170", "day 5: 9 lines net 1170", "day 6: 9 lines net 1170"], "seed": 21637738, "note": "day 3 skipped in the digest (2,4,5,6) - Clock.advanceMinutes jumps do not trigger settlement catch-up; days between jumps are lost in QA fast-forward" },
+    { "stage": "Campaign.drive on B23:S77", "multiplier": 1.25, "cost": 200, "secondDrive": "campaign refused: active" },
+    { "stage": "Upgrade.drive on B23:S77 tier=3", "bought": 3, "costs": [1000, 5000, 20000], "discount": 0.7, "capRefused": true, "capReason": "cap", "cashUnchangedAfterCap": true },
+    { "stage": "Auction A1 on B31", "floorRefusal": "bid 1500 is below the minimum next bid 3000", "bid": 4000, "escrow": { "cashBefore": 6196.567, "cashAfter": 2196.567, "held": 4000 }, "settle": { "resolved": 1, "landlord": "self", "leasePrice": 4000 } },
+    { "stage": "QA.hardening", "validators": { "checked": 11, "refused": 11 }, "burst": { "calls": 60, "allowed": 6, "window": "sliding 60s" }, "limiter": "22/120 sliding", "guards": "all 0 failures / 0 suppressed" },
+    { "stage": "Permits.walk (destructive, ran last)", "chain": "slot 2..8 each: streak 0 -> refused 'chain' -> mark 3 profitable days -> claim ok", "hotel": "unlocked at permits 8; placement gate ok=false (refused: cash)" },
+    { "stage": "starter bypass after reset", "note": "starter placement refused (wrong-step) because the in-memory FTUE session was already 'done' - profile reset does not re-open the session until a fresh join; the chain bypass itself was verified live earlier at permits=1/streak=0" },
+    { "stage": "chip three-state", "note": "streak 0 renders NEUTRAL dash ('streak 0 -'); one profitable day renders OK glyph ('streak 1 OK' via max-price Newsstand day 9); X-after-loss verified in round-06 loss chain (streak reset); glyphs render clean, no tofu" },
+    { "stage": "final (rebuilt 10 businesses)", "cash": 26400, "permits": 10, "businesses": 10, "day": 9 }
+  ],
+  "mapCounts": { "header": "48 blocks · 39 for sale · 5 yours · 5 businesses", "registry": { "forSale": 39, "total": 48, "yours": 5, "parks": 4, "owned": 5, "businesses": 5, "rivals": 0 }, "match": true, "note": "header 'businesses' counts BLOCKS-with-businesses, not businesses: 9 businesses over 5 blocks rendered as '5 businesses' (truth-wording finding)" },
+  "motionProof": { "peds": "110/110 moved >0.5 studs in 5s (max 11.0)", "cars": "54/54 moved (max 64.0 studs in 5s)", "buses": 3 },
+  "console": { "onClientEventWarnings": 0, "scriptErrors": 0, "sixtySecondQuietWindow": "clean", "cosmeticsCrash": "absent" },
+  "captureContractObservations": {
+    "claimedViewport": "1690x1080 (aspect 1.565)",
+    "actualViewportDuringSession": ["1631x1042 (initial window state)", "1382x826 (after window move)"],
+    "actualCaptureCanvas": ["1690x1080", "1806x1080"],
+    "issue": "screen_capture pads/letterboxes depending on OS window position/size; a stray OS click let another surface cover Studio right/bottom (10 of 15 first-pass captures were ~51% black pixels - pixel-verified, re-taken after SetForegroundWindow+MoveWindow). Scriptable camera set by Camera.spec is reset to Custom by the MCP execute_luau wrapper after every call, so poses only hold via screen_capture's own camera args. The 'deterministic capture contract' is not deterministic across window states."
+  }
+}

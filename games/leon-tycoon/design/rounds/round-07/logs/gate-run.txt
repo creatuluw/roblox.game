@@ -1,0 +1,22 @@
+[1/6] selene lint - lib + leon-tycoon...
+Results:
+0 errors
+0 warnings
+0 parse errors
+[2/6] stylua --check...
+[3/6] rojo sourcemap...
+Created sourcemap at build\leon-tycoon\sourcemap.json
+[4/6] luau-lsp analyze - strict types, Roblox defs...
+[INFO] Loading definitions file: @roblox - tools\defs\globalTypes.d.luau
+[WARN] client does not allow didChangeWatchedFiles registration - automatic updating on sourcemap changes disabled
+[INFO] Loading Luau configuration from e:\roblox.game\.luaurc
+[5/6] rojo build...
+Building project 'leon-tycoon'
+Built project to dev.rbxlx
+[6/6] lune run tests - headless specs for leon-tycoon...
+[WARN]
+[Net] FuzzProbe handler failed: [string "E:\roblox.game\/games/leon-tycoon/tests/exploit_hardening.spec.luau"]:143: bad payload: forged
+tests: 623 passed, 0 failed, 25 files
+
+GATE GREEN - leon-tycoon
+GATE EXIT=0
