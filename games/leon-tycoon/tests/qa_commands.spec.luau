@@ -568,7 +568,7 @@ return function(t, m)
 		local names = QACommandSet.names()
 		-- 26 through round-05 + the six round-06 commands (Map.counts, Map.open, Manage.open,
 		-- Offline.rejoin, Campaign.drive, Upgrade.drive).
-		assert(#names == 32, `the surface advertises {#names} commands, expected 32`)
+		assert(#names == 33, `the surface advertises {#names} commands, expected 33`)
 
 		-- The engine shell registers one handler per canonical name, so a full registry covers all.
 		local full = QACommandSet.handlerCoverage(names)

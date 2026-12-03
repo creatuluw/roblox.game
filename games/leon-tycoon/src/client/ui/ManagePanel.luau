@@ -1067,6 +1067,9 @@ function ManagePanel.build(deps: Deps): PanelApi
 			end
 			local size = card.AbsoluteSize
 			local position = card.AbsolutePosition
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize
+			local fits = vp ~= nil and size.X <= vp.X and size.Y <= vp.Y
 			local factor = string.format("%+.0f%%", (record.priceMult - 1) * 100)
 			print(
 				`[manage] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px at `
@@ -1074,7 +1077,10 @@ function ManagePanel.build(deps: Deps): PanelApi
 					.. `"{titleLabel.Text}" / "{subtitleLabel.Text}", `
 					.. `price x{string.format("%.2f", record.priceMult)} ({factor}), `
 					.. `staff {record.staff}, quality {record.quality}, `
-					.. `manager {tostring(record.manager)}, stock auto {tostring(record.stockAuto)}`
+					.. `manager {tostring(record.manager)}, stock auto {tostring(record.stockAuto)}, `
+					.. `fits={tostring(fits)} (viewport {vp and math.floor(vp.X) or 0}x{vp and math.floor(
+						vp.Y
+					) or 0})`
 			)
 		end)
 	end

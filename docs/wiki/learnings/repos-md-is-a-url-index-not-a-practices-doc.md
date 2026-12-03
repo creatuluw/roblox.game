@@ -3,6 +3,7 @@ type: Learning
 title: repos.md is a URL index, not a practices doc
 description: `docs/repos/repos.md` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
 tags: [roblox, rojo, repos.md]
+resource: docs/repos/repos.md
 timestamp: "2026-12-01T17:34:05.344Z"
 ---
 

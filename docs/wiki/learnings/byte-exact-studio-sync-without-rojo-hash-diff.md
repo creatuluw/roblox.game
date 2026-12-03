@@ -10,7 +10,7 @@ timestamp: "2026-12-03T04:57:45.283Z"
 
 # Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 
-**When:** the Rojo plugin shows connected but the Edit DataModel is frozen at an old checkpoint (see [[rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale]]) and the code on disk must get into Studio now. Do NOT transcribe file contents through the model — LeonTycoon's `src/` alone is 1.7 MB across 56 scripts; at that size transcription is infeasible and error-prone.
+**When:** the Rojo plugin shows connected but the Edit DataModel is frozen at an old checkpoint (see [[rojo-stale-sync-plugin-reconnect-persists-stale]]) and the code on disk must get into Studio now. Do NOT transcribe file contents through the model — LeonTycoon's `src/` alone is 1.7 MB across 56 scripts; at that size transcription is infeasible and error-prone.
 
 ## Procedure that worked (2026-12-03, Studio MCP session 07fe8f5d…, Edit datamodel)
 

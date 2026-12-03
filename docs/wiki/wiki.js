@@ -394,7 +394,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 99 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-02T08:07:23.631Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 111 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T05:01:02.528Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -421,6 +421,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Bootstrap gates A–E for Roblox toolchain](pages/concepts/bootstrap-gates-a-e-for-roblox-toolchain.md) — Human-in-the-loop checkpoints required before the Roblox pipeline is fully wired: (A) Studio sign-in, (B) enable Studio as MCP server via Assistant → ⋯ → Manage
 - [Persistent async-friendly economy](pages/concepts/persistent-async-friendly-economy.md) — Real-time 1:1 quietly settles that this is a persistent, async game: retention pacing is native and no artificial speed-up monetization is needed. Businesses ru
 - [ADR-013: Cosmetics-only monetization](pages/entities/adr-013-cosmetics-only-monetization.md) — Decision: monetization limited to cosmetics (building skins, decorations, name plates). Nothing paid ever touches the ledger/economy. Convenience tier explicitl
+- [Critic A/B evaluation loop](pages/entities/critic-a-b-evaluation-loop.md) — A recurring critic loop that re-shoots poses, runs blind A/B against four street refs plus an aerial ref, records traffic-motion video, verifies live behaviors
 - [LeonTycoon spec revision 1](pages/entities/leontycoon-spec-revision-1.md) — Three committed design files in \`games/leon-tycoon/design/\`: GAME_SPEC.md (identity, 16 rules, 13 systems, economy curves), features.json (49 features, M0–M4), DECISIONS.md (ADR→spec mapping + overrides). Build under way: M1 core loop playable and playtest-verified.
 - [Page Templates](pages/TEMPLATES.md) — Reference templates for Concept, Entity, and Artifact pages. Follow these when using wiki_note_page.
 
@@ -448,6 +449,8 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Agent must drive a real playtest before claiming done](rules/agent-must-drive-a-real-playtest-before.md) — For game build turns, a first version is not "done" until the agent has personally started a playtest (Studio MCP \`start_play\`), verified boot logs, walked gene
 - [Delegate pure-logic modules to parallel workers, write economy-critical failures inline](rules/delegate-pure-logic-modules-to-parallel.md) — Parallel workers landed BusinessLogic (24 tests) and SettlementLogic (20 tests) green, but the MarketLogic worker died silently mid-run (files never materialize
 - [Gates must fail loudly on zero tests](rules/gates-must-fail-loudly-on-zero-tests.md) — A silent 0-tests-passed gate run is worse than a red gate — it proves nothing. Evidence: the spec runner initially reported green with 0 tests because of the \`l
+- [No game-tree edits while a rojo live-sync playtest is running](rules/no-game-tree-edits-while-rojo-sync-playtest.md) — rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. round-03) is in prog
+- [Parallel streams only on disjoint file sets, capped at 2](rules/parallel-streams-on-disjoint-file-sets-capped-2.md) — M2 builders and round-4 visual fixes can fire simultaneously post-verdict because their file sets are disjoint; parallelism is capped at 2 streams. Evidence: M2
 - [Per-round evidence bundles in design/rounds/](rules/per-round-evidence-bundles-in-design-rounds.md) — Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + Studio console) into
 - [Repo game-build workflow: scaffold → game-spec → build-game](rules/repo-game-build-workflow-scaffold-game-spec.md) — When starting a new game in this repo: scaffold via \`tools/new-game.ps1 <name>\`, then run the \`game-spec\` skill to convert CONTEXT.md + ADRs into \`design/GAME_S
 - [Separate API keys for test vs publish](rules/separate-api-keys-for-test-vs-publish.md) — When wiring Roblox Open Cloud for CI/testing, use one key with luau-execution-sessions + assets scopes, and create a **separate** publish-only key (\`universe-pl
@@ -459,11 +462,14 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [ADR-005: net profit gate at 6am settlement](learnings/adr-005-net-profit-gate-at-6am-settlement.md) — ADR-005 locked: business expansion is gated by **net profit** under full-cost accounting, evaluated at the daily 6am settlement. The per-business settlement led
 - [ADR-010: operational middle delegation scope locked](learnings/adr-010-operational-middle-delegation-scope-locked.md) — Decision B locked: delegation scope covers pricing, stock, staff/shifts, quality lever, and tiered delegation with a manager efficiency penalty. Recorded as ADR
 - [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models with night windows (resolved)
+- [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and r
+- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 - [Deep Red post-mortem lessons](learnings/deep-red-post-mortem-lessons.md) — From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted fa
 - [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](learnings/delegate-fan-out-failure-modes-429-stream-caps.md) — Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery:
 - [Delegation must stay strictly worse than active play](learnings/delegation-worse-than-active-play.md) — Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a sing
 - [Distance decay must attenuate reachable demand, not just relative capture weights](learnings/distance-decay-must-attenuate-reachable.md) — First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct mode
+- [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-pluginsecurity-blocks-script-writes.md) — The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
 - [Experience must be published before Open Cloud restriction lists it](learnings/experience-publish-before-open-cloud-limit.md) — When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in
 - [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing and the horizon ring — not new server systems
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-roblox-tooling.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
@@ -473,6 +479,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
 - [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom
 - [Lune require + luau.load gotchas](learnings/lune-require-luau-load-gotchas.md) — In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property,
+- [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance criteria sourced from f
 - [Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio](learnings/market-capture-needs-reach-normalized.md) — Two verified findings while building LeonTycoon's economy engine:
 - [New requirements: marketing and cost-optimization features](learnings/marketing-cost-optimization-levers.md) — Marketing is framed as a demand-side lever: a bounded temporary boost to store-choice score in the pooled demand model, with real cost that can overdraw profit.
 - [Min-2-business floor for profit-average leaderboard](learnings/min-2-business-floor-for-profit-average.md) — The profit-per-business board divides trailing 7-settlement net by business count; a minimum of 2 businesses qualifies a player, preventing a single lucky first
@@ -492,8 +499,10 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Roblox Open Cloud upload workflow: Saved vs published versions](learnings/roblox-open-cloud-upload-workflow-saved.md) — Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's late
 - [Rojo 7.7.1 doesn't support $optional](learnings/rojo-7-7-1-doesn-t-support-optional.md) — The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before buil
 - [Rojo mapping must include src/shared; worker modules need it mounted](learnings/rojo-mapping-must-include-src-shared.md) — Initial Rojo config did not map the game's \`src/shared\` into the build — worker A flagged it. Always verify Rojo mappings cover all source dirs workers write to
+- [Rojo plugin 'Edit tree is stale' disconnect](learnings/rojo-plugin-edit-tree-is-stale-disconnect.md) — During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-use tools or live reco
 - [Rojo plugin install fails before Studio first run](learnings/rojo-plugin-install-fails-before-studio-first-run.md) — \`rojo plugin install\` needs Studio's Plugins directory, and the write failed until Studio had completed its first launch (sign-in). Rule of thumb: launch Studio
 - [Rojo plugin needs one manual connect click per Studio session](learnings/rojo-plugin-needs-one-manual-connect.md) — On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port, press Connect). Af
+- [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpoint — round-03 commi
 - [Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua](learnings/rojo-studio-sync-pitfalls-case.md) — Three sync gotchas hit during bootstrap fixes: (1) folder names on disk (\`systems\`) may differ in case from what code expects (\`Systems\`) — match disk; (2) a pl
 - [rokit add has no non-interactive trust prompt](learnings/rokit-add-has-no-non-interactive-trust-prompt.md) — \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md)
 - [Rokit trust prompts cannot be automated](learnings/rokit-trust-prompts-cannot-be-automated.md) — \`rokit add\` requires an interactive \`y\` trust answer that cannot be piped or scripted reliably; user must run it in a real terminal (e.g. \`cd E:\\roblox.game; ro
@@ -501,6 +510,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [slime-tycoon-forge repo is malware bait, not a Roblox engine](learnings/slime-tycoon-forge-malware-bait.md) — While vetting the reference repos in docs/repos/repos.md (cloned 2026-12-01), \`pogogt12/slime-tycoon-forge\` was confirmed to be fake/malicious, not a Roblox sou
 - [Spec artifact doesn't exist yet; ADRs + CONTEXT.md are source of truth](learnings/spec-artifact-doesn-t-exist-yet-adrs.md) — The game spec (\`design/GAME_SPEC.md\` + \`design/features.json\`) has not been generated. Until scaffolding happens, \`CONTEXT.md\` (glossary + decision index) and t
 - [Specs are linted not type-checked; selene fails on module-name type annotations](learnings/specs-are-linted-not-type-checked.md) — Headless spec files in this repo are only linted (selene + stylua), not type-checked. Type annotations referencing the module under test by name broke selene —
+- [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it before committing wh
 - [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. Restoring the window
 - [Studio edit lock blocks place uploads with 'Server is busy'](learnings/studio-edit-lock-blocks-place-uploads.md) — While Roblox Studio has the LeonTycoon place open in an editing session, Roblox's server holds an edit lock on it, so scripted version uploads (e.g. via Open Cl
 - [Studio MCP pipeline verified end-to-end on LeonTycoon](learnings/studio-mcp-pipeline-verified-end-to-end.md) — The full pipeline (disk build → gate → Rojo-style upload → cloud → Studio session) is proven working: placeId 130801253090344, universe matches game.json, \`pers
@@ -510,6 +520,8 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp 
 - [Studio screenshot black-viewport gotcha](learnings/studio-screenshot-black-viewport-gotcha.md) — Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D world: Studio's vie
 - [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](learnings/studio-ships-studiomcp-exe-not-mcp-bat.md) — Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritt
+- [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly (with a console prin
+- [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-sla
 - [wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install](learnings/wally-ignores-server-and-dev-sections.md) — Symptom
 - [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with buildings, roads show
 
@@ -582,7 +594,7 @@ timestamp: "2026-12-02T10:19:28.050Z"
 
 Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and refuses park blocks (e.g. parks couldn't be claimed by businesses).
 `,
-  "learnings/byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-.md": `---
+  "learnings/byte-exact-studio-sync-without-rojo-hash-diff.md": `---
 type: Learning
 title: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes"
 description: Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
@@ -594,7 +606,7 @@ timestamp: "2026-12-03T04:57:45.283Z"
 
 # Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 
-**When:** the Rojo plugin shows connected but the Edit DataModel is frozen at an old checkpoint (see [[rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale]]) and the code on disk must get into Studio now. Do NOT transcribe file contents through the model — LeonTycoon's \`src/\` alone is 1.7 MB across 56 scripts; at that size transcription is infeasible and error-prone.
+**When:** the Rojo plugin shows connected but the Edit DataModel is frozen at an old checkpoint (see [[rojo-stale-sync-plugin-reconnect-persists-stale]]) and the code on disk must get into Studio now. Do NOT transcribe file contents through the model — LeonTycoon's \`src/\` alone is 1.7 MB across 56 scripts; at that size transcription is infeasible and error-prone.
 
 ## Procedure that worked (2026-12-03, Studio MCP session 07fe8f5d…, Edit datamodel)
 
@@ -614,6 +626,27 @@ timestamp: "2026-12-03T04:57:45.283Z"
 ## Result
 
 21 sources updated + 12 created (+ 3 Folders \`Client.ftue/juice/perf\`), 56/56 hash-identical afterwards; markers \`round-07-2026-12-02\`/\`FTUESystem\` in \`Server\`, \`GOLDEN_TINT_STRENGTH = 0\` in \`LightingSystem\` confirmed. Studio stayed in Edit mode.
+`,
+  "learnings/connect-server-sync-listener-after-handler-exists.md": `---
+type: Learning
+title: Connect server-sync listener after the handler exists
+description: Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the module finishes loading
+tags: [leon-tycoon, client-ui, remotes, cosmetics]
+resource: games/leon-tycoon/src/client/ui/CosmeticsPanel.luau
+timestamp: "2026-12-03T07:06:09.510Z"
+---
+
+# Connect server-sync listener after the handler exists
+
+# Connect server-sync listener after the handler exists
+
+Round-07 bug in \`CosmeticsPanel.build()\`: the \`syncRemote.OnClientEvent\` connection was made mid-build, before \`api.apply\` was assigned. The server fires its **first cosmetics sync during boot — before the client module finishes loading** — so the early connection ran against a half-built panel and crashed on load.
+
+Fix: move the \`OnClientEvent:Connect(...)\` to the end of \`build()\`, immediately before \`paintAll()\` and after \`api.frame\`/\`api.apply\` exist. The comment in source marks the ordering as load-bearing.
+
+Rule of thumb for every client UI module that consumes a server sync push: connect the listener **last**, after every function/state it invokes exists — never assume the server waits for the module.
+
+Resource: games/leon-tycoon/src/client/ui/CosmeticsPanel.luau
 `,
   "learnings/day-night-cycle-rules-out-lighting-bakes.md": `---
 type: Learning
@@ -687,7 +720,7 @@ timestamp: "2026-12-01T20:03:22.634Z"
 
 First MarketLogic draft applied distance decay only as a relative weight among competing shops, so a lone far shop still captured ~960/1000 demand. Correct model: distance attenuates the pool of demand a shop can actually serve (reach-normalized capture), with competition sharing applied separately. Tests caught this — pure-logic specs with hand-computed fixtures are doing their job.
 `,
-  "learnings/execute-luau-has-pluginsecurity-direct-script-source-writes-.md": `---
+  "learnings/execute-luau-pluginsecurity-blocks-script-writes.md": `---
 type: Learning
 title: "execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget"
 description: The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
@@ -699,7 +732,7 @@ timestamp: "2026-12-02T15:07:15.972Z"
 
 The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entirely. Plugin-context HttpService is gated by an Assistant MCP-layer localhost allowlist (not Roblox's), so a HTTP-carrier bulk sync needs that allowlist flag. Also: \`PrintWindow\` captures Studio's surface even when occluded — use it instead of screen-region captures when the user is actively using the machine.
 
-This is the primitive behind the proven full-sync procedure ([[byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-]]): hash-diff the place against disk, then codemode bash → execute_luau Source writes for exactly the differing scripts — 56/56 byte-identical on 2026-12-03.
+This is the primitive behind the proven full-sync procedure ([[byte-exact-studio-sync-without-rojo-hash-diff]]): hash-diff the place against disk, then codemode bash → execute_luau Source writes for exactly the differing scripts — 56/56 byte-identical on 2026-12-03.
 `,
   "learnings/experience-publish-before-open-cloud-limit.md": `---
 type: Learning
@@ -826,12 +859,13 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [Business.place ignored blockId entirely](./business-place-ignored-blockid-entirely.md) - Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and r
 - [supervise() rate limiter starved night restage](./supervise-rate-limiter-starved-night-restage.md) - The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly (with a console prin
 - [Stray Windows-reserved nul file blocks git](./stray-windows-reserved-nul-file-blocks-git.md) - A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it before committing wh
-- [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](./m2-wave-order-fixed-permits-auctions-offline-campaigns-leade.md) - Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance criteria sourced from f
+- [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](./m2-wave-order-fixed-permits-auctions-offline.md) - Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance criteria sourced from f
 - [Rojo plugin 'Edit tree is stale' disconnect](./rojo-plugin-edit-tree-is-stale-disconnect.md) - During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-use tools or live reco
-- [Rojo stale-sync failure mode: plugin reconnect persists stale place](./rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale.md) - When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpoint — round-03 commi
-- [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](./two-rojo-exe-serve-pids-can-be-one-logical-server-rokit-shim.md) - Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-sla
-- [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](./execute-luau-has-pluginsecurity-direct-script-source-writes-.md) - The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
-- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](./byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-.md) - Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
+- [Rojo stale-sync failure mode: plugin reconnect persists stale place](./rojo-stale-sync-plugin-reconnect-persists-stale.md) - When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpoint — round-03 commi
+- [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](./two-rojo-serve-pids-can-be-one-logical-server.md) - Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-sla
+- [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](./execute-luau-pluginsecurity-blocks-script-writes.md) - The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
+- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](./byte-exact-studio-sync-without-rojo-hash-diff.md) - Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
+- [Connect server-sync listener after the handler exists](./connect-server-sync-listener-after-handler-exists.md) - Connect server-sync listener after the handler exists
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
@@ -957,7 +991,7 @@ timestamp: "2026-12-01T17:43:40.493Z"
 
 In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property, not a function. Dynamic require resolves relative to the runner file, not CWD. \`luau.load\` on a module returns a wrapper — calling it evaluates the module and returns its value; you must call \`chunk()\` then invoke the result. Pre-resolving modules into a map injected into the chunk avoids require entirely.
 `,
-  "learnings/m2-wave-order-fixed-permits-auctions-offline-campaigns-leade.md": `---
+  "learnings/m2-wave-order-fixed-permits-auctions-offline.md": `---
 type: Learning
 title: "M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening"
 description: Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance criteria sourced from f
@@ -1140,6 +1174,7 @@ type: Learning
 title: ProfileStore yields forever in Studio without API access
 description: "When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCancel\` callback is NO"
 tags: [profilestore, studio, datastores, bootstrap]
+resource: games/leon-tycoon/src/server/systems/DataSystem.luau
 timestamp: "2026-12-01T21:47:28.923Z"
 ---
 
@@ -1154,6 +1189,7 @@ type: Learning
 title: QA remotes take table args and return {ok, result}
 description: The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the nested \`result\` field
 tags: [qa, remotes]
+resource: games/leon-tycoon/src/server/systems/QACommands.luau
 timestamp: "2026-12-01T21:47:28.965Z"
 ---
 
@@ -1166,6 +1202,7 @@ type: Learning
 title: repos.md is a URL index, not a practices doc
 description: \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
 tags: [roblox, rojo, repos.md]
+resource: docs/repos/repos.md
 timestamp: "2026-12-01T17:34:05.344Z"
 ---
 
@@ -1220,6 +1257,7 @@ type: Learning
 title: Rojo mapping must include src/shared; worker modules need it mounted
 description: Initial Rojo config did not map the game's \`src/shared\` into the build — worker A flagged it. Always verify Rojo mappings cover all source dirs workers write to
 tags: [rojo, config]
+resource: games/leon-tycoon/default.project.json
 timestamp: "2026-12-01T20:03:22.684Z"
 ---
 
@@ -1263,7 +1301,7 @@ timestamp: "2026-12-01T21:13:35.009Z"
 
 On Windows, the Rojo Studio plugin does not auto-connect on first sync — it requires one manual click in the Plugins → Rojo widget (set port, press Connect). After that initial click it auto-resumes on subsequent syncs.
 `,
-  "learnings/rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale.md": `---
+  "learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md": `---
 type: Learning
 title: "Rojo stale-sync failure mode: plugin reconnect persists stale place"
 description: "When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpoint — round-03 commi"
@@ -1275,7 +1313,7 @@ timestamp: "2026-12-02T15:07:15.943Z"
 
 When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpoint — round-03 commits never synced and a critic round judged round-02 code. Verify ground truth by probing the Edit datamodel for known-new instances (Theme/LifeView/MapViewModel) or a version canary line in the boot script before trusting any sync.
 
-**Escalation path:** when this happens and Rojo won't patch, there is a byte-exact repair procedure that bypasses the Rojo widget entirely — hash-diff the place against disk, then push the differing sources via codemode bash → \`execute_luau\` \`Script.Source\` writes (56/56 byte-identical achieved 2026-12-03): see [[byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-]]. It builds on [[execute-luau-has-pluginsecurity-direct-script-source-writes-]].
+**Escalation path:** when this happens and Rojo won't patch, there is a byte-exact repair procedure that bypasses the Rojo widget entirely — hash-diff the place against disk, then push the differing sources via codemode bash → \`execute_luau\` \`Script.Source\` writes (56/56 byte-identical achieved 2026-12-03): see [[byte-exact-studio-sync-without-rojo-hash-diff]]. It builds on [[execute-luau-pluginsecurity-blocks-script-writes]].
 `,
   "learnings/rojo-studio-sync-pitfalls-case.md": `---
 type: Learning
@@ -1522,7 +1560,7 @@ timestamp: "2026-12-02T10:19:28.079Z"
 
 The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly (with a console print) instead of being rate-limited like routine adjustments.
 `,
-  "learnings/two-rojo-exe-serve-pids-can-be-one-logical-server-rokit-shim.md": `---
+  "learnings/two-rojo-serve-pids-can-be-one-logical-server.md": `---
 type: Learning
 title: Two rojo.exe serve PIDs can be one logical server (rokit shim + child)
 description: "Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-sla"
@@ -1618,7 +1656,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T04:57:45.294Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T07:06:09.520Z.
 
 ## Recent Decisions
 
@@ -1640,8 +1678,8 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T04
 
 ## Active Rules
 
-- [Parallel streams only on disjoint file sets, capped at 2](rules/parallel-streams-only-on-disjoint-file-sets-capped-at-2.md) — M2 builders and round-4 visual fixes can fire simultaneously post-verdict because their file sets are disjoint; parallelism is capped at 2 s… (2026-12-02)
-- [No game-tree edits while a rojo live-sync playtest is running](rules/no-game-tree-edits-while-a-rojo-live-sync-playtest-is-runnin.md) — rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. … (2026-12-02)
+- [Parallel streams only on disjoint file sets, capped at 2](rules/parallel-streams-on-disjoint-file-sets-capped-2.md) — M2 builders and round-4 visual fixes can fire simultaneously post-verdict because their file sets are disjoint; parallelism is capped at 2 s… (2026-12-02)
+- [No game-tree edits while a rojo live-sync playtest is running](rules/no-game-tree-edits-while-rojo-sync-playtest.md) — rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. … (2026-12-02)
 - [Per-round evidence bundles in design/rounds/](rules/per-round-evidence-bundles-in-design-rounds.md) — Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + … (2026-12-02)
 - [Visual fidelity gates must compare against stored refs](rules/visual-fidelity-gates-must-compare-against.md) — When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in… (2026-12-01)
 - [Use native vision directly for visual QA](rules/use-native-vision-directly-for-visual-qa.md) — Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (… (2026-12-01)
@@ -1658,12 +1696,13 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T04
 
 ## Recent Learnings — development patterns
 
-- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-03)
-- [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-has-pluginsecurity-direct-script-source-writes-.md) — The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses t… (2026-12-02)
-- [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-exe-serve-pids-can-be-one-logical-server-rokit-shim.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` f… (2026-12-02)
-- [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
+- [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Connect server-sync listener after the handler exists (2026-12-03)
+- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-03)
+- [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-pluginsecurity-blocks-script-writes.md) — The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses t… (2026-12-02)
+- [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` f… (2026-12-02)
+- [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
 - [Rojo plugin 'Edit tree is stale' disconnect](learnings/rojo-plugin-edit-tree-is-stale-disconnect.md) — During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-us… (2026-12-02)
-- [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline-campaigns-leade.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance cri… (2026-12-02)
+- [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance cri… (2026-12-02)
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the nam… (2026-12-02)
@@ -1677,7 +1716,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T04
 - [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a d… (2026-12-02)
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADR… (2026-12-02)
 - [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with b… (2026-12-01)
-- [MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon](learnings/mt-visual-fidelity-refs-live-in-docs.md) — Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources i… (2026-12-01)
 
 ## Architecture
 
@@ -2129,10 +2167,10 @@ A silent 0-tests-passed gate run is worse than a red gate — it proves nothing.
 - [Use native vision directly for visual QA](./use-native-vision-directly-for-visual-qa.md) - Always judge screenshots with the agent's own native vision. Never route visual QA through external image-analysis skills or vision agents (one refused the atta
 - [Visual fidelity gates must compare against stored refs](./visual-fidelity-gates-must-compare-against.md) - When adding graphics/map/life-level features to the city, game and e2e visual tests must check output against the stored reference images in \`docs/reference/vis
 - [Per-round evidence bundles in design/rounds/](./per-round-evidence-bundles-in-design-rounds.md) - Every build/critic round must save before/after screenshots, before/after data (scores, features.json diffs), and before/after logs (gate + Studio console) into
-- [No game-tree edits while a rojo live-sync playtest is running](./no-game-tree-edits-while-a-rojo-live-sync-playtest-is-runnin.md) - rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. round-03) is in prog
-- [Parallel streams only on disjoint file sets, capped at 2](./parallel-streams-only-on-disjoint-file-sets-capped-at-2.md) - M2 builders and round-4 visual fixes can fire simultaneously post-verdict because their file sets are disjoint; parallelism is capped at 2 streams. Evidence: M2
+- [No game-tree edits while a rojo live-sync playtest is running](./no-game-tree-edits-while-rojo-sync-playtest.md) - rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. round-03) is in prog
+- [Parallel streams only on disjoint file sets, capped at 2](./parallel-streams-on-disjoint-file-sets-capped-2.md) - M2 builders and round-4 visual fixes can fire simultaneously post-verdict because their file sets are disjoint; parallelism is capped at 2 streams. Evidence: M2
 `,
-  "rules/no-game-tree-edits-while-a-rojo-live-sync-playtest-is-runnin.md": `---
+  "rules/no-game-tree-edits-while-rojo-sync-playtest.md": `---
 type: Rule
 title: No game-tree edits while a rojo live-sync playtest is running
 description: "rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. round-03) is in prog"
@@ -2144,7 +2182,7 @@ timestamp: "2026-12-02T10:33:46.436Z"
 
 rojo live-syncs edits into a running playtest session, which would poison the critic's evidence mid-run. Rule: when a critic playtest (e.g. round-03) is in progress, freeze all game-tree edits until the verdict lands. Apply across all future critic rounds.
 `,
-  "rules/parallel-streams-only-on-disjoint-file-sets-capped-at-2.md": `---
+  "rules/parallel-streams-on-disjoint-file-sets-capped-2.md": `---
 type: Rule
 title: Parallel streams only on disjoint file sets, capped at 2
 description: "M2 builders and round-4 visual fixes can fire simultaneously post-verdict because their file sets are disjoint; parallelism is capped at 2 streams. Evidence: M2"
@@ -2247,13 +2285,14 @@ var WIKI_PAGES = [
   { path: "learnings/adr-010-operational-middle-delegation-scope-locked.md", label: "ADR-010: operational middle delegation scope locked", group: "Learnings" },
   { path: "learnings/building-placement-registers-state-before-visuals.md", label: "Building placement registers state before visuals", group: "Learnings" },
   { path: "learnings/business-place-ignored-blockid-entirely.md", label: "Business.place ignored blockId entirely", group: "Learnings" },
-  { path: "learnings/byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-.md", label: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes", group: "Learnings" },
+  { path: "learnings/byte-exact-studio-sync-without-rojo-hash-diff.md", label: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes", group: "Learnings" },
+  { path: "learnings/connect-server-sync-listener-after-handler-exists.md", label: "Connect server-sync listener after the handler exists", group: "Learnings" },
   { path: "learnings/day-night-cycle-rules-out-lighting-bakes.md", label: "Day/night cycle is a gameplay signal, ruling out static lighting bakes", group: "Learnings" },
   { path: "learnings/deep-red-post-mortem-lessons.md", label: "Deep Red post-mortem lessons", group: "Learnings" },
   { path: "learnings/delegate-fan-out-failure-modes-429-stream-caps.md", label: "Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports", group: "Learnings" },
   { path: "learnings/delegation-worse-than-active-play.md", label: "Delegation must stay strictly worse than active play", group: "Learnings" },
   { path: "learnings/distance-decay-must-attenuate-reachable.md", label: "Distance decay must attenuate reachable demand, not just relative capture weights", group: "Learnings" },
-  { path: "learnings/execute-luau-has-pluginsecurity-direct-script-source-writes-.md", label: "execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget", group: "Learnings" },
+  { path: "learnings/execute-luau-pluginsecurity-blocks-script-writes.md", label: "execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget", group: "Learnings" },
   { path: "learnings/experience-publish-before-open-cloud-limit.md", label: "Experience must be published before Open Cloud restriction lists it", group: "Learnings" },
   { path: "learnings/fillers-and-block-outlines-worldgenplan.md", label: "Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase", group: "Learnings" },
   { path: "learnings/glm-5-3-flash-agent-profile-roblox-tooling.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
@@ -2264,7 +2303,7 @@ var WIKI_PAGES = [
   { path: "learnings/leontycoon-scaffold-maps-to-tycoon.md", label: "LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides", group: "Learnings" },
   { path: "learnings/luau-lsp-joins-rojo-sourcemap-paths.md", label: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute", group: "Learnings" },
   { path: "learnings/lune-require-luau-load-gotchas.md", label: "Lune require + luau.load gotchas", group: "Learnings" },
-  { path: "learnings/m2-wave-order-fixed-permits-auctions-offline-campaigns-leade.md", label: "M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening", group: "Learnings" },
+  { path: "learnings/m2-wave-order-fixed-permits-auctions-offline.md", label: "M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening", group: "Learnings" },
   { path: "learnings/market-capture-needs-reach-normalized.md", label: "Market capture needs reach-normalized demand; Open Cloud uploads conflict with open Studio", group: "Learnings" },
   { path: "learnings/min-2-business-floor-for-profit-average.md", label: "Min-2-business floor for profit-average leaderboard", group: "Learnings" },
   { path: "learnings/studio-ships-studiomcp-exe-not-mcp-bat.md", label: "Modern Roblox Studio ships StudioMCP.exe, not mcp.bat", group: "Learnings" },
@@ -2288,7 +2327,7 @@ var WIKI_PAGES = [
   { path: "learnings/rojo-plugin-edit-tree-is-stale-disconnect.md", label: "Rojo plugin 'Edit tree is stale' disconnect", group: "Learnings" },
   { path: "learnings/rojo-plugin-install-fails-before-studio-first-run.md", label: "Rojo plugin install fails before Studio first run", group: "Learnings" },
   { path: "learnings/rojo-plugin-needs-one-manual-connect.md", label: "Rojo plugin needs one manual connect click per Studio session", group: "Learnings" },
-  { path: "learnings/rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale.md", label: "Rojo stale-sync failure mode: plugin reconnect persists stale place", group: "Learnings" },
+  { path: "learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md", label: "Rojo stale-sync failure mode: plugin reconnect persists stale place", group: "Learnings" },
   { path: "learnings/rojo-studio-sync-pitfalls-case.md", label: "Rojo/Studio sync pitfalls: case sensitivity, stale servers, Stylua", group: "Learnings" },
   { path: "learnings/rokit-add-has-no-non-interactive-trust-prompt.md", label: "rokit add has no non-interactive trust prompt", group: "Learnings" },
   { path: "learnings/rokit-trust-prompts-cannot-be-automated.md", label: "Rokit trust prompts cannot be automated", group: "Learnings" },
@@ -2306,7 +2345,7 @@ var WIKI_PAGES = [
   { path: "learnings/studio-screenshot-black-viewport-gotcha.md", label: "Studio screenshot black-viewport gotcha", group: "Learnings" },
   { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
   { path: "learnings/supervise-rate-limiter-starved-night-restage.md", label: "supervise() rate limiter starved night restage", group: "Learnings" },
-  { path: "learnings/two-rojo-exe-serve-pids-can-be-one-logical-server-rokit-shim.md", label: "Two rojo.exe serve PIDs can be one logical server (rokit shim + child)", group: "Learnings" },
+  { path: "learnings/two-rojo-serve-pids-can-be-one-logical-server.md", label: "Two rojo.exe serve PIDs can be one logical server (rokit shim + child)", group: "Learnings" },
   { path: "learnings/wally-ignores-server-and-dev-sections.md", label: "wally ignores [server] and [dev] sections: only dependencies / server-dependencies / dev-dependencies install", group: "Learnings" },
   { path: "learnings/zoomed-out-view-target-locked-by-mt-01.md", label: "Zoomed-out view target locked by mt_01", group: "Learnings" },
   { path: "pages/TEMPLATES.md", label: "Page Templates", group: "Pages" },
@@ -2334,8 +2373,8 @@ var WIKI_PAGES = [
   { path: "rules/agent-must-drive-a-real-playtest-before.md", label: "Agent must drive a real playtest before claiming done", group: "Rules" },
   { path: "rules/delegate-pure-logic-modules-to-parallel.md", label: "Delegate pure-logic modules to parallel workers, write economy-critical failures inline", group: "Rules" },
   { path: "rules/gates-must-fail-loudly-on-zero-tests.md", label: "Gates must fail loudly on zero tests", group: "Rules" },
-  { path: "rules/no-game-tree-edits-while-a-rojo-live-sync-playtest-is-runnin.md", label: "No game-tree edits while a rojo live-sync playtest is running", group: "Rules" },
-  { path: "rules/parallel-streams-only-on-disjoint-file-sets-capped-at-2.md", label: "Parallel streams only on disjoint file sets, capped at 2", group: "Rules" },
+  { path: "rules/no-game-tree-edits-while-rojo-sync-playtest.md", label: "No game-tree edits while a rojo live-sync playtest is running", group: "Rules" },
+  { path: "rules/parallel-streams-on-disjoint-file-sets-capped-2.md", label: "Parallel streams only on disjoint file sets, capped at 2", group: "Rules" },
   { path: "rules/per-round-evidence-bundles-in-design-rounds.md", label: "Per-round evidence bundles in design/rounds/", group: "Rules" },
   { path: "rules/repo-game-build-workflow-scaffold-game-spec.md", label: "Repo game-build workflow: scaffold → game-spec → build-game", group: "Rules" },
   { path: "rules/index.md", label: "Rules", group: "Rules" },

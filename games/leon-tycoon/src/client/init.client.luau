@@ -536,6 +536,33 @@ local function onQACommand(action: unknown, args: unknown): ()
 		return
 	end
 
+	if name == "Camera.spec" then
+		-- Deterministic-capture contract (round-07): named poses so every critic session frames
+		-- identically. Poses MUST match QACommandSet.CAMERA_POSES (validated server-side already).
+		local poseNames: { [string]: { pos: Vector3, look: Vector3 } } = {
+			aerial = { pos = Vector3.new(636, 420, 508), look = Vector3.new(336, 0, 208) },
+			street = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
+			plaza = { pos = Vector3.new(280, 10, 246), look = Vector3.new(280, 6, 208) },
+			golden = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
+			night = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
+		}
+		local pose = payloadString(body, "pose")
+		local poseData = pose and poseNames[pose]
+		if poseData == nil then
+			warn(`[QA] Camera.spec without a known pose (got {tostring(pose)})`)
+			return
+		end
+		local cam = workspace.CurrentCamera
+		cam.CameraType = Enum.CameraType.Scriptable
+		cam.CFrame = CFrame.new(poseData.pos, poseData.look)
+		local vp = cam.ViewportSize
+		print(
+			`[QA] Camera.spec {pose} -> viewport={vp.X}x{vp.Y} cframe=`
+				.. `{cam.CFrame.Position} look={cam.CFrame.LookVector}`
+		)
+		return
+	end
+
 	if name == "Map.select" then
 		local blockId = payloadString(body, "blockId")
 		if blockId == nil then

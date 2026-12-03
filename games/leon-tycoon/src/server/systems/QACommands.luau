@@ -1101,6 +1101,18 @@ local function inputFire(player: Player, parsed: ParsedArgs): Response
 	return ok({ action = action, dispatched = true })
 end
 
+--- Move the game camera to a named capture pose (Scriptable CFrame) and print the viewport +
+--- resulting CFrame from the client — the deterministic-capture contract (round-07). The pose
+--- table lives in init.client's relay branch; this side validates + dispatches.
+local function cameraSpec(player: Player, parsed: ParsedArgs): Response
+	local pose = parsed.pose :: string
+	if not dispatchToClient(player, "Camera.spec", { pose = pose }) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	print(`[QA] Camera.spec {pose} - dispatched to {player.Name}'s client (capture pose)`)
+	return ok({ pose = pose, dispatched = true })
+end
+
 --- Select a block in CityMap and print the rendered detail card text. The client owns the render,
 --- so the text comes from MapViewModel through the SAME paint the click path uses.
 local function mapSelect(player: Player, parsed: ParsedArgs): Response
@@ -1808,6 +1820,7 @@ local handlers: { [string]: Handler } = {
 	["Auction.bid"] = auctionBid,
 	["Auction.settle"] = auctionSettle,
 	["Input.fire"] = inputFire,
+	["Camera.spec"] = cameraSpec,
 	["Map.select"] = mapSelect,
 	["Permits.walk"] = permitsWalk,
 	["QA.hardening"] = hardeningCommand,

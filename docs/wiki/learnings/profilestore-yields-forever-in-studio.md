@@ -3,6 +3,7 @@ type: Learning
 title: ProfileStore yields forever in Studio without API access
 description: "When Studio Access to API Services is disabled, `ProfileStore:StartSessionAsync` yields indefinitely inside its no-API path — the `SessionCancel` callback is NO"
 tags: [profilestore, studio, datastores, bootstrap]
+resource: games/leon-tycoon/src/server/systems/DataSystem.luau
 timestamp: "2026-12-01T21:47:28.923Z"
 ---
 

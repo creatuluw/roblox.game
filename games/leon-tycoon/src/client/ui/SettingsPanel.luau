@@ -908,6 +908,22 @@ function SettingsPanel.build(deps: Deps): PanelApi
 		pendingBefore = nil
 		paintAll()
 		scrim.Visible = true
+		-- Capture aid (round-07): geometry + a fits assertion, same contract as the manage panel.
+		task.defer(function()
+			if not scrim.Visible then
+				return
+			end
+			local size = card.AbsoluteSize
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize
+			local fits = vp ~= nil and size.X <= vp.X and size.Y <= vp.Y
+			print(
+				`[settings] capture-ready - card {math.floor(size.X)}x{math.floor(size.Y)} px, `
+					.. `fits={tostring(fits)} (viewport {vp and math.floor(vp.X) or 0}x{vp and math.floor(
+						vp.Y
+					) or 0})`
+			)
+		end)
 	end
 
 	function api.close(): ()

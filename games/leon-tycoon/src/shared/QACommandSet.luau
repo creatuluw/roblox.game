@@ -42,6 +42,7 @@ export type ArgKind =
 	| "soundGroup"
 	| "inputAction"
 	| "auctionId"
+	| "cameraPose"
 	| "boolean"
 	| "string"
 
@@ -107,6 +108,14 @@ local INPUT_ACTIONS: { string } = { "map", "manage", "settings", "back" }
 local INPUT_ACTION_SET: { [string]: true } = {}
 for _, name in INPUT_ACTIONS do
 	INPUT_ACTION_SET[name] = true
+end
+
+-- Capture poses for the `Camera.spec` QA command — the deterministic-capture contract with
+-- src/client/init.client.luau's relay branch (names must match its pose table exactly).
+local CAMERA_POSES: { string } = { "aerial", "street", "plaza", "golden", "night" }
+local CAMERA_POSE_SET: { [string]: true } = {}
+for _, name in CAMERA_POSES do
+	CAMERA_POSE_SET[name] = true
 end
 
 -- The asset whose consumer nobody could find (round-01..round-03b: `rbxassetid://203785492 failed
@@ -231,6 +240,7 @@ QACommandSet.MAX_ADVANCE_MINUTES = MAX_ADVANCE_MINUTES
 QACommandSet.MAX_SIMULATE_HOURS = MAX_SIMULATE_HOURS
 QACommandSet.SOUND_GROUPS = SOUND_GROUPS
 QACommandSet.INPUT_ACTIONS = INPUT_ACTIONS
+QACommandSet.CAMERA_POSES = CAMERA_POSES
 QACommandSet.ASSET_SCAN_ID = ASSET_SCAN_ID
 QACommandSet.ASSET_SCAN_ROOTS = ASSET_SCAN_ROOTS
 QACommandSet.ASSET_CONTENT_PROPERTIES = ASSET_CONTENT_PROPERTIES
@@ -476,6 +486,16 @@ local COMMANDS: { CommandSpec } = {
 		example = 'Audio.setVolume { group = "Music", volume = 0.2 }',
 	},
 	-- ── round-04: auction evidence (the round-03b critic could not drive the flow at all) ────────
+	{
+		name = "Camera.spec",
+		summary = "Move the game camera to a named capture pose (Scriptable CFrame) and print the "
+			.. "viewport + resulting CFrame — the deterministic-capture contract.",
+		args = {
+			id("cameraPose", "pose", "one of: " .. table.concat(CAMERA_POSES, " | ")),
+		},
+		aliases = {},
+		example = 'Camera.spec { pose = "aerial" }',
+	},
 	{
 		name = "Auction.start",
 		summary = "Open a block-lease auction through the REAL AuctionStartRequest path "
@@ -753,6 +773,11 @@ function QACommandSet.checkArg(spec: ArgSpec, value: unknown): (ArgValue?, strin
 	elseif spec.kind == "inputAction" then
 		if type(value) ~= "string" or not INPUT_ACTION_SET[value :: string] then
 			return nil, `is not an input action ({table.concat(INPUT_ACTIONS, ", ")})`
+		end
+		return value :: string, nil
+	elseif spec.kind == "cameraPose" then
+		if type(value) ~= "string" or not CAMERA_POSE_SET[value :: string] then
+			return nil, `is not a camera pose ({table.concat(CAMERA_POSES, ", ")})`
 		end
 		return value :: string, nil
 	elseif spec.kind == "auctionId" then
