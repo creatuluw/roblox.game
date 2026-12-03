@@ -5,6 +5,7 @@ description: "moonrepo (moon 2.6.8) as the monorepo manager: games as sibling pr
 tags: [monorepo, moonrepo, roblox, architecture]
 status: accepted
 supersedes: roblox-agent-stack-chosen-agent-kit-windows
+resource: .moon/workspace.yml
 timestamp: "2026-12-01T17:43:04.462Z"
 ---
 

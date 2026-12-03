@@ -3,6 +3,7 @@ type: Learning
 title: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute"
 description: Symptom
 tags: [tooling, luau-lsp, rojo, gate, sourcemap]
+resource: tools/check.cmd
 timestamp: "2026-12-01T20:27:02.170Z"
 ---
 

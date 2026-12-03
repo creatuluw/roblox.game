@@ -639,10 +639,6 @@ function CosmeticsPanel.build(deps: Deps): PanelApi
 		end)
 	end
 
-	syncRemote.OnClientEvent:Connect(function(payload: unknown)
-		api.apply(payload)
-	end)
-
 	-- ── Open / close (§8: one Back gesture) ────────────────────────────────────────────────
 	local function closePanel(): ()
 		scrim.Visible = false
@@ -706,6 +702,12 @@ function CosmeticsPanel.build(deps: Deps): PanelApi
 	end
 
 	api.frame = scrim
+
+	-- Sync AFTER api.apply exists: the server fires the first sync during boot, before this
+	-- module finished loading (round-07 bug: connection at line 643 fired before line 667).
+	syncRemote.OnClientEvent:Connect(function(payload: unknown)
+		api.apply(payload)
+	end)
 
 	paintAll()
 

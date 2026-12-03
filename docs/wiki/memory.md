@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-02T15:07:15.980Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T05:01:02.561Z.
 
 ## Recent Decisions
 
@@ -48,6 +48,7 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-02T15
 
 ## Recent Learnings — development patterns
 
+- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff-then-codemode-.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-03)
 - [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-has-pluginsecurity-direct-script-source-writes-.md) — The Assistant's execute_luau can write `Script.Source` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses t… (2026-12-02)
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-exe-serve-pids-can-be-one-logical-server-rokit-shim.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats `/PID` f… (2026-12-02)
 - [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-failure-mode-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
@@ -67,7 +68,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-02T15
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — `games/leon-tycoon` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADR… (2026-12-02)
 - [Zoomed-out view target locked by mt_01](learnings/zoomed-out-view-target-locked-by-mt-01.md) — The mt_01 reference defines the zoomed-out and 2D render targets: tilted dense city with color-coded block outlines, every lot filled with b… (2026-12-01)
 - [MT visual fidelity refs live in docs/reference/visual-refs/monopoly-tycoon](learnings/mt-visual-fidelity-refs-live-in-docs.md) — Monopoly Tycoon fidelity references (14 screenshots) stored at docs/reference/visual-refs/monopoly-tycoon/ (mt_01..mt_14, download sources i… (2026-12-01)
-- [QA remotes take table args and return {ok, result}](learnings/qa-remotes-take-table-args-and-return-ok-result.md) — The QA remote API expects table arguments (e.g. `{ value = N }`, bare numbers fail) and returns `{ ok, result }` — extract values from the n… (2026-12-01)
 
 ## Architecture
 

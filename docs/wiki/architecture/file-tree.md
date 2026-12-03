@@ -2,6 +2,7 @@
 type: Artifact
 title: File tree
 description: Structural map of the monorepo — top-level layout and per-game anatomy; use wiki concepts for per-area detail.
+resource: .moon/workspace.yml
 timestamp: "2026-12-02T01:31:38.789Z"
 ---
 
@@ -40,10 +41,18 @@ Represents the multi-game monorepo. Full per-file listings change too fast to tr
 │       ├── … starter anatomy (default.project.json, moon.yml, game.json, src/, tests/)
 │       │                       #   src/server/systems: WorldGen, CitySystem, CityLife, Buildings,
 │       │                       #   Business, Staff, Settlement, Data, FillerClear, Plaza,
-│       │                       #   Lighting, Audio, Analytics, QACommands, CityStore
+│       │                       #   Lighting, Audio, Analytics, QACommands, CityStore,
+│       │                       #   Auction, Cosmetics, FTUE, Leaderboard
 │       │                       #   src/shared: WorldGenPlan, CityLogic, ClockLogic, BuildingKit,
 │       │                       #   LifePlan, MarketLogic, SettlementLogic, BusinessLogic,
-│       │                       #   Catalog, CityStoreLogic, Net, QACommandSet
+│       │                       #   Catalog, CityStoreLogic, Net, QACommandSet, AdvisorLogic,
+│       │                       #   LeaderboardLogic, ManageViewModel, MapViewModel,
+│       │                       #   CosmeticsLogic, FtueModel, JuicePlan, Products
+│       │                       #   src/client: init.client, input/{CameraRig,InputMap},
+│       │                       #   life/LifeView, ui/{CityMap,Hud,LeaderboardPanel,
+│       │                       #   ManagePanel,SettingsPanel,Theme,CosmeticsPanel},
+│       │                       #   ftue/FtueController, juice/{Juice,JuiceClient},
+│       │                       #   perf/{PerfGuard,PerfGuardBoot}
 │       ├── design/             # GAME_SPEC.md, features.json (49 features, 14 done),
 │       │                       #   DECISIONS.md (ADR→spec overrides + revision 2026-12-01b),
 │       │                       #   PROGRESS.md (build log); design/rounds/ = critic's
