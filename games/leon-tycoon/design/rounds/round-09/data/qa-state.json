@@ -1,0 +1,41 @@
+{
+  "session": {
+    "studio_id": "c863953b-2d36-42d9-af43-673021ad0825",
+    "placeId": 130801253090344,
+    "universeId": 10780239763,
+    "playtest": "fresh restart owned by this session (start_stop_play false->true)",
+    "viewport": "1412.8x864.8 (OS-window-bound; canonical 1690x1080 NOT met)"
+  },
+  "state": {
+    "permits": 3, "cash": 58400, "businesses": 3, "day": 1,
+    "slabs": ["B11:S11 (Bakery)", "B11:S12 (Grocer)", "B23:S77 (starter Bakery, FREE +200)"],
+    "flags": { "tutorialDone": true, "advisorDone": false },
+    "clock": "22:00 at night captures; 12:00 at day captures",
+    "streamingEnabled": true,
+    "fps": 60, "perfLevel": 0
+  },
+  "boot_facts": {
+    "qa_handlers": "35/35 (0 missing, 0 orphaned)",
+    "auction_wiring": "ok x4 (fresh boot; pre-restart boot showed MISSING x4 — boot-order race)",
+    "street_lamps": "44 posts / 88 parts, 16 in canonical street frustum, night flip ON",
+    "cosmetics_self_test": "PASS (single=true, back=true)",
+    "pose_beats": "5/5 PASS (avenue-a 20.6p/5.7c, business-row 14.2p/7.3c, bakery-corner 16.4p/7.7c, old-town 15.8p/9.0c, night-street 20.6p/5.7c)",
+    "perf": "parts=16198 instances=80981 budget=61152 limit=64792 surplus=16189; BillboardGui=391 SurfaceGui=922 TextLabel=1353; streaming verdict=unknown (capability reads, disclosed fallback)"
+  },
+  "hygiene": {
+    "checklist": "back-fire x1-3 -> 4-scrim probe all false -> pose -> capture -> md5-distinct",
+    "contaminations_caught": [
+      "logs/contaminated-aerial-1-ftue-card.jpg (FTUE starter card — not in panel stack)",
+      "logs/contaminated-aerial-2-levers-card.jpg (FTUE levers card)",
+      "logs/contaminated-night-aerial-1-hold-conflict.jpg (custom hold vs CameraRig hold)",
+      "logs/black-frames/ (4 black frames, 2 md5-identical — critic-side window occlusion; keeper loop fixed)"
+    ],
+    "clean_world_shots": 9, "panel_shots": 2, "supplemental": 1
+  },
+  "drift_lines": {
+    "street_det_pair": "both cframe=36, 13, 36 look=-0.702246904373169, -0.11704115569591522, -0.702246904373169 (5s apart, md5-distinct frames)",
+    "plaza": "cframe=280, 10, 246 look matches pose table",
+    "viewport_warning": "1413x865 vs 1690x1080 — within-round A/B only"
+  },
+  "motion": { "rail": "10 consist parts moved 10.54 studs / 5.0s (≈2.1 studs/s) along z; station static" }
+}

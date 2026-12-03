@@ -11,7 +11,7 @@ resource: docs/adr/006-permit-gate-per-business-chain.md
 
 Business slot N+1 unlocks only after business N posts **3 consecutive profitable real-time days** (net settlement, ADR-005); each business's own daily ledger gates the next slot. Progression is a sequential ladder — a player's empire depth equals their worst recent business.
 
-**Context:** the permit gate's reading had three contested options — (A) per-business chain (literal MT ladder), (B) portfolio-level gate (any streak anywhere unlocks the next slot), (C) per-business parallel permits. The user chose (A), consistent with the original spec wording and ADR-005's authoritative per-business ledger. This supersedes the earlier pending-reading note.
+**Context:** the permit gate had three contested dimensions (profit measure, scope, streak behaviour); for scope the choice was between (A) a per-business chain (MT-faithful ladder) and (B) a portfolio-level gate (any streak anywhere unlocks the next slot). The user chose (A), consistent with the original spec wording and ADR-005's authoritative per-business ledger. This supersedes the earlier pending-reading note.
 
 **Consequences:**
 

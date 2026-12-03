@@ -54,3 +54,10 @@ Before: 56 SAME / 2 STALE (PerfGuard 23070→28127 B, PerfGuardBoot 826→1883 B
 After: **59/59 byte-identical**; `ReplicatedStorage.Game.PerfBudget` is a ModuleScript whose Source contains
 `auditLine`. WorldGenPlan (145,015) and WorldGenPlanData (95,088) were already identical from the round-09
 run. Studio stayed in Edit mode throughout.
+
+## 4. codemode ↔ bash JSON gotchas (2026-12-03, round-09 third run)
+
+- **`json.dumps(file.read())` double-wraps.** Reading the PROBE needs the file TEXT, so `JSON.parse(output)` once is right. Reading the MANIFEST the same way yields a *string* (`typeof man === "string"`, `man.segs === undefined`) — the first parse only undoes the `json.dumps` of the file text. For structured files emit the object directly: `json.dumps(json.load(open(...)))`, then one `JSON.parse` gives the object. Symptom: `TypeError: cannot read property 'length' of undefined` on `man.segs.length`.
+- **Never embed JSON in `python -c "..."`.** The JSON's double quotes terminate the bash string and Python sees `[{'file'...` → `JSONDecodeError: Expecting property name enclosed in double quotes`. Write the payload with a QUOTED heredoc instead (`python - <<'PYEOF' ... plan = json.loads(r'''...''') ... PYEOF`) — bash does no interpolation and Python gets the bytes verbatim. Guard that the payload contains neither `'''` nor the delimiter.
+- **`JSON.stringify(array)` is not a Luau constructor.** `['a','b']` must become `{'a','b'}` before it goes into generated Luau (same trap as §1).
+- `build/leon-tycoon/_build_manifest.py` → `sync-manifest.json` joined the builder set (see [[byte-exact-studio-sync-without-rojo-hash-diff]]).

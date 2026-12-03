@@ -146,7 +146,7 @@ resource: docs/adr/006-permit-gate-per-business-chain.md
 
 Business slot N+1 unlocks only after business N posts **3 consecutive profitable real-time days** (net settlement, ADR-005); each business's own daily ledger gates the next slot. Progression is a sequential ladder — a player's empire depth equals their worst recent business.
 
-**Context:** the permit gate's reading had three contested options — (A) per-business chain (literal MT ladder), (B) portfolio-level gate (any streak anywhere unlocks the next slot), (C) per-business parallel permits. The user chose (A), consistent with the original spec wording and ADR-005's authoritative per-business ledger. This supersedes the earlier pending-reading note.
+**Context:** the permit gate had three contested dimensions (profit measure, scope, streak behaviour); for scope the choice was between (A) a per-business chain (MT-faithful ladder) and (B) a portfolio-level gate (any streak anywhere unlocks the next slot). The user chose (A), consistent with the original spec wording and ADR-005's authoritative per-business ledger. This supersedes the earlier pending-reading note.
 
 **Consequences:**
 
@@ -265,7 +265,7 @@ resource: games/leon-tycoon/design/DECISIONS.md
   "decisions/monetization-direction-for-v1-cosmetics-only.md": `---
 type: Decision
 title: "Monetization direction for v1: cosmetics-only"
-description: "Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa"
+description: "Locked in ADR-013 (the user chose option a): cosmetics-only for v1. Gameplay-adjacent boosts (b) conflict with ADR-008's NPC-only deterministic demand and offline-fa"
 tags: [monetization, adr, v1-scope]
 resource: docs/adr/013-monetization-cosmetics-only.md
 timestamp: "2026-12-01T18:38:58.273Z"
@@ -273,7 +273,7 @@ timestamp: "2026-12-01T18:38:58.273Z"
 
 # Monetization direction for v1: cosmetics-only
 
-Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fairness contract; convenience (B) depends on unbuilt systems (advisor is now free core UX, campaign-slot semantics unpinned) — a spec written against vapor. Cosmetics-only is the zero-risk stream, deferring hard calls until the economy is observable live.
+Locked in ADR-013 (the user chose option a): cosmetics-only for v1. Gameplay-adjacent boosts (b) conflict with ADR-008's NPC-only deterministic demand and offline-fairness contract; convenience/speed-ups (c) depends on unbuilt systems (advisor is now free core UX, campaign-slot semantics unpinned) — a spec written against vapor. Cosmetics-only is the zero-risk stream, deferring hard calls until the economy is observable live.
 `,
   "decisions/multi-game-monorepo-managed-by-moonrepo-moon.md": `---
 type: Decision
@@ -396,7 +396,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 116 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T14:55:26.266Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 118 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T19:13:07.092Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -440,7 +440,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [ADR-011: focused v1 archetype catalog, config-driven](decisions/adr-011-focused-v1-archetype-catalog-config-driven.md) — Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating hours, utility cost
 - [ADR-012: Onboarding starter economics](decisions/adr-012-onboarding-starter-economics.md) — Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/archetype advisor shi
 - [LeonTycoon: plots-first world, ~10% permanent NPC buildings](decisions/leontycoon-plots-first-npc-buildings.md) — Plots-first city with 10% NPC buildings
-- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic demand and offline-fa
+- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Locked in ADR-013 (the user chose option a): cosmetics-only for v1. Gameplay-adjacent boosts (b) conflict with ADR-008's NPC-only deterministic demand and offline-fa
 - [Multi-game monorepo managed by moonrepo (moon)](decisions/multi-game-monorepo-managed-by-moonrepo-moon.md) — moonrepo (moon 2.6.8) as the monorepo manager: games as sibling projects with per-project moon.yml tasks, affected-graph CI via \`moon ci\`, shared Luau in lib/ via Rojo $path, and tools/new-game.ps1 scaffolding — superseding the roblox-agent-kit stack decision for repo organization
 - [Per-player persistent city for v1 (pending lock)](decisions/per-player-persistent-city-for-v1-pending-lock.md) — Superseded: the per-player private city was the interim recommendation before the user locked the persistent shared city (ADR-003). Shared-city rivalry is v1, not post-v1
 - [Real-time 1:1 time model (ADR-001)](decisions/real-time-1-1-time-model-adr-001.md) — The game clock runs 1:1 with real time: one game day = 24 real hours. Consequences locked into \`docs/adr/0001-time-model-real-time.md\`: the 3-day profit streak 
@@ -480,6 +480,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primit
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
+- [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
 - [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom
 - [Lune require + luau.load gotchas](learnings/lune-require-luau-load-gotchas.md) — In Lune, \`require\` is compiler-injected and cannot be passed into a \`luau.load\` chunk's environment (empty env by default). \`process.cwd\` is a string property,
 - [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance criteria sourced from f
@@ -495,6 +496,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Roblox Open Cloud restrict-by-experience replaced by API Extensions](learnings/open-cloud-restrict-by-experience-gone.md) — The Roblox Creator API key page no longer offers per-experience restriction. It was replaced by per-system "Restrict by Creator" toggles under "API Extensions".
 - [Roblox Open Cloud scope dropdown names vs scope strings](learnings/open-cloud-scope-dropdown-names.md) — In the Roblox Creator API key 'Select API System' dropdown, the scope string \`universe.place.luau-execution-session:write\` is not findable by searching "place" 
 - [OrderedDataStore supports negative leaderboard values](learnings/ordereddatastore-supports-negative.md) — Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clamping or offset scheme
+- [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
 - [ProfileStore yields forever in Studio without API access](learnings/profilestore-yields-forever-in-studio.md) — When Studio Access to API Services is disabled, \`ProfileStore:StartSessionAsync\` yields indefinitely inside its no-API path — the \`SessionCancel\` callback is NO
 - [QA remotes take table args and return {ok, result}](learnings/qa-remotes-take-table-args-and-return-ok-result.md) — The QA remote API expects table arguments (e.g. \`{ value = N }\`, bare numbers fail) and returns \`{ ok, result }\` — extract values from the nested \`result\` field
 - [repos.md is a URL index, not a practices doc](learnings/repos-md-is-a-url-index-not-a-practices-doc.md) — \`docs/repos/repos.md\` contains only five repo URLs, not extracted practices. Extracting professional Roblox patterns requires cloning and reading the actual sou
@@ -646,6 +648,13 @@ timestamp: "2026-12-03T04:57:45.283Z"
 - **Hard cap hit**: WorldGenPlan.luau was 215,885 bytes — over the engine's 200,000-char \`Script.Source\` cap, so it CANNOT be pushed by direct Source write (nor by Rojo, which sets the same property). See [[script-source-200k-cap-blocks-big-files]].
 - **Result**: before = 36 SAME / 20 STALE / 1 MISSING (RailSystem — a new ModuleScript under \`ServerScriptService.Server.systems\`); after = 56/57 byte-identical; only WorldGenPlan remained stale due to the cap. Studio stayed in Edit mode.
 - **Resolved in round-08/09**: WorldGenPlan was split on disk into \`WorldGenPlan.luau\` (145 KB) + \`WorldGenPlanData.luau\` (95 KB), both under the cap and both syncable by the normal procedure (each is its own instance Source write; \`rojo sourcemap\` lists them as separate \`filePaths\`). New shared modules (\`PerfBudget\`) and new specs sync the same way.
+
+## 2026-12-03 third run (round-09 fixes, six files)
+
+- **Before** = 53 SAME / 6 STALE / 0 MISSING (total 59); the stale set was exactly the round-09 batch: \`client/init.client.luau\` (Script, RunContext Client, 47,931→52,510 B), \`client/perf/PerfGuard.luau\` (28,127→34,272), \`client/ui/CosmeticsPanel.luau\`, \`client/ui/SettingsPanel.luau\`, \`shared/QACommandSet.luau\`, \`server/systems/QACommands.luau\` (81,902 B — the largest file pushed so far, well under both the 1 MiB bash-output cap and the 200k Source cap).
+- **After** = 59/59 byte-identical by an independent full re-probe; marker probes \`streamingUnknownLine\` (PerfGuard), \`single instance\` (init.client), \`businessRecords\` (QACommandSet) all present, with grep counts on disk matching. Studio stayed in Edit mode; no playtest was started.
+- **Manifest is now built by \`build/leon-tycoon/_build_manifest.py\`** (gitignored) from the regenerated \`sourcemap.json\`: it keeps only nodes whose \`filePaths\` contain \`/games/leon-tycoon/src/\` (which excludes Wally \`Packages/_Index/*/src/\`), records \`len\` + \`h32\` per entry, and asserts manifest == on-disk \`.luau\` set in both directions (59 == 59) before writing \`sync-manifest.json\`. Run order: \`rojo sourcemap ... --absolute\` → \`_build_manifest.py\` → \`_build_probe.py\` → Lune-check → probe Studio → write \`_plan.json\` → \`_build_push.py <idx>\` per entry.
+- \`_plan.json\` entries use \`segs\` WITHOUT the place root (the push builder resolves from \`game\`), \`action\` \`update|create\`, \`className\`, \`len\`, \`hash\`.
 `,
   "learnings/connect-server-sync-listener-after-handler-exists.md": `---
 type: Learning
@@ -667,6 +676,30 @@ Fix: move the \`OnClientEvent:Connect(...)\` to the end of \`build()\`, immediat
 Rule of thumb for every client UI module that consumes a server sync push: connect the listener **last**, after every function/state it invokes exists — never assume the server waits for the module.
 
 Resource: games/leon-tycoon/src/client/ui/CosmeticsPanel.luau
+`,
+  "learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md": `---
+type: Learning
+title: "Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound"
+description: "Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions:"
+tags: [leon-tycoon, critic, capture-hygiene, studio-mcp, gotchas]
+timestamp: "2026-12-03T19:42:11.003Z"
+---
+
+# Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound
+
+Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions:
+
+1. FTUE dialogs are NOT in the InputMap panel stack — the back-fire hygiene checklist cannot close the "Pick your first shop"/"Three one-tap levers" cards. Legit dismissal path through real remotes: Slab.grant {slabId=B23:S77} (Data.reset RELEASES the starter reservation) → Permits.set {value=3} (ADR-006 chain refuses slot 3 at permits=2) → FtueRequest:FireServer("place","Bakery") → StaffRequest:FireServer("B23:S77","hire",2) (levers need server-observed hires) → FtueRequest:FireServer("step","done"). Recommend a QA Ftue.complete command.
+
+2. Bare CFrame writes to workspace.CurrentCamera do NOT survive between tool calls (MCP wrapper reclaim); a RenderStepped connection with a cam:SetAttribute("R09HoldEpoch") epoch gate re-asserts reliably AND OUTRACES CameraRig.hold (BindToRenderStep) — never mix a custom hold with Camera.spec within one 45s window or the Camera.spec pose loses. Auto-disconnect the connection via task.delay.
+
+3. BLACK 3D frames with live HUD = critic-side Studio window occlusion, NOT the game (even at the night pose, even with StreamingEnabled true). Signature: two captures md5-identical. Keeper loop: PowerShell ShowWindow(hwnd,9) + SetForegroundWindow, then re-shoot. Round-08's "black night-avenue" reject was almost certainly this artifact — the Camera.spec night pose (352,13,140 → 300,8,208 @22:00) renders fine.
+
+4. The perf instance bound is 4 × CLIENT-VISIBLE parts, so with StreamingEnabled finally TRUE in the place, streaming culling shrinks the bound between boots and the "surplus" swings (4,970 → 16,189 from parts 20,175 → 16,198 alone). Judge surplus against a server-side or fixed bound.
+
+5. Clock.set label lag: the HUD day/night chip lags the LightingSystem ClockTime by up to ~10s (re-derive cadence) — probe Lighting.ClockTime, not the HUD, before night/day captures.
+
+6. ADR-006 chain gate also gates the FTUE starter placement (refused "chain" at permits=2 with 2 businesses) — the starter card is not exempt from the chain.
 `,
   "learnings/day-night-cycle-rules-out-lighting-bakes.md": `---
 type: Learning
@@ -893,6 +926,8 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [Vision fallback chain for critic captures](./vision-fallback-chain-for-critic-captures.md) - When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
 - [Script.Source 200k cap blocks big files](./script-source-200k-cap-blocks-big-files.md) - **Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assign property Source.
 - [PerfBudget owns the §13 budget numbers](./perfbudget-owns-the-13-budget-numbers.md) - **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
+- [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](./luau-long-bracket-trap-execute-luau-probe-gotchas.md) - Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
+- [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](./critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) - Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions:
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
@@ -951,6 +986,70 @@ timestamp: "2026-12-02T01:31:38.789Z"
 \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: shared city, real-time clock, cosmetics-only monetization. DECISIONS.md logs 7 explicit recipe overrides so the recipe defaults don't leak into implementation.
 
 **Revision 2026-12-01b** appended a user decision on top of the overrides: ambient city composition is plots-first (~90% empty plots) with ~10% permanent NPC ambience buildings — see the \`decisions/leontycoon-plots-first-npc-buildings\` concept (pending implementation in WorldGenPlan/WorldGen/CityLogic).
+`,
+  "learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md": `---
+type: Learning
+title: "Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas"
+description: Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
+tags: [studio-mcp, execute_luau, sync, leon-tycoon, luau, gotcha]
+timestamp: "2026-12-03T17:04:01.963Z"
+---
+
+# Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas
+
+# Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
+
+**When:** generating Luau for \`execute_luau\` that embeds a path manifest (the hash-diff step of [[byte-exact-studio-sync-without-rojo-hash-diff]]), and probing script instances.
+
+## 1. A JSON array literal pasted into Luau is a long-bracket STRING
+
+\`local MAN = [["ReplicatedStorage","Client"],["ReplicatedStorage","Game","PerfBudget"]]\` does NOT build a
+nested table in Luau. \`[[\` opens a **long-bracket string** that runs until the first \`]]\`, so \`MAN\` is a
+string and \`ipairs(MAN)\` fails with \`invalid argument #1 to 'ipairs' (table expected, got string)\`.
+
+Studio reports this as **"Failed to parse command code"** (ExecuteLuauTool:101 / CommandExecution:54) even
+though it is a RUNTIME error — and it is NOT the transient retry-quirk recorded in the main learning: it fails
+identically on every retry. Lune (\`lune run\` on the same code with a stubbed \`game\`) reproduces it in
+seconds and gives the true line number, so always Lune-check generated probe code before blaming the channel.
+
+**Fix:** emit a real Luau constructor — each row in braces:
+\`MAN = {{"a","b"},{"c","d"}}\` (Python: \`"{" + ",".join("{" + ",".join(json.dumps(x) for x in row) + "}" for row in rows) + "}"\`).
+Stripping only the outer JSON brackets (\`{["a","b"],["c","d"]}\`) is a syntax error too.
+
+The Source-write push step is unaffected: file CONTENT goes inside a deliberately chosen long bracket
+(\`[=[...]=]\`, level = longest \`=]\` run + 1), which is exactly the mechanism that bites the manifest.
+
+## 2. \`RunContext\` is not a member of ModuleScript
+
+\`tostring(inst.RunContext)\` on a ModuleScript throws \`RunContext is not a valid member of ModuleScript\`.
+Guard it: \`if inst:IsA("Script") then tostring(inst.RunContext) else "-"\`. LeonTycoon has 55 ModuleScripts
+and only 4 RunContext Scripts, so an unguarded probe dies on the first module it meets.
+
+## 3. Sandbox API gaps
+
+- \`gsub\` is NOT a global in the Assistant sandbox — use \`string.gsub\`.
+- \`RunService:IsEditing()\` is not exposed (throws) — use \`IsRunning() == false\` plus \`get_studio_state\`
+  to prove Edit mode.
+
+## Reusable builders (build/leon-tycoon/, gitignored)
+
+- \`_build_probe.py\` → \`_probe.luau\` (59-entry rolling-hash probe over \`sync-manifest.json\`)
+- \`_build_push.py <idx>\` → one verified Source-write (update or create) for a plan entry, long-bracket level
+  computed from content, length+hash re-verified inside the same call (\`VERIFY=SAME\`).
+
+## Result of the 2026-12-03 run that found this
+
+Before: 56 SAME / 2 STALE (PerfGuard 23070→28127 B, PerfGuardBoot 826→1883 B) / 1 MISSING (PerfBudget).
+After: **59/59 byte-identical**; \`ReplicatedStorage.Game.PerfBudget\` is a ModuleScript whose Source contains
+\`auditLine\`. WorldGenPlan (145,015) and WorldGenPlanData (95,088) were already identical from the round-09
+run. Studio stayed in Edit mode throughout.
+
+## 4. codemode ↔ bash JSON gotchas (2026-12-03, round-09 third run)
+
+- **\`json.dumps(file.read())\` double-wraps.** Reading the PROBE needs the file TEXT, so \`JSON.parse(output)\` once is right. Reading the MANIFEST the same way yields a *string* (\`typeof man === "string"\`, \`man.segs === undefined\`) — the first parse only undoes the \`json.dumps\` of the file text. For structured files emit the object directly: \`json.dumps(json.load(open(...)))\`, then one \`JSON.parse\` gives the object. Symptom: \`TypeError: cannot read property 'length' of undefined\` on \`man.segs.length\`.
+- **Never embed JSON in \`python -c "..."\`.** The JSON's double quotes terminate the bash string and Python sees \`[{'file'...\` → \`JSONDecodeError: Expecting property name enclosed in double quotes\`. Write the payload with a QUOTED heredoc instead (\`python - <<'PYEOF' ... plan = json.loads(r'''...''') ... PYEOF\`) — bash does no interpolation and Python gets the bytes verbatim. Guard that the payload contains neither \`'''\` nor the delimiter.
+- **\`JSON.stringify(array)\` is not a Luau constructor.** \`['a','b']\` must become \`{'a','b'}\` before it goes into generated Luau (same trap as §1).
+- \`build/leon-tycoon/_build_manifest.py\` → \`sync-manifest.json\` joined the builder set (see [[byte-exact-studio-sync-without-rojo-hash-diff]]).
 `,
   "learnings/luau-lsp-joins-rojo-sourcemap-paths.md": `---
 type: Learning
@@ -1191,6 +1290,7 @@ type: Learning
 title: OrderedDataStore supports negative leaderboard values
 description: Persisting profit-per-business scores to OrderedDataStore works fine with negative values — net-losing players rank below zero, so no clamping or offset scheme 
 tags: [leaderboard, datastore]
+resource: games/leon-tycoon/src/server/systems/LeaderboardSystem.luau
 timestamp: "2026-12-01T19:01:00.125Z"
 ---
 
@@ -1203,6 +1303,7 @@ type: Learning
 title: PerfBudget owns the §13 budget numbers
 description: **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
 tags: [leon-tycoon, perf, budget, round-09]
+resource: games/leon-tycoon/src/shared/PerfBudget.luau
 timestamp: "2026-12-03T16:48:49.784Z"
 ---
 
@@ -1274,6 +1375,7 @@ type: Learning
 title: "Roblox Open Cloud upload workflow: Saved vs published versions"
 description: Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's late
 tags: [roblox, deployment, studio-mcp]
+resource: docs/reference/procedures.md
 timestamp: "2026-12-01T20:07:58.448Z"
 ---
 
@@ -1290,6 +1392,7 @@ type: Learning
 title: Rojo 7.7.1 doesn't support $optional
 description: The Rojo project schema in 7.7.1 rejects both \`$optional\` and \`optional\` fields — plain \`$path\` entries work. Also fresh clones need \`wally install\` before buil
 tags: [rojo, wally]
+resource: rokit.toml
 timestamp: "2026-12-01T17:43:40.499Z"
 ---
 
@@ -1744,13 +1847,13 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T16:48:49.808Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19:42:11.026Z.
 
 ## Recent Decisions
 
 - [LeonTycoon: plots-first world, ~10% permanent NPC buildings](decisions/leontycoon-plots-first-npc-buildings.md) — Plots-first city with 10% NPC buildings (2026-12-02)
 - [ADR-006: permit gate is a per-business chain](decisions/adr-006-permit-gate-per-business-chain.md) — Locked: business slot N+1 unlocks only after business N posts 3 consecutive profitable real-time days (net settlement, ADR-005) — each busin… (2026-12-01)
-- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic d… (2026-12-01)
+- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Locked in ADR-013 (the user chose option a): cosmetics-only for v1. Gameplay-adjacent boosts (b) conflict with ADR-008's NPC-only determinis… (2026-12-01)
 - [ADR-012: Onboarding starter economics](decisions/adr-012-onboarding-starter-economics.md) — Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/a… (2026-12-01)
 - [ADR-011: focused v1 archetype catalog, config-driven](decisions/adr-011-focused-v1-archetype-catalog-config-driven.md) — Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating… (2026-12-01)
 - [ADR-009: Pooled demand ledger + cosmetic citizen pool](decisions/adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md) — Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 pe… (2026-12-01)
@@ -1785,6 +1888,8 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T16
 
 ## Recent Learnings — development patterns
 
+- [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions: (2026-12-03)
+- [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
 - [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the number… (2026-12-03)
 - [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-03)
 - [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assi… (2026-12-03)
@@ -1803,8 +1908,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T16
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the nam… (2026-12-02)
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
-- [Studio QA surfaces: setTimeOffset and Play-mode camera limits](learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md) — The game exposes a QA interface \`setTimeOffset {value: seconds}\` that shifts the real clock; day phase is 09–17h. Useful for forcing dayligh… (2026-12-02)
-- [Studio black screenshots = minimized/occluded window](learnings/studio-black-screenshots-minimized-occluded-window.md) — If \`screen_capture\` in Studio MCP returns all-black 3D frames during Play, first check whether the Studio window is minimized or occluded. R… (2026-12-02)
 
 ## Architecture
 
@@ -2389,6 +2492,7 @@ var WIKI_PAGES = [
   { path: "learnings/business-place-ignored-blockid-entirely.md", label: "Business.place ignored blockId entirely", group: "Learnings" },
   { path: "learnings/byte-exact-studio-sync-without-rojo-hash-diff.md", label: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes", group: "Learnings" },
   { path: "learnings/connect-server-sync-listener-after-handler-exists.md", label: "Connect server-sync listener after the handler exists", group: "Learnings" },
+  { path: "learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md", label: "Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound", group: "Learnings" },
   { path: "learnings/day-night-cycle-rules-out-lighting-bakes.md", label: "Day/night cycle is a gameplay signal, ruling out static lighting bakes", group: "Learnings" },
   { path: "learnings/deep-red-post-mortem-lessons.md", label: "Deep Red post-mortem lessons", group: "Learnings" },
   { path: "learnings/delegate-fan-out-failure-modes-429-stream-caps.md", label: "Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports", group: "Learnings" },
@@ -2403,6 +2507,7 @@ var WIKI_PAGES = [
   { path: "learnings/leontycoon-architecture-transfers-to-luau-lune.md", label: "LeonTycoon architecture transfers to Luau/Lune", group: "Learnings" },
   { path: "learnings/leontycoon-campaign-baseline.md", label: "LeonTycoon campaign baseline", group: "Learnings" },
   { path: "learnings/leontycoon-scaffold-maps-to-tycoon.md", label: "LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides", group: "Learnings" },
+  { path: "learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md", label: "Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas", group: "Learnings" },
   { path: "learnings/luau-lsp-joins-rojo-sourcemap-paths.md", label: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute", group: "Learnings" },
   { path: "learnings/lune-require-luau-load-gotchas.md", label: "Lune require + luau.load gotchas", group: "Learnings" },
   { path: "learnings/m2-wave-order-fixed-permits-auctions-offline.md", label: "M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening", group: "Learnings" },

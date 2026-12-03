@@ -1,0 +1,133 @@
+# round-09 QA transcript — critic drive (session-owned fresh playtest, placeId 130801253090344)
+# Every QA line below is the RAW return payload of ReplicatedStorage.Remotes.QACommand:InvokeServer
+# executed from the CLIENT datamodel (the real remote path; server-side execute_luau was never used).
+# Console lines are quoted verbatim from get_console_output.
+
+## 0. BOOT (fresh restart via start_stop_play, boot log = logs/boot-console.txt)
+- handler coverage 35/35 (0 missing, 0 orphaned)
+- [QA] auction wiring: AuctionStartRequest=ok AuctionBidRequest=ok AuctionReply=ok AuctionSync=ok
+  (NOTE: the PRE-restart session's boot printed MISSING for all four — a boot-order race: the QA
+  probe can run before AuctionSystem registers. Fresh boot shows ok. Wart, disclosed.)
+- [WorldGen] street lamps: 44 brass posts / 88 parts (tag StreetLamp), 16 inside the canonical
+  street pose; night pass = Neon globe + PointLight(range 20, brightness 1.5)
+- [LightingSystem] street lamps ON (44)   (clock offset 0 = 00:00 = phase night)
+- [cosmetics] self-test open=true stack="cosmetics" back=true closed=true single=true -> PASS
+- [cosmetics] single instance (registry == settingsPanel.cosmetics: true)
+- [CityLife] pose beats avenue-a 20.6p/5.7c lit 20.6 (beat 8/5) PASS, business-row 14.2p/7.3c
+  lit 14.2 (beat 8/5) PASS, bakery-corner 16.4p/7.7c lit 14.6 (beat 7/4) PASS, old-town
+  15.8p/9.0c lit 14.4 (beat 6/3) PASS, night-street 20.6p/5.7c lit 20.6 (beat 6/2) PASS
+- [perf] world parts=16198 instances=80981 budget=61152 limit=64792 parts=ok instances=over surplus=16189
+- [perf] instances top8: Part=16180 TextLabel=1353 SurfaceGui=922 BillboardGui=391 Model=182
+  UITextSizeConstraint=81 Vector3Value=71 Attachment=54
+- [perf] streaming=unknown (property read failed: StreamingTargetRadius, StreamingMinRadius)
+  radius=1000 min=64 target=1000 verdict=unknown   <- capability-limited reads, disclosed fallback
+- [perf] instances 80981 over the 64792 bound (16189 surplus at 4x parts)
+- [sync] code state round-07-2026-12-02   <- STALE LABEL; content verified round-09 by the fix lines above
+- workspace.StreamingEnabled == true in the LIVE PLACE (client probe) — round-08 REG-3 FIXED
+- [LeaderboardSystem] OrderedDataStore unavailable (502 ...) - boards IN MEMORY, STUDIO PREVIEW
+- [asset-scan] rbxassetid://203785492 absent from place + build — environmental (Assistant plugin), closed
+
+## 1. Fresh profile + placements (records-over-blocks fixture for the Map.counts parity fix)
+== State.dump => {ok=true; result={permits=1; cash=500; businesses=0; day=1; timeOffset=0}}
+== Data.reset => {ok=true; result={clearedBusinesses=0; releasedSlabs=1; cash=500}}
+   (!! releasedSlabs=1 also RELEASED the FTUE starter reservation B23:S77 — see wart §7)
+== Cash.grant {amount=60000} => {ok=true; result=60000}
+== Slab.grant {blockId="B11"} => {ok=true; result={slabs=1; alreadyOwned=false; slabId="B11:S11"}}
+== Business.place {archetypeId="Bakery"} => {ok=true; result={slabId="B11:S11"; archetype="Bakery"; cost=800; cash=59200}}
+== Business.place {archetypeId="Grocer"} => {ok=false; result="no owned slab is free - run Slab.grant first"}
+== Permits.set {value=2} => {ok=true; result=2}
+== Slab.grant {blockId="B11"} => {ok=true; result={slabs=2; alreadyOwned=false; slabId="B11:S12"}}
+== Business.place {archetypeId="Grocer"} => {ok=true; result={slabId="B11:S12"; archetype="Grocer"; cost=1000; cash=58200}}
+
+## 2. FIX #3 — Map.counts counts business RECORDS; header parity (2 records over 1 block)
+== Map.counts {} => {ok=true; result={drift={}; registry={forSale=43; total=48; yours=1; parks=4;
+   owned=1; businessRecords=2; rivals=0; businesses=1};
+   header="48 blocks · 43 for sale · 1 yours · 2 businesses"; blockId=B11;
+   synced={...; businesses=1; ...}; dispatched=true; match=true}}
+CONSOLE:
+  "[QA] Map.counts registry - 48 blocks, 1 owned (1 yours, 0 rivals), 43 for sale, 4 park, 2 business records, 1 block with a business"
+  "[QA] Map.counts business records - 2 record(s) over 1 block(s) with a business"
+  "[map] header \"48 blocks · 43 for sale · 1 yours · 2 businesses\" - registry counts (CitySync v13) match the drawn tiles"
+VERDICT: VERIFIED — records (2) and blocks-with-business (1) are separate labelled fields; the
+header renders the RECORD count (round-08 said "1 business" for 2 records — truth-wording FIXED).
+
+## 3. FIX #2 — Cosmetics back-close at RUNTIME (round-08's reproduced failure)
+Baseline probe: all four scrims Visible=false
+== Cosmetics.open {} => {ok=true; result={dispatched=true}}   -> CosmeticsScrim=true
+== Input.fire {action="back"} => {ok=true; result={action=back; dispatched=true}}
+   -> CosmeticsScrim STILL TRUE, MapScrim closed (the map was open from Map.counts' auto-open)
+   CONSOLE: "[QA] Input.fire back -> handled=true, open panel=cosmetics, map=false, manage=false, settings=false"
+== Cosmetics.open {} (cycle 2) => dispatched   -> CosmeticsScrim=true
+== Input.fire {action="back"} => dispatched    -> CosmeticsScrim=ABSENT (closed)
+   CONSOLE: "[QA] Input.fire back -> handled=true, open panel=nil, map=false, manage=false, settings=false"
+VERDICT: VERIFIED — handled=true and the scrim closes (round-08: handled=false, scrim stuck true).
+WART: with TWO panels open (map + cosmetics) the first back pops the MAP, not the top-most
+panel — the stack is not LIFO. Non-blocking (map+cosmetics co-open is a QA-only state), disclosed.
+
+## 4. FTUE completion (needed to clear the starter card off the world captures)
+- The FTUE starter card ("Pick your first shop") is NOT in the InputMap panel stack — the
+  round-08 hygiene checklist cannot close it; it contaminated my first two aerials
+  (logs/contaminated-aerial-1-ftue-card.jpg, logs/contaminated-aerial-2-levers-card.jpg).
+- Legit completion path driven through the REAL remotes:
+  FtueRequest:FireServer("place","Bakery")  -> refused (not-owned)   [reset had released B23:S77]
+  Slab.grant {slabId="B23:S77"} -> granted;  retry -> refused (chain)  [ADR-006, permits=2]
+  Permits.set {value=3} -> ok;  retry -> "starter Bakery placed FREE on B23:S77, cash 58400 (+200 bonus)"
+  StaffRequest:FireServer("B23:S77","hire",2) -> ok (the levers step needs server-observed hires)
+  FtueRequest:FireServer("step","done") -> "ledger acknowledged - flags.tutorialDone persisted
+  (step=done ...)" + "tutorial complete"
+- WART: there is no QA command to complete/skip the FTUE; a capture session that resets data
+  re-triggers the card and needs this 5-remote dance. Recommend QA `Ftue.complete {}`.
+
+## 5. FIX #1 — street lamps judged IN PIXELS at the canonical night pose
+- Clock.set {hour=22,minute=0}; Camera.spec {pose="night"}; probes BEFORE the shot:
+  ClockTime=22.01 Brightness=0.9 Ambient=(0.149,0.188,0.259) OutdoorAmbient=(0.173,0.227,0.314)
+  CamType=Scriptable CFrame=352,13,140; enabled PointLights=54; Neon parts=534;
+  parts within 90 studs of the pose eye=1447 (world present on the client)
+- CAPTURE: shots/night-street.jpg — lamp globes glowing with warm POOLS on pavement/grass, lit
+  shop windows (teal/yellow), starfield, signs readable at night, citizens visible.
+  VERDICT: FIX #1 VERIFIED IN PIXELS (boot numbers AND the render agree).
+- (Four black frames were shot before this one — CRITIC-SIDE window occlusion, not the game:
+  md5 of two of them is IDENTICAL (logs/black-frames/), the known degenerate signature. Keeper
+  loop (ShowWindow 9 + SetForegroundWindow) restored the window and the re-shoot renders.)
+  FAIRNESS CORRECTION: round-08's "black night-avenue" reject was very likely the same
+  artifact — the pose renders fine.
+
+## 6. FIX #5 — perf audit judged
+- Audit lines print again (see §0) — round-08 REG-2 FIXED (streaming reads pcall'd + disclosed).
+- StreamingEnabled TRUE in the live place — round-08 REG-3 FIXED (client probe, §0).
+- fps=60 level=0 all session; boot mem 2489 MB flagged "over" (Studio process total, disclosed).
+- The bound math is now STREAMING-SENSITIVE: bound = 4 x CLIENT-VISIBLE parts. Streaming culls
+  the client view (parts 20175 -> 16198 vs the pre-restart boot), so the bound SHRINKS while the
+  client instance count stays ~81k -> surplus swung 4,970 -> 16,189 (+25%) from streaming alone.
+  The legibility cost is real: BillboardGui 391 + SurfaceGui 922 + TextLabel 1353 = 2,666
+  instances — and it bought the first fully legible signage round (A2). Judgment: keep the
+  legibility; FIX THE BOUND (server-side part count or the fixed budget) and then run a
+  reduction pass against an honest number.
+
+## 7. Session warts (disclosed, non-blocking)
+- Data.reset releases the FTUE starter reservation (§4).
+- Panel stack not LIFO (§3).
+- '[QA] auction wiring' boot-order race (§0).
+- '[sync] code state round-07-2026-12-02' stale label (§0).
+- map touch targets: 11/59 at least 56 px (48 map cells below the mobile touch floor).
+- Leaderboards panel KEY section: "You are #7 of 8 owner colours" collides with the $500 price
+  row region (visible in shots/ui-leaderboards-OPEN.jpg).
+
+## 8. Motion (rail, live workspace sampling 5.0 s apart, client datamodel)
+- T0: 10 consist parts avgPos=616.00, 2.97, 35.08
+- T5: 10 consist parts avgPos=616.00, 2.97, 24.54   -> 10.54 studs / 5.0 s (≈2.1 studs/s) along z
+
+## 9. Camera.spec drift lines (real, verbatim)
+- plaza: "[QA] Camera.spec plaza -> viewport=1413x865 DRIFT dx=-277 dy=-215 expected=1690x1080
+  - WARNING this frame cannot be blind-compared with an earlier round hold=30s holding=true
+  cframe=280, 10, 246 look=0, -0.10468478500843048, -0.9945054650306702"
+- street det-1 AND det-2 (5 s apart): "...cframe=36, 13, 36 look=-0.702246904373169,
+  -0.11704115569591522, -0.702246904373169" — IDENTICAL to 15 decimals across both shots;
+  frames md5-DISTINCT (world animated). "[camera] qa-hold released (30s window) - camera handed back"
+
+## 10. Capture hygiene log (per world shot)
+For EVERY world capture: Input.fire back x1-3 -> all four scrims probed Visible=false ->
+pose (Camera.spec or beat-CFrame hold) -> screen_capture -> md5 distinct from prior shots.
+Deviation disclosed: FTUE starter card was NOT in the panel stack (found via pixels, fixed §4);
+one night-aerial frame was shot during a custom-hold vs CameraRig-hold conflict
+(logs/contaminated-night-aerial-1-hold-conflict.jpg) and was discarded + re-shot.

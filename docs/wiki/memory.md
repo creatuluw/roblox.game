@@ -8,13 +8,13 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T17:04:01.974Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19:42:14.892Z.
 
 ## Recent Decisions
 
 - [LeonTycoon: plots-first world, ~10% permanent NPC buildings](decisions/leontycoon-plots-first-npc-buildings.md) — Plots-first city with 10% NPC buildings (2026-12-02)
 - [ADR-006: permit gate is a per-business chain](decisions/adr-006-permit-gate-per-business-chain.md) — Locked: business slot N+1 unlocks only after business N posts 3 consecutive profitable real-time days (net settlement, ADR-005) — each busin… (2026-12-01)
-- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Recommendation on the table: Option A (cosmetics-only) for v1. Gameplay-adjacent boosts (C) conflict with ADR-008's NPC-only deterministic d… (2026-12-01)
+- [Monetization direction for v1: cosmetics-only](decisions/monetization-direction-for-v1-cosmetics-only.md) — Locked in ADR-013 (the user chose option a): cosmetics-only for v1. Gameplay-adjacent boosts (b) conflict with ADR-008's NPC-only determinis… (2026-12-01)
 - [ADR-012: Onboarding starter economics](decisions/adr-012-onboarding-starter-economics.md) — Locked: players start with a free low-prestige district slab, a free first business drawn from a starter set, and a cash cushion. A budget/a… (2026-12-01)
 - [ADR-011: focused v1 archetype catalog, config-driven](decisions/adr-011-focused-v1-archetype-catalog-config-driven.md) — Locked ~10–14 archetypes for v1 covering day/night and commodity diversity; era progression deferred. Archetype data (commodities, operating… (2026-12-01)
 - [ADR-009: Pooled demand ledger + cosmetic citizen pool](decisions/adr-009-pooled-demand-ledger-cosmetic-citizen-pool.md) — Major architecture decision locked: a pooled demand ledger engine plus a cosmetic citizen pool for MT-style crowd feel. Budget caps: ≤400 pe… (2026-12-01)
@@ -49,7 +49,8 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T17
 
 ## Recent Learnings — development patterns
 
-- [Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-a-json-array-literal-is-a-string-not-.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
+- [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions: (2026-12-03)
+- [Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
 - [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **`games/leon-tycoon/src/shared/PerfBudget.luau` is the ONE place the §13 technical budget exists** (new in round-09). Previously the number… (2026-12-03)
 - [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in `WorldGenPlan.plan()`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-03)
 - [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: `Script.Source` / `ModuleScript.Source` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assi… (2026-12-03)
@@ -68,7 +69,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T17
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife `supervise()` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing `blockId=B44` to `Business.place` silently fell through to auto-pick because the function never read `blockId`. Now resolves the nam… (2026-12-02)
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
-- [Studio QA surfaces: setTimeOffset and Play-mode camera limits](learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md) — The game exposes a QA interface `setTimeOffset {value: seconds}` that shifts the real clock; day phase is 09–17h. Useful for forcing dayligh… (2026-12-02)
 
 ## Architecture
 

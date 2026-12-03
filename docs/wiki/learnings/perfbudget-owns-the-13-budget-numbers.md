@@ -3,6 +3,7 @@ type: Learning
 title: PerfBudget owns the §13 budget numbers
 description: **`games/leon-tycoon/src/shared/PerfBudget.luau` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
 tags: [leon-tycoon, perf, budget, round-09]
+resource: games/leon-tycoon/src/shared/PerfBudget.luau
 timestamp: "2026-12-03T16:48:49.784Z"
 ---
 

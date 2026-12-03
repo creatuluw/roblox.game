@@ -1,0 +1,7 @@
+# PRE-RESTART console (the session that was already running when this critic attached).
+# Kept as evidence for the auction-wiring boot-order race: this boot printed
+# "[QA] auction wiring: AuctionStartRequest=MISSING AuctionBidRequest=MISSING AuctionReply=MISSING AuctionSync=MISSING"
+# while the fresh restart boot prints ok x4 (AuctionSystem registers between the two prints).
+# Also shows the pre-restart perf numbers with streaming OFF: parts=20175 instances=85670
+# budget=61152 limit=80700 surplus=4970; BillboardGui=495 SurfaceGui=1161 TextLabel=1696.
+# (The brief's numbers come from THIS boot; the round-09 pack was judged against the FRESH boot.)

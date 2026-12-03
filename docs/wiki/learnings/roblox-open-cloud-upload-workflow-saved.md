@@ -3,6 +3,7 @@ type: Learning
 title: "Roblox Open Cloud upload workflow: Saved vs published versions"
 description: Uploading a build via Open Cloud saves a new version (e.g. version 6) but does NOT make it live to players — the server only runs the new version when it's late
 tags: [roblox, deployment, studio-mcp]
+resource: docs/reference/procedures.md
 timestamp: "2026-12-01T20:07:58.448Z"
 ---
 
