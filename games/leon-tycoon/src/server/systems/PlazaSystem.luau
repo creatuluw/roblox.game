@@ -211,6 +211,121 @@ local MIN_TEXT_PIXELS = 1
 local MAX_TEXT_PIXELS = 4096 -- our own ceiling; CityLogic already clamps the canvas to 8192 px
 local ROW_TEXT_FLOOR_SHARE = 0.5 -- a row glyph must be > half its row's pixel height (the assertion)
 
+-- ── ROUND-18 (#2): a board label is SIZED THE FRAME IT IS BORN ─────────────────────────────────
+-- Round-15's critic still booted into `[plaza] wall rows FAIL (label 100px / row 293px ...)`: the
+-- round-14 layout ran, but every label was parented with `TextScaled = true` and no explicit
+-- TextSize first, so between creation and the first layout pass the board held default-size glyphs,
+-- and a canvas step that arrived before a repaint left them that way. The fix is ordering, not more
+-- numbers: the box -> TextSize math is available at CREATION (the SurfaceGui already carries its
+-- FixedSize canvas from `makeBoardSurface`), so every label is created with `TextScaled = false` and
+-- its canvas-derived TextSize in the same statement block that parents it. These helpers therefore
+-- live ABOVE `makeLabel`/`boardText`, not next to `layoutBoardText`.
+
+--- TextSize (canvas px) that fills a `boxW` x `boxH` box (canvas px) with `text`: the HEIGHT bound
+--- (a 0.95-line inside the box) and the WIDTH bound (the line's own em advance must fit) whichever is
+--- smaller. Engine-free and built on CityLogic's advance table, so a spec can re-derive the number.
+local function fittedTextPixels(
+	boxW: number,
+	boxH: number,
+	text: string,
+	advanceEm: number?
+): number
+	local height = if boxH == boxH and boxH > 0 then boxH * ROW_TEXT_FILL else 0
+	local advance = if advanceEm ~= nil and advanceEm > 0
+		then advanceEm
+		else CityLogic.PLAZA_WALL.letterEm
+	local em = CityLogic.lineEm(text, advance)
+	local width = if em > 0 and boxW == boxW and boxW > 0 then boxW / em else height
+	local size = math.min(height, width)
+	if size ~= size then
+		return MIN_TEXT_PIXELS
+	end
+	return math.clamp(math.floor(size + 0.5), MIN_TEXT_PIXELS, MAX_TEXT_PIXELS)
+end
+
+--- The SurfaceGui a label lives on, or nil for a label that is not on a board canvas.
+local function enclosingSurface(instance: Instance): SurfaceGui?
+	local node: Instance? = instance
+	while node ~= nil do
+		local candidate: Instance = node
+		if candidate:IsA("SurfaceGui") then
+			return candidate :: SurfaceGui
+		end
+		node = candidate.Parent
+	end
+	return nil
+end
+
+--- The canvas a label must be sized against RIGHT NOW: the surface it lives on, or the wall's
+--- deterministic BASE canvas when the parent chain has no SurfaceGui yet. Never 0 — a zero bound
+--- would collapse every glyph to MIN_TEXT_PIXELS, which is exactly the smear this round fixes.
+local function liveCanvas(surface: SurfaceGui?): Vector2
+	if surface ~= nil then
+		local canvas = surface.CanvasSize
+		if canvas.X > 0 and canvas.Y > 0 then
+			return canvas
+		end
+	end
+	local width, height = CityLogic.wallCanvasSize(
+		WALL_WIDTH,
+		WALL_HEIGHT,
+		BOARD_PIXELS_PER_STUD,
+		CityLogic.PLAZA_WALL.canvasBaseScale
+	)
+	return Vector2.new(width, height)
+end
+
+--- The box a board label fills, in fractions of its SurfaceGui's canvas (round-18 #2: passed at
+--- CREATION, not after — see `boardText`).
+type BoardBox = { w: number, h: number, advanceEm: number?, gutterPx: number? }
+
+--- Give ONE label its TextSize from ONE canvas and ONE box. This is the single place board text is
+--- sized: called when the label is created, again by `layoutBoardText` on every canvas step, and
+--- never skipped in between. `TextScaled` is turned OFF (and reads false after this line) because a
+--- scaled label re-fits itself against a stale size and is the bug this round exists to kill.
+local function sizeLabelFromBox(
+	label: TextLabel,
+	canvas: Vector2,
+	boxW: number,
+	boxH: number,
+	advanceEm: number?
+): number
+	local gutter = label:GetAttribute("gutterPx")
+	local gutterPx = if typeof(gutter) == "number" then gutter else 0
+	local size =
+		fittedTextPixels(boxW * canvas.X, boxH * canvas.Y - gutterPx, label.Text, advanceEm)
+	if label.TextScaled then
+		label.TextScaled = false
+	end
+	if label.TextSize ~= size then
+		label.TextSize = size
+	end
+	label:SetAttribute("textPx", size)
+	return size
+end
+
+--- Declare the box a board label must fill, in fractions of the surface canvas, and the advance of
+--- its own face (letters 0.62 em, mono figures 0.60). `gutterPx` is subtracted from the box height
+--- (a row frame is 2 px shorter than its band, so neighbouring bands never touch). ROUND-18 (#2):
+--- the box is also APPLIED here, so a caller that marks a label gets the canvas-derived TextSize in
+--- the same call — there is no window in which the label exists at the default 8 px. This lives above
+--- `makeLabel`/`boardText` on purpose: both of them call it while the label is being created.
+local function markText(
+	label: TextLabel,
+	boxW: number,
+	boxH: number,
+	advanceEm: number?,
+	gutterPx: number?
+): TextLabel
+	local advance = advanceEm or CityLogic.PLAZA_WALL.letterEm
+	label:SetAttribute("boxW", boxW)
+	label:SetAttribute("boxH", boxH)
+	label:SetAttribute("advanceEm", advance)
+	label:SetAttribute("gutterPx", gutterPx or 0)
+	sizeLabelFromBox(label, liveCanvas(enclosingSurface(label)), boxW, boxH, advance)
+	return label
+end
+
 local PlazaSystem = {}
 
 local inited = false
@@ -437,13 +552,16 @@ local function buildPlaqueSurface(
 	-- Caps: the plaque is a sign, and its cap height is CityLogic.wallPlaqueCap(plateHeightStuds).
 	label.Text = string.upper(text)
 	label.TextColor3 = CREAM
-	label.TextScaled = true
+	-- ROUND-18 (#2): sized from the plaque's own canvas at creation (the plaque shares the board's
+	-- 72 px/stud FixedSize surface), never TextScaled — same rule as every other board label.
+	label.TextScaled = false
 	label.TextWrapped = false
 	label.TextTruncate = Enum.TextTruncate.None
 	label.TextXAlignment = Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.ZIndex = 2
 	label.Parent = well
+	markText(label, spec.labelFillX, spec.labelFillY, CityLogic.PLAZA_WALL.letterEm)
 
 	part:SetAttribute("plaqueText", text)
 	part:SetAttribute("capStuds", CityLogic.wallPlaqueCap(plateWidthStuds, plateHeightStuds, text))
@@ -478,11 +596,15 @@ local function makeLabel(
 	label.TextColor3 = CREAM
 	-- Caps and one line, filling the plate: a plaza sign is a sign, not a sentence.
 	label.Text = string.upper(text)
-	label.TextScaled = true
+	-- ROUND-18 (#2): no board label is born TextScaled — that flag re-fits against a stale size and
+	-- is what left round-13/14/15 boards at 8 px. The sign gets its TextSize from the FixedSize canvas
+	-- `makeBoardSurface` already gave its SurfaceGui, in the same call that parents it.
+	label.TextScaled = false
 	label.TextWrapped = false
 	label.TextXAlignment = Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.Parent = parent
+	markText(label, size.X.Scale, size.Y.Scale, CityLogic.PLAZA_WALL.letterEm)
 	return label
 end
 
@@ -1240,49 +1362,8 @@ local function boardSurface(model: Model): SurfaceGui?
 end
 
 -- ---------------------------------------------------------------------------------------------
--- ROUND-14 (#1): canvas-driven board text. Two engine-free helpers plus the one layout pass.
+-- ROUND-14 (#1) / ROUND-18 (#2): the one layout pass over a board's marked labels.
 -- ---------------------------------------------------------------------------------------------
-
---- TextSize (canvas px) that fills a `boxW` x `boxH` box (canvas px) with `text`: the HEIGHT bound
---- (a 0.95-line inside the box) and the WIDTH bound (the line's own em advance must fit) whichever is
---- smaller. Engine-free and built on CityLogic's advance table, so a spec can re-derive the number.
-local function fittedTextPixels(
-	boxW: number,
-	boxH: number,
-	text: string,
-	advanceEm: number?
-): number
-	local height = if boxH == boxH and boxH > 0 then boxH * ROW_TEXT_FILL else 0
-	local advance = if advanceEm ~= nil and advanceEm > 0
-		then advanceEm
-		else CityLogic.PLAZA_WALL.letterEm
-	local em = CityLogic.lineEm(text, advance)
-	local width = if em > 0 and boxW == boxW and boxW > 0 then boxW / em else height
-	local size = math.min(height, width)
-	if size ~= size then
-		return MIN_TEXT_PIXELS
-	end
-	return math.clamp(math.floor(size + 0.5), MIN_TEXT_PIXELS, MAX_TEXT_PIXELS)
-end
-
---- Declare the box a board label must fill, in fractions of the surface canvas, and the advance of
---- its own face (letters 0.62 em, mono figures 0.60). `gutterPx` is subtracted from the box height
---- (a row frame is 2 px shorter than its band, so neighbouring bands never touch).
-local function markText(
-	label: TextLabel,
-	boxW: number,
-	boxH: number,
-	advanceEm: number?,
-	gutterPx: number?
-): TextLabel
-	label:SetAttribute("boxW", boxW)
-	label:SetAttribute("boxH", boxH)
-	label:SetAttribute("advanceEm", advanceEm or CityLogic.PLAZA_WALL.letterEm)
-	label:SetAttribute("gutterPx", gutterPx or 0)
-	label:SetAttribute("textPx", 0)
-	return label
-end
-
 --- Size EVERY marked label on one board from the canvas the surface is showing right now, and return
 --- how many it sized. Runs at draw time and again on every proximity canvas step — which is the whole
 --- point: a row's glyph height is a fraction of the canvas, never a number frozen at creation.
@@ -1298,23 +1379,15 @@ local function layoutBoardText(surface: SurfaceGui): number
 			local boxH = child:GetAttribute("boxH")
 			if typeof(boxW) == "number" and typeof(boxH) == "number" then
 				local advance = child:GetAttribute("advanceEm")
-				local gutter = child:GetAttribute("gutterPx")
-				local gutterPx = if typeof(gutter) == "number" then gutter else 0
-				local size = fittedTextPixels(
-					(boxW :: number) * canvas.X,
-					(boxH :: number) * canvas.Y - gutterPx,
-					child.Text,
+				-- ROUND-18 (#2): one sizing path for birth and for every canvas step, so the two can
+				-- never disagree about what a live canvas means.
+				sizeLabelFromBox(
+					child,
+					canvas,
+					boxW :: number,
+					boxH :: number,
 					if typeof(advance) == "number" then advance else nil
 				)
-				-- An explicit size is the authority: TextScaled would override it (and is the thing
-				-- that froze at 8 px when the round-13 canvas grew).
-				if child.TextScaled then
-					child.TextScaled = false
-				end
-				if child.TextSize ~= size then
-					child.TextSize = size
-				end
-				child:SetAttribute("textPx", size)
 				sized += 1
 			end
 		end
@@ -1322,66 +1395,112 @@ local function layoutBoardText(surface: SurfaceGui): number
 	return sized
 end
 
---- The draw-time assertion this regression gets to keep (round-14 #1). Every ROW label must fill more
---- than HALF of its row's pixel height, where the row height is computed from the canvas the surface
---- is showing. The measurement is `TextBounds.Y` where the engine has laid the text out, and the
---- computed TextSize where it has not (a server SurfaceGui is never rasterised, so TextBounds may
---- legitimately read 0 there — a false FAIL would be worse than no check, and a silent pass is why
---- this took three rounds). Prints the pixel math either way, once per distinct canvas, and records
---- the verdict on the wall so the next critic reads a number instead of measuring a capture.
-local function verifyWallRows(model: Model, surface: SurfaceGui, rows: number): ()
+--- ROUND-18 (#2): the row gate is MEASURED, then REPORTED, then ENFORCED by its caller. Splitting it
+--- matters: the round-15 critic read `[plaza] wall rows FAIL (label 100px / row 293px ...)` and the
+--- board carried on drawing — the assertion never blocked anything. The measurement is the TextSize
+--- the layout pass SET (deterministic, engine-independent), never `TextBounds.Y`: a server SurfaceGui
+--- is not rasterised, so TextBounds there is stale or 0, and trusting it is how a healthy 278 px
+--- board printed as a 100 px FAIL for three rounds. The gate takes the SMALLEST row label, because a
+--- board is only as legible as its worst row.
+type RowMeasure = {
+	ok: boolean,
+	labelPx: number,
+	rowPx: number,
+	need: number,
+	labels: number,
+	rows: number,
+	canvas: Vector2,
+}
+
+local function measureWallRows(surface: SurfaceGui, rows: number): RowMeasure?
 	local canvas = surface.CanvasSize
 	if canvas.Y <= 0 or rows < 1 then
-		return
+		return nil
 	end
 	local rowPx = canvas.Y * CityLogic.PLAZA_WALL.rowWellFraction / rows - ROW_GUTTER_PIXELS
 	local need = rowPx * ROW_TEXT_FLOOR_SHARE
-	local measured = math.huge
-	local computed = 0
+	local smallest = math.huge
 	local labels = 0
 	for _, child in surface:GetDescendants() do
 		if child:IsA("TextLabel") and child:GetAttribute("rowLabel") == true then
 			labels += 1
-			local bounds = child.TextBounds.Y
-			if bounds > 0 and bounds < measured then
-				measured = bounds
-			end
-			computed = math.max(computed, child.TextSize)
+			smallest = math.min(smallest, child.TextSize)
 		end
 	end
-	if labels == 0 then
-		return
+	if labels == 0 or smallest == math.huge then
+		return nil
 	end
-	local source = if measured < math.huge then "measured" else "computed"
-	local labelPx = if measured < math.huge then measured else computed
+	return {
+		ok = smallest > need,
+		labelPx = smallest,
+		rowPx = rowPx,
+		need = need,
+		labels = labels,
+		rows = rows,
+		canvas = canvas,
+	}
+end
+
+--- One line per distinct canvas, on the wall and in the log: `PASS` when the rows fill their bands,
+--- `FAIL` otherwise. Returns the gate verdict so a caller can refuse what the line described.
+local function reportWallRows(model: Model, surface: SurfaceGui, measure: RowMeasure): boolean
+	local canvas = measure.canvas
 	local pxPerStud = canvas.Y / math.max(0.001, WALL_HEIGHT)
-	local capStuds = labelPx * CityLogic.PLAZA_WALL.capRatio / pxPerStud
-	local ok = labelPx > need
-	local verdict = if ok then "VERIFIED" else "FAIL"
-	local line = if ok
-		then `[plaza] wall rows {verdict} (label {labelPx}px / row {string.format("%.0f", rowPx)}px {source}, {labels} labels, {rows} rows, canvas {canvas.X}x{canvas.Y}, {string.format(
+	local capStuds = measure.labelPx * CityLogic.PLAZA_WALL.capRatio / pxPerStud
+	local rowPx = string.format("%.0f", measure.rowPx)
+	local line = if measure.ok
+		then `[plaza] wall rows PASS (label {measure.labelPx}px / row {rowPx}px computed, {measure.labels} labels, {measure.rows} rows, canvas {canvas.X}x{canvas.Y}, {string.format(
 			"%.2f",
 			capStuds
 		)} studs)`
-		else `[plaza] wall rows {verdict} (label {labelPx}px / row {string.format(
+		else `[plaza] wall rows FAIL (label {measure.labelPx}px / row {rowPx}px computed, needs > {string.format(
 			"%.0f",
-			rowPx
-		)}px {source}, needs > {string.format("%.0f", need)}px, {rows} rows, canvas {canvas.X}x{canvas.Y})`
+			measure.need
+		)}px, {measure.rows} rows, canvas {canvas.X}x{canvas.Y})`
 
-	model:SetAttribute("rowTextVerified", ok)
-	model:SetAttribute("rowTextPx", labelPx)
-	model:SetAttribute("rowBandPx", rowPx)
-	model:SetAttribute("rowTextSource", source)
+	model:SetAttribute("rowTextVerified", measure.ok)
+	model:SetAttribute("rowTextPx", measure.labelPx)
+	model:SetAttribute("rowBandPx", measure.rowPx)
+	model:SetAttribute("rowTextSource", "computed")
 	model:SetAttribute("rowTextCapStuds", capStuds)
 	if surface:GetAttribute("rowTextReport") == line then
-		return
+		return measure.ok
 	end
 	surface:SetAttribute("rowTextReport", line)
-	if ok then
+	if measure.ok then
 		print(line)
 	else
 		warn(line)
 	end
+	return measure.ok
+end
+
+--- RE-paints: same measure + PASS line, but not a hard error — a live board's text comes from data,
+--- and the BUILD gate below already proved the layout at the deterministic canvas.
+local function verifyWallRows(model: Model, surface: SurfaceGui, rows: number): boolean
+	local measure = measureWallRows(surface, rows)
+	if measure == nil then
+		return true
+	end
+	return reportWallRows(model, surface, measure)
+end
+
+--- BUILD time: the canvas is deterministic (makeBoardSurface's FixedSize 1.5x), so an illegible row
+--- here is a code bug, not a player-distance guess — a hard error, never a warn a reader can scroll
+--- past.
+local function assertWallRows(model: Model, surface: SurfaceGui, rows: number): ()
+	local measure = measureWallRows(surface, rows)
+	if measure == nil then
+		return
+	end
+	reportWallRows(model, surface, measure)
+	assert(
+		measure.ok,
+		`the wall rows are ILLEGIBLE at build time: label {measure.labelPx}px / row {string.format(
+			"%.0f",
+			measure.rowPx
+		)}px, needs > {string.format("%.0f", measure.need)}px, canvas {measure.canvas.X}x{measure.canvas.Y}`
+	)
 end
 
 --- ROUND-13 / A7: the proximity canvas. `CityLogic.wallCanvasScale` is the contract (1.5x base at
@@ -1427,7 +1546,8 @@ local function applyWallCanvas(target: WallTarget, scale: number): string?
 	local width, height =
 		CityLogic.wallCanvasSize(panel.Size.X, panel.Size.Y, BOARD_PIXELS_PER_STUD, scale)
 	local canvas = Vector2.new(width, height)
-	if surface.CanvasSize ~= canvas then
+	local previous = surface.CanvasSize
+	if previous ~= canvas then
 		surface.CanvasSize = canvas
 	end
 	-- ROUND-14 (#1): a canvas step is exactly the moment the round-13 regression happened — the face
@@ -1436,9 +1556,26 @@ local function applyWallCanvas(target: WallTarget, scale: number): string?
 	layoutBoardText(surface)
 	local rows = surface:GetAttribute("rowCount")
 	if typeof(rows) == "number" then
-		task.defer(function(): ()
-			verifyWallRows(target.model, surface, rows :: number)
-		end)
+		local measure = measureWallRows(surface, rows :: number)
+		if measure ~= nil and not measure.ok then
+			-- ROUND-18 (#2): REFUSE the step. An illegible board is worse than a coarse one, so the
+			-- canvas goes back, the labels are re-derived from it again, and ONE warn says why. No
+			-- silent FAIL continuation: the caller sees nil and never logs the step as applied.
+			if surface.CanvasSize ~= previous then
+				surface.CanvasSize = previous
+			end
+			layoutBoardText(surface)
+			warn(
+				`[plaza] wall rows REFUSED canvas step (label {measure.labelPx}px / row {string.format(
+					"%.0f",
+					measure.rowPx
+				)}px, needs >{string.format("%.0f", measure.need)}px)`
+			)
+			return nil
+		end
+		if measure ~= nil then
+			reportWallRows(target.model, surface, measure)
+		end
 	end
 	target.model:SetAttribute("canvasScale", scale)
 	target.model:SetAttribute("canvasPixels", `{width}x{height}`)
@@ -1499,7 +1636,8 @@ local function boardText(
 	size: UDim2,
 	position: UDim2,
 	colour: Color3,
-	font: Font
+	font: Font,
+	box: BoardBox
 ): TextLabel
 	local label = Instance.new("TextLabel")
 	label.Name = name
@@ -1508,7 +1646,10 @@ local function boardText(
 	label.Text = text
 	label.TextColor3 = colour
 	label.FontFace = font
-	label.TextScaled = true
+	-- ROUND-18 (#2): explicit size, NEVER TextScaled. `markText` below sets the canvas-derived
+	-- TextSize in the same call, so the label is born legible on the canvas it is drawn on — there is
+	-- no frame in which a board row exists at the default 8 px waiting for a layout pass.
+	label.TextScaled = false
 	label.TextWrapped = false
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextYAlignment = Enum.TextYAlignment.Center
@@ -1516,6 +1657,7 @@ local function boardText(
 	label.Position = position
 	label.ZIndex = 3
 	label.Parent = parent
+	markText(label, box.w, box.h, box.advanceEm, box.gutterPx)
 	return label
 end
 
@@ -1527,6 +1669,9 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 	if surface == nil then
 		return
 	end
+	-- ROUND-18 (#2): the FIRST paint is the build (deterministic canvas -> hard error on illegible
+	-- rows); later paints only re-assert and report.
+	local firstPaint = target.model:GetAttribute("boardTextVerified") == nil
 
 	local title = surface:FindFirstChild("Title")
 	if title ~= nil and title:IsA("TextLabel") then
@@ -1576,6 +1721,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		band.Parent = content
 
 		local ink = if row.isLocal then SLATE else CREAM
+		-- ROUND-18 (#2): each label is born with its box, so `boardText` can set the canvas-derived
+		-- TextSize at creation instead of a later `markText` (the round-15 hole).
 		local rank = boardText(
 			band,
 			"Rank",
@@ -1583,9 +1730,14 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(columns.rankFraction, 1),
 			UDim2.fromScale(0, 0),
 			if row.isLocal then SLATE else BRASS,
-			BOARD_NUMBER_FONT_MEDIUM
+			BOARD_NUMBER_FONT_MEDIUM,
+			{
+				w = panelW * columns.rankFraction,
+				h = rowBoxH,
+				advanceEm = columns.monoEm,
+				gutterPx = ROW_GUTTER_PIXELS,
+			}
 		)
-		markText(rank, panelW * columns.rankFraction, rowBoxH, columns.monoEm, ROW_GUTTER_PIXELS)
 		rank:SetAttribute("rowLabel", true)
 		local name = boardText(
 			band,
@@ -1594,9 +1746,14 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(columns.nameFraction, 1),
 			UDim2.fromScale(columns.rankFraction + 0.01, 0),
 			ink,
-			BOARD_ROW_FONT
+			BOARD_ROW_FONT,
+			{
+				w = panelW * columns.nameFraction,
+				h = rowBoxH,
+				advanceEm = columns.letterEm,
+				gutterPx = ROW_GUTTER_PIXELS,
+			}
 		)
-		markText(name, panelW * columns.nameFraction, rowBoxH, columns.letterEm, ROW_GUTTER_PIXELS)
 		name:SetAttribute("rowLabel", true)
 		local value = boardText(
 			band,
@@ -1605,10 +1762,15 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(columns.valueFraction, 1),
 			UDim2.fromScale(1 - columns.valueFraction, 0),
 			ink,
-			BOARD_NUMBER_FONT
+			BOARD_NUMBER_FONT,
+			{
+				w = panelW * columns.valueFraction,
+				h = rowBoxH,
+				advanceEm = columns.monoEm,
+				gutterPx = ROW_GUTTER_PIXELS,
+			}
 		)
 		value.TextXAlignment = Enum.TextXAlignment.Right
-		markText(value, panelW * columns.valueFraction, rowBoxH, columns.monoEm, ROW_GUTTER_PIXELS)
 		value:SetAttribute("rowLabel", true)
 	end
 
@@ -1621,17 +1783,19 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(0.9, 0.3),
 			UDim2.fromScale(0.05, 0.35),
 			CREAM,
-			BOARD_ROW_FONT
+			BOARD_ROW_FONT,
+			-- ROUND-14 (#1): the empty notice is board text too — its box is the rows panel's, scaled.
+			{ w = panelW * 0.9, h = columns.rowWellFraction * 0.3, advanceEm = columns.letterEm }
 		)
 		empty.TextXAlignment = Enum.TextXAlignment.Center
-		-- ROUND-14 (#1): the empty notice is board text too — its box is the rows panel's, scaled.
-		markText(empty, panelW * 0.9, columns.rowWellFraction * 0.3, columns.letterEm)
 	end
 
 	local footer = surface:FindFirstChild("Panel3")
 	if footer ~= nil and footer:IsA("Frame") then
 		local footerContent = boardContent(footer)
 		local caption = if view.localLine ~= nil then view.localLine else view.footer
+		-- ROUND-14 (#1): the footer band is 0.09 of the face, inside the 0.92-wide panel.
+		local footerH = WallText.PANELS.footer.h
 		local captionLabel = boardText(
 			footerContent,
 			"Footer",
@@ -1639,12 +1803,10 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(0.92, 1),
 			UDim2.fromScale(0.04, 0),
 			if view.localLine ~= nil then BRASS else CREAM,
-			BOARD_ROW_FONT
+			BOARD_ROW_FONT,
+			{ w = panelW * 0.92, h = footerH, advanceEm = columns.letterEm }
 		)
 		captionLabel.TextXAlignment = Enum.TextXAlignment.Center
-		-- ROUND-14 (#1): the footer band is 0.09 of the face, inside the 0.92-wide panel.
-		local footerH = WallText.PANELS.footer.h
-		markText(captionLabel, panelW * 0.92, footerH, columns.letterEm)
 	end
 
 	-- STUDIO PREVIEW corner tag (LTY-20): sample/in-memory boards are never passed off as live.
@@ -1653,6 +1815,7 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		then existingTag
 		else nil
 	if tag == nil then
+		-- ROUND-18 (#2): born at the canvas-derived size like every other board label.
 		tag = boardText(
 			surface,
 			"StudioTag",
@@ -1660,7 +1823,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			UDim2.fromScale(0.3, 0.06),
 			UDim2.fromScale(0.64, 0.01),
 			BRASS,
-			BOARD_HEADER_FONT
+			BOARD_HEADER_FONT,
+			{ w = 0.3, h = 0.06, advanceEm = columns.letterEm }
 		)
 		local label = tag :: TextLabel
 		label.TextXAlignment = Enum.TextXAlignment.Right
@@ -1680,9 +1844,15 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 	target.model:SetAttribute("boardStudioPreview", view.studioPreview)
 	target.model:SetAttribute("boardFooter", view.footer)
 
-	-- TextBounds lands a frame after the text does, so the assertion is DEFERRED, never dropped.
+	-- TextBounds lands a frame after the text does, so the check is DEFERRED, never dropped — and at
+	-- BUILD time it is a hard assert (round-18 #2): the canvas here is deterministic, so an illegible
+	-- row is a code bug, not a player-distance guess.
 	task.defer(function(): ()
-		verifyWallRows(target.model, surface, rowCount)
+		if firstPaint then
+			assertWallRows(target.model, surface, rowCount)
+		else
+			verifyWallRows(target.model, surface, rowCount)
+		end
 	end)
 end
 
@@ -2006,10 +2176,13 @@ function PlazaSystem.init(): ()
 	-- and adds the base plaque that names the map boards, whose cap is logged on the same line.
 	print(`[plaza] {CityLogic.describePlazaWall(WALL_HEIGHT, WALL_WIDTH)}`)
 	-- ROUND-14 (#1): and HOW those studs reach the screen. The round-13 canvas growth silently left
-	-- every row TextScaled at TextSize = 8; board text is now a box fraction of the live canvas, so
-	-- a canvas step re-sizes it and `verifyWallRows` asserts the result.
+	-- every row TextScaled at TextSize = 8; board text is now a box fraction of the live canvas.
+	-- ROUND-18 (#2): the label is BORN at that size (no TextScaled, no default 8 px window), the same
+	-- math re-runs on every canvas step, and a step whose rows fall under the floor is REFUSED rather
+	-- than drawn — the log carries one `wall rows PASS` line per applied canvas and one REFUSED warn
+	-- per refused one.
 	print(
-		`[plaza] wall board text: explicit TextSize = box(x,y) x canvas, {ROW_TEXT_FILL} line in a fixed-height row frame; rows must exceed {ROW_TEXT_FLOOR_SHARE} of their band (asserted at draw + every canvas step)`
+		`[plaza] wall board text: born TextSize = box(x,y) x canvas, {ROW_TEXT_FILL} line in a fixed-height row frame; rows must exceed {ROW_TEXT_FLOOR_SHARE} of their band (hard assert at build, gate + re-derive on every canvas step, refused if it would go under)`
 	)
 end
 

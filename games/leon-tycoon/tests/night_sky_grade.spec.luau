@@ -25,10 +25,27 @@
 --      straight per-channel ramp (no hue rotation), it carries no warm component (the brown-amber
 --      cast a critic photographed at 22:00), and the six night faces are a flat, gradient-free
 --      family that cannot band - while the day faces and the day sky colour are untouched.
+--   7. ROUND-18 #1: THE DOME AS GEOMETRY. The round-15 critic rejected the indoor512 cube swap twice
+--      because the DOME PIXELS stayed amber-brown (83-93, 46-53, 2-5 at 22:00) - a face swap is an
+--      instruction to the engine, not a colour you own. So `NightSkyGrade.DOME` now pins the part
+--      LightingSystem builds: ONE Ball, radius 900, centred on the city, painted 12,18,34, plus 240
+--      seeded star parts at radius 895 above the 12% horizon. `domeGrade` is the fade the part and
+--      its stars walk (1 by day, 0 at full night, starting exactly where the faces used to swap).
+--      A flat colour has no gradient, so the banding arcs have nothing to quantise.
+--
+-- ACCEPTANCE this spec backs (round-15 critic, measure it in Studio at 22:00): the avenue-a frame's
+-- UPPER THIRD must read blue > red and land within +/-15 per channel of (12,18,34), with no banding
+-- arcs - which is why the dome is a flat part whose colour is asserted here to the unit. Lamps,
+-- windows and streetlight globes are world geometry INSIDE the dome (radius 900) and are drawn in
+-- front of it, so lighting them can never be affected by any number in this file.
 
 return function(t, m)
 	local NightSkyGrade = m["game/NightSkyGrade"]
 	local WorldGenPlan = m["game/WorldGenPlan"]
+	-- The city span/centre the dome has to clear (560 x 416, centre 280,208) - read from the map
+	-- module rather than retyped, so a map resize cannot silently put a building through the shell.
+	local LifePlan = m["game/LifePlan"]
+	local GEOMETRY = LifePlan.GEOMETRY
 
 	local DAY = NightSkyGrade.DAY
 	local NIGHT = NightSkyGrade.NIGHT
@@ -348,6 +365,180 @@ return function(t, m)
 		assert(
 			NightSkyGrade.skyFacesAt(1).up ~= dayFaces.up,
 			"the 22:00 zenith is still the painted sky"
+		)
+	end)
+
+	-- ── ROUND-18 #1: the navy night dome, as geometry ────────────────────────────────────────
+	-- ACCEPTANCE (round-15 critic): at 22:00, avenue-a's upper third must read blue > red, within
+	-- +/-15 of (12,18,34), and show no banding arcs. These tests pin the numbers behind that frame.
+
+	t:test(
+		"the night dome is ONE flat navy Ball centred on the city and bigger than the map",
+		function()
+			local DOME = NightSkyGrade.DOME
+			-- The literal a critic re-measures: the dome PIXELS are this colour, not an atmosphere tint.
+			assert(
+				DOME.color.r == 12 and DOME.color.g == 18 and DOME.color.b == 34,
+				`dome colour drifted to {DOME.color.r},{DOME.color.g},{DOME.color.b}`
+			)
+			-- Blue > red with a wide margin: the r14/r15 frames read (83-93, 46-53, 2-5), i.e. red on top.
+			assert(DOME.color.b > DOME.color.g, "the dome sky is not blue-dominant")
+			assert(DOME.color.g > DOME.color.r, "the dome sky still reads warm (g <= r)")
+			assert(
+				DOME.color.r * 2 <= DOME.color.b,
+				"red is too close to blue - that is the amber cast"
+			)
+			assert(NightSkyGrade.isDeepNavy(DOME.color), "the dome is not the deep navy predicate")
+			assert(NightSkyGrade.isCoolNavy(DOME.color), "the dome carries a warm component")
+			-- Radius 900 > every dimension of the built city, so nothing pokes through the shell.
+			assert(DOME.radius == 900, `dome radius {DOME.radius} is not 900`)
+			local spanX = isNumber(GEOMETRY.spanX, "GEOMETRY.spanX")
+			local spanZ = isNumber(GEOMETRY.spanZ, "GEOMETRY.spanZ")
+			assert(
+				DOME.radius > spanX,
+				`dome radius {DOME.radius} does not clear the city span {spanX}`
+			)
+			assert(
+				DOME.radius > spanZ,
+				`dome radius {DOME.radius} does not clear the city span {spanZ}`
+			)
+			-- ...and clears the furthest corner of the plate, measured from the dome's own centre.
+			local halfDiagonal = math.sqrt((spanX / 2) ^ 2 + (spanZ / 2) ^ 2)
+			assert(
+				DOME.radius > halfDiagonal * 2,
+				`dome radius {DOME.radius} leaves no margin over the plate half-diagonal {halfDiagonal}`
+			)
+			-- Centred on the city, so the shell is equidistant from every block.
+			assert(
+				DOME.center.x == GEOMETRY.centerX and DOME.center.z == GEOMETRY.centerZ,
+				`dome centre {DOME.center.x},{DOME.center.z} is not the city centre`
+			)
+			assert(DOME.center.y == 0, `dome centre y {DOME.center.y} rose off the ground plane`)
+			-- Stars sit a few studs INSIDE the shell: the camera stands inside the dome, so a star nearer
+			-- than the shell draws in front of it (outside it would be culled by the opaque ball).
+			assert(
+				DOME.starRadius < DOME.radius and DOME.starRadius > DOME.radius - 20,
+				`star radius {DOME.starRadius} is not a shell inset of {DOME.radius}`
+			)
+			assert(DOME.starCount == 240, `dome stars {DOME.starCount} are not 240`)
+			assert(
+				DOME.starSizeMin == 0.4 and DOME.starSizeMax == 1.2,
+				`dome star sizes drifted to {DOME.starSizeMin}..{DOME.starSizeMax}`
+			)
+			assert(DOME.starSeed == 20261204, `dome star seed drifted to {DOME.starSeed}`)
+			assert(DOME.horizonMin == 0.12, `dome horizon drifted to {DOME.horizonMin}`)
+			assert(DOME.tag == "NightDome", `dome tag drifted to {DOME.tag}`)
+		end
+	)
+
+	t:test(
+		"domeGrade fades the dome in where the faces used to swap (1 by day, 0 at night)",
+		function()
+			-- Roblox Transparency semantics: 1 = invisible, 0 = opaque.
+			assert(close(NightSkyGrade.domeGrade(0), 1), "the day dome is not invisible")
+			assert(close(NightSkyGrade.domeGrade(1), 0), "the full-night dome is not opaque")
+			-- Invisible for the WHOLE lit day and the bright half of dusk - the verified daylight and
+			-- golden frames must never see geometry in the sky.
+			assert(close(NightSkyGrade.domeGrade(0.5), 1), "golden dusk already shows the dome")
+			assert(close(NightSkyGrade.domeGrade(0.89), 1), "the dome faded in before late dusk")
+			-- It starts exactly where the hard face swap was, which is why the swap no longer pops.
+			local swap = NightSkyGrade.NIGHT_FACE_SWAP
+			assert(
+				close(NightSkyGrade.domeGrade(swap), 1),
+				"the fade does not start at NIGHT_FACE_SWAP"
+			)
+			assert(
+				NightSkyGrade.domeGrade(swap + 0.001) < 1,
+				"the fade did not start after the swap"
+			)
+			-- A smooth ramp in between: monotone, never a step of its own (a step would be a visible pop).
+			-- Walked across the fade window itself (0.90..1.0), where the whole fade lives.
+			local previous = NightSkyGrade.domeGrade(swap)
+			local biggestStep = 0
+			for i = 1, 400 do
+				local value = NightSkyGrade.domeGrade(swap + (1 - swap) * (i / 400))
+				assert(value <= previous + 1e-12, `the dome re-faded inside the window at step {i}`)
+				biggestStep = math.max(biggestStep, previous - value)
+				previous = value
+			end
+			assert(biggestStep <= 0.01, `the dome fade steps by {biggestStep} - that is a pop`)
+			assert(close(previous, 0), "the dome fade never reached opaque navy")
+			-- Halfway through the fade window the dome is half transparent (a straight walk, not a curve
+			-- that would spend the whole dusk arriving).
+			assert(
+				close(NightSkyGrade.domeGrade((swap + 1) / 2), 0.5, 1e-9),
+				"the dome fade is not linear across the swap window"
+			)
+			-- Clamped like every other grade: a QA fixture outside 0..1 cannot invent a sky.
+			assert(close(NightSkyGrade.domeGrade(-3), 1), "domeGrade did not clamp below 0")
+			assert(close(NightSkyGrade.domeGrade(4), 0), "domeGrade did not clamp above 1")
+		end
+	)
+
+	t:test("the 240 stars are seeded, deterministic and all above the 12% horizon", function()
+		local DOME = NightSkyGrade.DOME
+		local first = NightSkyGrade.starField()
+		local second = NightSkyGrade.starField()
+		assert(#first == DOME.starCount, `the star field has {#first} stars, not {DOME.starCount}`)
+		assert(#second == #first, "two starField calls disagree on the count")
+		local horizonY = DOME.center.y + DOME.starRadius * DOME.horizonMin
+		for index, star in first do
+			-- Determinism: the same seed, the same sky - on this machine and on the next server.
+			local twin = second[index]
+			assert(
+				close(star.x, twin.x, 1e-9)
+					and close(star.y, twin.y, 1e-9)
+					and close(star.z, twin.z, 1e-9)
+					and close(star.size, twin.size, 1e-9),
+				`star {index} is not reproducible from the seed`
+			)
+			-- On the shell: every star is exactly at starRadius from the dome centre.
+			local dx = star.x - DOME.center.x
+			local dy = star.y - DOME.center.y
+			local dz = star.z - DOME.center.z
+			local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+			assert(
+				close(distance, DOME.starRadius, 1e-6),
+				`star {index} is {distance} from the centre`
+			)
+			-- Above the horizon floor the contract spells out (12% of the dome height): the lower shell
+			-- stays empty so no star ever sits below the skyline.
+			assert(
+				star.y >= horizonY - 1e-6,
+				`star {index} at y={star.y} is below the horizon floor {horizonY}`
+			)
+			-- And inside the visible dome, which is what makes it draw in front of the opaque shell.
+			assert(
+				star.y <= DOME.center.y + DOME.starRadius + 1e-6,
+				`star {index} escaped the shell`
+			)
+			assert(
+				star.size >= DOME.starSizeMin and star.size <= DOME.starSizeMax,
+				`star {index} size {star.size} is outside {DOME.starSizeMin}..{DOME.starSizeMax}`
+			)
+		end
+		-- 240 distinct points, not a stack: two stars on the same spot would read as one bright dot.
+		for index = 2, #first do
+			local a = first[index]
+			local b = first[index - 1]
+			local separation = math.abs(a.x - b.x) + math.abs(a.y - b.y) + math.abs(a.z - b.z)
+			assert(separation > 0.5, `stars {index - 1} and {index} are on the same spot`)
+		end
+	end)
+
+	t:test("the physical stars own the night: the stock star field is emptied at night", function()
+		-- By day the stock Sky keeps the verified field (CORE-07 reads 3000 at any non-night hour).
+		assert(NightSkyGrade.skyStarsAt(0) == NightSkyGrade.DAY.starCount, "the day field moved")
+		assert(NightSkyGrade.skyStarsAt(0.5) == NightSkyGrade.at(0.5).starCount, "dusk moved")
+		-- Once the dome starts to fade in, Sky.StarCount goes to 0: 240 physical stars are the night.
+		local fadeStart = NightSkyGrade.NIGHT_FACE_SWAP + 0.001
+		assert(NightSkyGrade.skyStarsAt(fadeStart) == 0, "the stock stars survived the dome")
+		assert(NightSkyGrade.skyStarsAt(1) == 0, "the 22:00 sky still asks for stock stars")
+		-- The GRADE is untouched: the round-13/14 de-band contract still reports its own field, so this
+		-- round changes what the engine DRAWS, never the ramp the earlier specs pin.
+		assert(
+			NightSkyGrade.at(1).starCount == NightSkyGrade.NIGHT.starCount,
+			"the night grade moved"
 		)
 	end)
 end

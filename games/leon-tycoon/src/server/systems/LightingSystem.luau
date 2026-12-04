@@ -19,6 +19,19 @@
 --   LightingSystem.streetLamps(): count  street lamps the night pass is driving (tag StreetLamp)
 --   LightingSystem.cityGlow(): count      city-glow sheets the night pass is driving (tag CityGlow)
 --   LightingSystem.skyGrade(): SkyGrade    the atmosphere-three + star dither for the instant NOW
+--   LightingSystem.nightDome(): (number, number)  the physical navy dome's Transparency (0 = opaque)
+--                                          and its star-part count (ROUND-18 #1)
+--
+-- ROUND-18 #1 NAVY NIGHT DOME (A3, 4th round of the contour rings). Round-15/16 rejected the night
+-- sky TWICE on the same pixels: after the ROUND-14 #2 indoor512 face swap, a 22:00 avenue-a capture
+-- still read amber-brown (roughly 83-93, 46-53, 2-5) at the top of the frame - r14-identical. A face
+-- swap and an `Atmosphere.Color` write are both instructions to the engine, and this engine keeps
+-- painting that cube warm. So the night sky is now GEOMETRY painted navy: one Ball part, radius 900,
+-- centred on the city, Color 12,18,34, faded in by `NightSkyGrade.domeGrade` at exactly the point the
+-- faces used to hard-swap (darkness 0.90 -> 1.0), plus 240 seeded Neon star parts at radius 895 (a
+-- few studs INSIDE the shell, so they draw in front of it) above the 12% horizon. Flat colour has no
+-- gradient, so it cannot band - that is what removes the arcs as well as the amber cast. The stock
+-- `Sky.StarCount` is emptied at night (`NightSkyGrade.skyStarsAt`): the physical stars own the night.
 --
 -- ROUND-12 SKY DE-BAND (A3): the round-11 critic passed the night look except for one wart - "the
 -- night sky shows crude horizontal gradient bands" (8/10). The cause is not the skybox asset: a
@@ -90,6 +103,7 @@ local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local Game = ReplicatedStorage:WaitForChild("Game")
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
@@ -299,6 +313,10 @@ export type RigSummary = {
 	cityGlowLit: boolean,
 	-- ROUND-14 #2: which of the two face families the dome is carrying right now ("day"/"night").
 	skyFaceSet: string,
+	-- ROUND-18 #1: the physical navy dome - Transparency (0 = opaque navy, 1 = invisible by day) and
+	-- how many star parts exist. A probe reads these to prove the sky is geometry, not a texture.
+	nightDomeTransparency: number,
+	nightDomeStars: number,
 }
 
 local LightingSystem = {}
@@ -695,11 +713,149 @@ local function syncNightPasses(isNight: boolean): ()
 	end
 end
 
+-- ── the navy night dome (ROUND-18 #1) ────────────────────────────────────────────────────────
+-- The round-15 critic rejected the night sky TWICE on the same pixels: after the indoor512 face swap
+-- the dome still rendered amber-brown (roughly 83-93, 46-53, 2-5) - i.e. r14-identical. The lesson is
+-- that a texture swap and an `Atmosphere.Color` write are both *instructions to the engine*, and this
+-- engine keeps painting that cube warm. So the night sky is now GEOMETRY that is painted navy:
+--
+--   * ONE Ball part, Shape=Ball, 1800 studs across (radius 900, `NightSkyGrade.DOME.radius`), centred
+--     on the city at (280, 0, 208), Color 12,18,34, SmoothPlastic, Transparency 1 by day. The camera
+--     stands INSIDE it, so from 18:00 it fills the whole upper frame with flat navy - no gradient, no
+--     horizon band, no paint to quantise: a flat colour cannot band, which is what kills the arcs.
+--   * 240 star parts (`NightSkyGrade.starField()`, seeded from DOME.starSeed) at radius 895 - i.e.
+--     just INSIDE the shell, so they draw in front of it - Neon, near-white, only above 12% of the
+--     dome height. They replace the Sky's stock Stars at night (see `skyStarsAt`).
+--   * Both fade on `NightSkyGrade.domeGrade(darkness)`: invisible until 0.90 (the point the skybox
+--     faces used to hard-swap) then one straight fade to fully opaque at full night, so nothing pops.
+-- Lamps, windows and windows' glow are world geometry INSIDE the dome: they are drawn in front of
+-- it and are untouched by any of this.
+local DOME_CONTRACT: NightSkyGrade.DomeContract = NightSkyGrade.DOME
+local DOME_MODEL_NAME = "NightDome"
+local DOME_STARS_NAME = "NightDomeStars"
+-- Near-white, very slightly warm: a star, not a lamp. Deep navy behind it keeps the contrast.
+local STAR_R = 240
+local STAR_G = 242
+local STAR_B = 250
+
+local domePart: BasePart? = nil
+local domeStars: { BasePart } = {}
+local domeWarned = false
+
+local function domeCenter(): Vector3
+	local center = DOME_CONTRACT.center
+	return Vector3.new(center.x, center.y, center.z)
+end
+
+--- Mark a container Persistent. This place runs StreamingEnabled, and a part the player can look up at
+--- from anywhere must never be streamed out; the property is written inside a pcall because it is
+--- newer than some engines, and a missing property must not cost us the dome.
+local function markPersistent(container: Instance): ()
+	local fields = (container :: unknown) :: { [string]: unknown }
+	pcall(function()
+		fields.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	end)
+end
+
+--- A decoration part: no collision, no raycast, no touch, no shadow. Everything the dome and its stars
+--- must be, since they are the background of the whole city.
+local function makeDecoration(part: BasePart, size: Vector3, cframe: CFrame): ()
+	part.Size = size
+	part.CFrame = cframe
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+end
+
+--- Build the dome ONCE. Returns the star count. Removes a stale dome from an earlier build first, so
+--- a rebuild cannot leave two shells in the sky. Everything here is inside the caller's pcall: a dome
+--- that cannot be built must never take the lighting cycle down with it.
+local function buildNightDome(): number
+	local stale = Workspace:FindFirstChild(DOME_MODEL_NAME)
+	if stale ~= nil then
+		stale:Destroy()
+	end
+
+	local model = Instance.new("Model")
+	model.Name = DOME_MODEL_NAME
+	markPersistent(model)
+
+	local diameter = DOME_CONTRACT.radius * 2
+	local dome = Instance.new("Part")
+	dome.Name = DOME_MODEL_NAME
+	dome.Shape = Enum.PartType.Ball
+	makeDecoration(dome, Vector3.new(diameter, diameter, diameter), CFrame.new(domeCenter()))
+	dome.Material = Enum.Material.SmoothPlastic
+	dome.Color = rgbColor(DOME_CONTRACT.color)
+	-- 1 = invisible by day: the day sky stays the verified painted stock sky.
+	dome.Transparency = 1
+	dome.Parent = model
+	CollectionService:AddTag(dome, DOME_CONTRACT.tag)
+
+	local starModel = Instance.new("Model")
+	starModel.Name = DOME_STARS_NAME
+	markPersistent(starModel)
+
+	local built: { BasePart } = {}
+	for index, star in NightSkyGrade.starField() do
+		local part = Instance.new("Part")
+		part.Name = `NightStar_{index}`
+		part.Shape = Enum.PartType.Ball
+		makeDecoration(
+			part,
+			Vector3.new(star.size, star.size, star.size),
+			CFrame.new(star.x, star.y, star.z)
+		)
+		part.Material = Enum.Material.Neon
+		part.Color = Color3.fromRGB(STAR_R, STAR_G, STAR_B)
+		part.Transparency = 1
+		part.Parent = starModel
+		CollectionService:AddTag(part, DOME_CONTRACT.tag)
+		built[index] = part
+	end
+	starModel.Parent = model
+	model.Parent = Workspace
+
+	domePart = dome
+	domeStars = built
+	print(
+		`[LightingSystem] night dome built: ball r={DOME_CONTRACT.radius} at `
+			.. `({DOME_CONTRACT.center.x},{DOME_CONTRACT.center.y},{DOME_CONTRACT.center.z}), `
+			.. `color {DOME_CONTRACT.color.r},{DOME_CONTRACT.color.g},{DOME_CONTRACT.color.b}, `
+			.. `stars {#built}/{DOME_CONTRACT.starCount} (seed {DOME_CONTRACT.starSeed}, `
+			.. `horizon {string.format("%.2f", DOME_CONTRACT.horizonMin)})`
+	)
+	return #built
+end
+
+--- Fade the dome and its stars: `domeGrade` is 1 (invisible) all day, then walks to 0 (opaque navy)
+--- across the same last tenth of dusk the faces used to swap on. Only writes when the value moves, so
+--- a settled night costs zero replicated property writes per tick.
+local function applyNightDome(darkness: number): ()
+	local dome = domePart
+	if dome == nil then
+		return
+	end
+	local transparency = NightSkyGrade.domeGrade(darkness)
+	if dome.Transparency ~= transparency then
+		dome.Transparency = transparency
+	end
+	for _, star in domeStars do
+		if star.Transparency ~= transparency then
+			star.Transparency = transparency
+		end
+	end
+end
+
 -- ── the cycle ────────────────────────────────────────────────────────────────────────────────
 
 --- Print the de-band evidence once per dusk and once per dawn (not 4x a second): the critic's
 --- console check for "did the sky actually stop banding".
-local function reportGrade(grade: NightSkyGrade.SkyGrade): ()
+local function reportGrade(grade: NightSkyGrade.SkyGrade, darkness: number): ()
 	local last = reportedGrade
 	local nightNow = NightSkyGrade.isNightGrade(grade)
 	local nightWas = last ~= nil and NightSkyGrade.isNightGrade(last)
@@ -710,6 +866,12 @@ local function reportGrade(grade: NightSkyGrade.SkyGrade): ()
 	reportedGrade = grade
 	local dither = string.format("%.2f", NightSkyGrade.ditherRatio(grade))
 	local dome = grade.sky
+	-- ROUND-18 #1: the physical dome's state, on the same line, so a critic reading the console can
+	-- tell the navy sky is a PART (transparency 0 = opaque) and not a skybox face any more.
+	local domeTransparency = NightSkyGrade.domeGrade(darkness)
+	-- Stars are only drawn once the dome has started to fade in; reporting the same count on a day
+	-- line would read as if a day sky had 240 physical stars.
+	local starsDrawn = if domeTransparency < 1 then #domeStars else 0
 	print(
 		`[LightingSystem] sky grade ({if nightNow then "night" else "day"}): `
 			.. `Atmosphere.Density {string.format("%.2f", grade.density)} `
@@ -718,7 +880,9 @@ local function reportGrade(grade: NightSkyGrade.SkyGrade): ()
 			.. `stars {grade.starCount} (dither x{dither} vs day), `
 			.. `sky {dome.r},{dome.g},{dome.b} `
 			.. `({if NightSkyGrade.isDeepNavy(dome) then "flat deep navy" else "graded"}), `
-			.. `faces {if skyFaceNight then "night (flat)" else "day (stock)"} `
+			.. `faces {if skyFaceNight then "night (flat)" else "day (stock)"}, `
+			.. `night dome navy (t={string.format("%.2f", domeTransparency)}) `
+			.. `stars {starsDrawn}/{#domeStars} `
 			.. `- gradient de-banded`
 	)
 end
@@ -787,11 +951,26 @@ local function apply(stamp: number)
 			)
 		end
 	end
-	-- StarCount is an integer the engine replicates on every write: only touch it when it moves.
-	if sky ~= nil and sky.StarCount ~= grade.starCount then
-		sky.StarCount = grade.starCount
+	-- ROUND-18 #1: the PHYSICAL dome. This is the write that actually reaches the pixels: one flat
+	-- navy Ball (12,18,34) faded in on `domeGrade`, with the 240 seeded stars on the same number. The
+	-- face swap above stays as the day/ night fallback, but the sky a critic photographs from 18:00 is
+	-- this part, not a skybox texture. Contained: a dome failure must never cost the city its night.
+	local domeOk, domeErr = pcall(function()
+		applyNightDome(darkness)
+		return true
+	end)
+	if not domeOk and not domeWarned then
+		domeWarned = true
+		warn(`[LightingSystem] night dome fade failed: {domeErr}`)
 	end
-	reportGrade(grade)
+	-- StarCount is an integer the engine replicates on every write: only touch it when it moves.
+	-- ROUND-18 #1: once the physical dome starts to appear the stock star field is emptied, so the
+	-- 240 star parts are the only stars in frame (`NightSkyGrade.skyStarsAt`).
+	local skyStars = NightSkyGrade.skyStarsAt(darkness)
+	if sky ~= nil and sky.StarCount ~= skyStars then
+		sky.StarCount = skyStars
+	end
+	reportGrade(grade, darkness)
 
 	-- Cheap replication for client-side HUD/VFX pieces: three attributes instead of a remote.
 	Lighting:SetAttribute("Darkness", darkness)
@@ -840,6 +1019,13 @@ function LightingSystem.init()
 	local rigOk, rigErr = pcall(setupRig)
 	if not rigOk then
 		warn(`[LightingSystem] rig setup failed (cycle still runs): {rigErr}`)
+	end
+
+	-- ROUND-18 #1: the physical navy dome, built ONCE at boot (one 1800-stud Ball + 240 star parts).
+	-- Contained like the rig: no dome is a worse night, no city is worse than that.
+	local domeOk, domeErr = pcall(buildNightDome)
+	if not domeOk then
+		warn(`[LightingSystem] night dome build failed (sky keeps the graded faces): {domeErr}`)
 	end
 
 	lastOffset = qaTimeOffset()
@@ -983,7 +1169,16 @@ function LightingSystem.rig(): RigSummary
 		streetLampsLit = lampNight == true,
 		cityGlowCount = glowCount,
 		cityGlowLit = glowNight == true,
+		nightDomeTransparency = if domePart ~= nil then domePart.Transparency else 1,
+		nightDomeStars = #domeStars,
 	}
+end
+
+--- The physical night dome (ROUND-18 #1): its Transparency (0 = fully opaque navy, 1 = invisible) and
+--- the number of star parts built. QA/engine probes read this instead of guessing at a texture.
+function LightingSystem.nightDome(): (number, number)
+	local transparency = if domePart ~= nil then domePart.Transparency else 1
+	return transparency, #domeStars
 end
 
 return LightingSystem

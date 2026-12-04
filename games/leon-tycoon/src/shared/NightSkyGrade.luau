@@ -78,6 +78,39 @@ export type SkyFaceSet = {
 	up: string,
 }
 
+--- A point in world space (studs). The dome's centre is the city centre, so the dome is centred
+--- over the map rather than over the origin.
+export type DomeCenter = { x: number, y: number, z: number }
+
+--- The NIGHT DOME contract (ROUND-18 #1): the sky a player sees at night is a REAL PART - one flat
+--- navy Ball at 900 studs - plus 240 seeded star parts a few studs inside its shell. Pure data, so
+--- tests/night_sky_grade.spec.luau pins every number LightingSystem builds and every number a critic
+--- can re-measure in a Studio probe.
+-- `color` is the per-channel navy the DOME PIXELS are (not an atmosphere tint, not a skybox face):
+-- the r14/r15 rejection was that the swapped indoor512 cube still rendered amber-brown pixels
+-- (~83-93, 46-53, 2-5) at 22:00, so the fix has to reach geometry that is painted navy, not a
+-- property that asks the engine to reinterpret a texture.
+-- `radius` 900 clears the whole built city (LifePlan spans 560 x 416, half-diagonal ~349 from the
+-- centre) with room to spare, so no building ever pokes through the shell.
+-- `starRadius` 895 sits INSIDE the shell on purpose: the camera stands inside the dome, so a star
+-- closer than the shell is drawn in front of it. Stars only above `horizonMin` (12% of the dome
+-- height) so the lower shell - the part that would read as a void below the skyline - stays empty.
+export type DomeContract = {
+	color: SkyRgb,
+	radius: number,
+	center: DomeCenter,
+	starRadius: number,
+	starCount: number,
+	starSizeMin: number,
+	starSizeMax: number,
+	starSeed: number,
+	horizonMin: number,
+	tag: string,
+}
+
+--- One seeded star, in ABSOLUTE world studs, with its part size.
+export type DomeStar = { x: number, y: number, z: number, size: number }
+
 --- What LightingSystem writes into `Lighting.CityHaze` (density/glare/haze), `Lighting.CitySky`
 --- (star count) and `Lighting.CitySky.Skybox*` (the dome itself) for one instant.
 export type SkyGrade = {
@@ -139,6 +172,31 @@ NightSkyGrade.NIGHT_NAVY = { r = NIGHT_NAVY_R, g = NIGHT_NAVY_G, b = NIGHT_NAVY_
 
 --- The day dome colour (the §7 atmosphere colour) - the other end of the same ramp.
 NightSkyGrade.DAY_SKY = { r = DAY_SKY_R, g = DAY_SKY_G, b = DAY_SKY_B } :: SkyRgb
+
+--- ROUND-18 #1: THE NIGHT DOME, as pure data. One flat navy Ball + 240 seeded star parts, built
+--- once by LightingSystem and faded by `domeGrade`. Deep navy (12,18,34) is the same target the
+--- atmosphere ramp walks to, so a 22:00 capture reads navy on the DOME and on the air in front of it.
+NightSkyGrade.DOME = {
+	color = { r = NIGHT_NAVY_R, g = NIGHT_NAVY_G, b = NIGHT_NAVY_B },
+	-- Ball diameter is radius * 2 = 1800 studs; the city (560 x 416) sits comfortably inside.
+	radius = 900,
+	-- The built city's centre (LifePlan GEOMETRY centreX/centreZ), spelled out here because this
+	-- module is engine-free and cannot require life-plan data at run time.
+	center = { x = 280, y = 0, z = 208 },
+	starRadius = 895,
+	starCount = 240,
+	starSizeMin = 0.4,
+	starSizeMax = 1.2,
+	-- A fixed seed: every server boots the SAME sky, so a screenshot is reproducible across runs.
+	starSeed = 20261204,
+	-- Stars only above 12% of the dome height (y >= 0.12 * starRadius above the centre).
+	horizonMin = 0.12,
+	-- CollectionService tag on the built dome AND every star (QA/probes count one tag).
+	tag = "NightDome",
+} :: DomeContract
+
+--- The dome contract as a local alias, for the pure helpers below.
+local DOME = NightSkyGrade.DOME
 
 --- The six stock day faces: the painted stock sky, untouched since round-01.
 NightSkyGrade.DAY_FACES = {
@@ -215,6 +273,24 @@ function NightSkyGrade.skyAt(darkness: number): SkyRgb
 	}
 end
 
+--- The DOME's Transparency for a darkness: 1 (invisible) all through the day and dusk, then a
+--- straight fade to 0 (fully opaque navy) over the SAME window the skybox faces used to swap in.
+---
+--- Why the fade starts exactly at `NIGHT_FACE_SWAP` (0.90): that is where the hard face swap used to
+--- land ("the last few minutes of dusk, where the dome carries the least luminance"). A hard swap
+--- popped; the dome instead fades in across the same final tenth of the dusk, so the night sky
+--- arrives with the lamps and nothing in the frame steps.
+--- Returns TRANSPARENCY (Roblox semantics): 1 = invisible, 0 = opaque. `domeGrade(0) == 1`,
+--- `domeGrade(1) == 0`.
+function NightSkyGrade.domeGrade(darkness: number): number
+	local t = math.clamp(darkness, 0, 1)
+	if t <= NIGHT_FACE_SWAP then
+		return 1
+	end
+	local span = 1 - NIGHT_FACE_SWAP
+	return 1 - (t - NIGHT_FACE_SWAP) / span
+end
+
 --- True once the dome is dark enough for the flat night faces (`darkness >= 0.90`).
 function NightSkyGrade.usesNightFaces(darkness: number): boolean
 	return math.clamp(darkness, 0, 1) >= NIGHT_FACE_SWAP
@@ -255,6 +331,75 @@ end
 --- deliberately BELOW 1 since round-13 #2, because a flat dome wants fewer sprites, not more).
 function NightSkyGrade.ditherRatio(grade: SkyGrade): number
 	return grade.starCount / DAY_STAR_COUNT
+end
+
+-- ── the night dome (ROUND-18 #1) ──────────────────────────────────────────────────────────────
+
+--- The multiplier of a Park-Miller generator: state' = state * 16807 mod (2^31 - 1).
+-- Written out rather than using `math.random` because a star sky must be reproducible from the
+-- seed alone - in a spec, on a server and in a Studio probe - with no engine state involved.
+local RNG_MODULUS = 2147483647
+local RNG_MULTIPLIER = 16807
+-- The golden angle: successive points on this azimuth step never repeat a spoke, so 240 stars fill
+-- the cap evenly instead of clumping.
+local GOLDEN_ANGLE = 2.399963229728653
+
+--- A deterministic 0..1 generator seeded from `DOME.starSeed` (Park-Miller, minimal standard).
+local function seededUnit(seed: number): () -> number
+	local state = seed % RNG_MODULUS
+	if state <= 0 then
+		state += RNG_MODULUS - 1
+	end
+	return function(): number
+		state = (state * RNG_MULTIPLIER) % RNG_MODULUS
+		return (state - 1) / (RNG_MODULUS - 1)
+	end
+end
+
+--- Every star of the night dome: `DOME.starCount` points on the upper shell at `DOME.starRadius`,
+--- in ABSOLUTE world studs, each with its part size. Deterministic from `DOME.starSeed` only, so two
+--- calls (and two servers) return the same sky.
+---
+--- Layout: an area-uniform spherical cap (y uniform over [horizonMin, 1], so the stars are evenly
+--- spread over the visible dome rather than bunched at the zenith) walked on the golden angle, with a
+--- seeded jitter smaller than one row of the walk - the field reads as scattered, not as a lattice.
+function NightSkyGrade.starField(): { DomeStar }
+	local random = seededUnit(DOME.starSeed)
+	local count = DOME.starCount
+	local radius = DOME.starRadius
+	local horizon = DOME.horizonMin
+	local band = (1 - horizon) / count
+	local center = DOME.center
+	local stars: { DomeStar } = {}
+	for index = 1, count do
+		-- Cosine-uniform on the cap: `u` is the y fraction of the radius.
+		local u = horizon + (1 - horizon) * ((index - 0.5) / count)
+		-- Jitter inside the band (never below the horizon) and in azimuth (never a full spoke step).
+		local jitterU = (random() - 0.5) * band * 0.6
+		local jitterAzimuth = (random() - 0.5) * 0.6
+		local starU = math.clamp(u + jitterU, horizon, 1)
+		local ring = radius * math.sqrt(math.max(0, 1 - starU * starU))
+		local azimuth = index * GOLDEN_ANGLE + jitterAzimuth
+		local size = DOME.starSizeMin + (DOME.starSizeMax - DOME.starSizeMin) * random()
+		stars[index] = {
+			x = center.x + ring * math.cos(azimuth),
+			y = center.y + radius * starU,
+			z = center.z + ring * math.sin(azimuth),
+			size = size,
+		}
+	end
+	return stars
+end
+
+--- The `Sky.StarCount` the rig must carry at this darkness: the stock sky keeps its field by day, and
+--- is emptied the moment the physical dome takes the sky over ("the physical stars own the night").
+--- Written as its own function, NOT by changing `at()`, because `grade.starCount` is the round-13/14
+--- de-band contract the existing specs pin - this is what the ENGINE should draw, not a new grade.
+function NightSkyGrade.skyStarsAt(darkness: number): number
+	if NightSkyGrade.domeGrade(darkness) < 1 then
+		return 0
+	end
+	return NightSkyGrade.at(darkness).starCount
 end
 
 return NightSkyGrade
