@@ -17,9 +17,10 @@
 --                    cream Midtown, slate Uptown, canal-teal Docks, park-green Parkside.
 --                    Park-centre slabs are left exactly as V2 built them (grass + trees live there).
 --   * block outlines — the 48 floating plates are tagged Block/District, carry `stars`, `district`
---                    and `blockId` attributes (the map screen's data, §7), and re-tint to the
---                    OWNER's colour as soon as a block has owned slabs, back to the district
---                    tint when it has none.
+--                    and `blockId` attributes (the map screen's data, §7). Since round-19 the plate
+--                    itself stays the NEUTRAL district tint at the one plate transparency (0.88)
+--                    whether or not the block is owned; ownership is a THIN BORDER RING on the
+--                    plate's outer ~15% edge, carrying the owner hue at <= 0.35 saturation.
 --   * owner carpets — the 192 OwnerCarpet strips WorldGenPlan lays in the roads (one per block
 --                    edge, tagged OwnerCarpet with a blockId attribute) wear the owner's PASTEL
 --                    wash (round-13: CityLogic.ownerCarpetTint), with the block's district tint
@@ -55,15 +56,21 @@
 --     the 0.69..0.90 raw palette) while the MAP keeps the untouched CityLogic.ownerMapTint — the
 --     `ownerBlockColors` payload a legend paints has to stay identifiable at a glance.
 --   * ROUND-12 (round-11 critic gap 4): the FLOATING OUTLINE PLATES are world surfaces too, so an
---     owned plate now wears the same world tint. Round-11 measured `BlockOutline_B23` at 0.76
---     saturation ("one hot block visible from altitude") because paintOutline painted the raw
---     owner colour; the plate is the owned twin of the district tint and must sit in the palette's
---     own saturation range. The minimap cell keeps the saturated owner colour on purpose (`ownerBlockColors`).
+--     owned plate wore the same world tint from round-12 to round-18. Round-11 measured
+--     `BlockOutline_B23` at 0.76 saturation ("one hot block visible from altitude"); the plate is
+--     the owned twin of the district tint, never the map colour. SUPERSEDED by ROUND-19 below: the
+--     plate interior is neutral again and ownership moved to the border ring.
+--     The minimap cell keeps the saturated owner colour on purpose (`ownerBlockColors`).
 --   * ROUND-13 (round-12 gap A4): the CARPET is the one world surface that steps off the harmony
 --     blend, onto `ownerCarpetTint` (same hue, sat <= 0.32, value 0.80). The 0.45-pull tint was
 --     still 0.50-saturated over a light asphalt strip, which the critic read as candy pink
---     dominating every street frame. Outlines keep the blend — that is the aerial read — and the
---     carpet now separates owned from empty by brightness and hue.
+--     dominating every street frame.
+--   * ROUND-19 (round-15 critic RESEND item 3): the owned outline plate was STILL the brightest
+--     plate in the city — round-14 lowered its transparency to 0.72 while every un-owned plate sits
+--     at the 0.88 WorldGen baseline, so a full 56x56 Neon slab out-glowed the whole map. The plate
+--     now wears EXACTLY the baseline (`OWNED_PLATE_TRANSPARENCY` = 0.88) and the NEUTRAL district
+--     tint of an un-owned block, and ownership is carried by a thin border ring on the plate's
+--     outer ~15% edge (sat <= 0.35, see `paintOutline`). One material floor for every plate.
 --   * ROAD PAINT IS NEVER A TINT SURFACE. Every paint write in this file is gated on
 --     CityLogic.tintSurface (tag-scoped: `owner-carpet` and `kerb` only, `road-paint` never), and
 --     every part tagged RoadMarking is re-applied to its §7 colour (`enforceRoadPaint`): crosswalk
@@ -72,9 +79,12 @@
 -- One outline/carpet repaint pass (`refreshBlockOutlines`) is idempotent and cheap (48 + 192 parts,
 -- no allocation beyond the owner map), so every purchase, release and the 15 s reconcile drive it.
 -- Nothing here creates or destroys parts: every change is a Material/Color/Transparency/attribute
--- write on an existing WorldGen part, so the part budget of §13 is untouched. (The one exception is
--- a UITextSizeConstraint per labelled carpet, an Instance under the label's SurfaceGui — not a
--- BasePart, so it costs nothing a critic counts as parts.)
+-- write on an existing WorldGen part, so the part budget of §13 is untouched. Exceptions, both
+-- counted: a UITextSizeConstraint per labelled carpet (an Instance under the label's SurfaceGui —
+-- not a BasePart, so it costs nothing a critic counts as parts), and at most FOUR thin border-ring
+-- bars per OWNED block (`OwnerRing_<plate>_<edge>`, round-19 A4), created lazily and destroyed the
+-- moment the block loses its last owned slab, so the ring budget is 4 x #owned blocks and never
+-- touches an un-owned block.
 --
 -- Protected park (round-01 critic: a business stood inside the 2x2 park): no slab of the park may
 -- be owned. Purchase is refused with CityLogic.PARK_PROTECTED_MESSAGE, a park claim already in the
@@ -179,8 +189,30 @@ local DISTRICT_TAG = "District"
 local BLOCK_ATTRIBUTE = "blockId"
 -- District tint plate transparency before ownership, captured once per plate.
 local BASE_TRANSPARENCY_ATTRIBUTE = "baseTransparency"
--- An owned block outline is a little less see-through, so the owner colour reads at zoom.
-local OWNED_TRANSPARENCY = 0.72 -- round-14: 0.55 rendered the owned plate as a hot neon slab field on the player's own block (r14 critic, 56x56 neon at night)
+-- A4 (round-19): an owned plate wears the SAME material floor as every other plate — the 0.88
+-- WorldGen baseline (WorldGenPlanData.OUTLINE_TRANSPARENCY). Round-14 set it to 0.72 ("the owner
+-- colour reads at zoom") and the round-15 critic measured the owned plate as the brightest plate in
+-- the city: 0.72 against the 0.879 un-owned baseline, a full 56x56 Neon slab. There is ONE plate
+-- transparency now, owned or not; ownership is the border ring below, never a whole-plate wash.
+local OWNED_PLATE_TRANSPARENCY = 0.88
+-- A4: the ownership signal is a THIN BORDER RING on the plate's outer ~15% edge, not a wash.
+-- RING_WIDTH is 8 of the plate's 56 studs (14.3%); the ring carries the owner HUE at <= 0.35
+-- saturation (the same ceiling CityLogic.unownedWorldTint holds every un-owned world surface to),
+-- so a block reads "owned by <player>" from altitude without out-glowing the city.
+local RING_WIDTH = 8
+local RING_HEIGHT = 0.2
+local RING_TRANSPARENCY = 0.2
+local RING_MAX_SATURATION = 0.35
+local RING_PREFIX = "OwnerRing_"
+local RING_ATTRIBUTE = "ownerRing"
+-- Four thin bars per owned block (<= the brief's 8-part ceiling). The two Z-axis bars run the full
+-- 56 studs; the X-axis bars are shortened by two ring widths so the corners never double-stack.
+local RING_EDGES: { { suffix: string, axis: string, sign: number } } = {
+	{ suffix = "N", axis = "Z", sign = -1 },
+	{ suffix = "S", axis = "Z", sign = 1 },
+	{ suffix = "E", axis = "X", sign = 1 },
+	{ suffix = "W", axis = "X", sign = -1 },
+}
 -- Safety reconcile: a sale path (CityStore.clearPlayer) lives outside this system, so a slow
 -- sweep guarantees a released block returns to its district tint even if nobody tells us.
 local RECONCILE_SECONDS = 15
@@ -255,6 +287,11 @@ type CitySystemModule = {
 	lastSentCounts: (player: Player) -> CityLogic.CityTallies?,
 	-- R8 / LTY-14: route one settled day's rent to landlords / the city treasury. Idempotent per day.
 	settleBlockRent: (day: number) -> RentReport,
+	-- A4 (round-19): the ONE plate transparency an owned block outline wears — the 0.88 WorldGen
+	-- baseline. Exported so a critic/QA can read the contract without eyeballing a screenshot.
+	OWNED_PLATE_TRANSPARENCY: number,
+	-- A4: the saturation ceiling the owned-block border ring is held to (0.35).
+	OWNER_RING_MAX_SATURATION: number,
 }
 
 --- One settled day's rent routing (R8 / LTY-14). Every amount is the businesses' OWN ledger rent
@@ -453,19 +490,97 @@ local function prepareOutline(part: BasePart): ()
 	end
 end
 
---- Paint one block outline: the owner's colour while the block has owned slabs, its district tint
---- (park green inside the park) while it has none. `owner` also lands as an `owner` attribute, so
---- the ownership of a block is readable in Studio without the sync payload.
+--- The ring colour of one owner: the palette hue walked towards its own grey until HSV saturation
+--- is at most 0.35 — the same pastel family the un-owned world surfaces live in (the same
+--- CityLogic.desaturateTo call the carpets use), so the ring is a calm painted frame and never a
+--- neon outline.
+local function ringColor(owner: number): Color3
+	return colorOf(CityLogic.desaturateTo(CityLogic.ownerColor(owner), RING_MAX_SATURATION))
+end
+
+--- One border-ring bar of an owned block, created on first use and reused after that. Sizing and
+--- position are recomputed from the plate on every call, so a re-scaled plate heals instead of
+--- leaving a stale frame. CanQuery/CanTouch/CastShadow are off: the ring is paint, not geometry.
+local function ringFor(
+	plate: BasePart,
+	block: string,
+	edge: { suffix: string, axis: string, sign: number }
+): BasePart
+	local name = RING_PREFIX .. block .. "_" .. edge.suffix
+	local existing = plate:FindFirstChild(name)
+	local part: BasePart
+	if existing ~= nil and existing:IsA("BasePart") then
+		part = existing
+	else
+		part = Instance.new("Part")
+		part.Name = name
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Material = Enum.Material.SmoothPlastic
+		part.TopSurface = Enum.SurfaceType.Smooth
+		part.BottomSurface = Enum.SurfaceType.Smooth
+		part:SetAttribute(RING_ATTRIBUTE, true)
+		part.Parent = plate
+	end
+	local size = plate.Size
+	local span = math.max(size.X, size.Z)
+	local width = math.min(RING_WIDTH, span / 3)
+	local offsetX = 0
+	local offsetZ = 0
+	if edge.axis == "Z" then
+		part.Size = Vector3.new(span, RING_HEIGHT, width)
+		offsetZ = edge.sign * (span / 2 - width / 2)
+	else
+		part.Size = Vector3.new(width, RING_HEIGHT, math.max(span - 2 * width, width))
+		offsetX = edge.sign * (span / 2 - width / 2)
+	end
+	-- Sits ON the plate's top face (embedded by 0.02 so no seam shows through from a shallow angle).
+	part.CFrame = plate.CFrame * CFrame.new(offsetX, size.Y / 2 + RING_HEIGHT / 2 - 0.02, offsetZ)
+	return part
+end
+
+--- Paint (or clear) the border ring of one plate. Owned: four thin pastel bars, the only parts in
+--- the city that carry an owner tint this high up. Un-owned: every ring bar is destroyed, so the
+--- part budget returns to the one plate per block and a released block looks exactly like a block
+--- that was never owned.
+local function paintRing(plate: BasePart, block: string, owner: number?): ()
+	if owner == nil then
+		for _, child in plate:GetChildren() do
+			if child:IsA("BasePart") and child:GetAttribute(RING_ATTRIBUTE) == true then
+				child:Destroy()
+			end
+		end
+		return
+	end
+	local color = ringColor(owner)
+	for _, edge in RING_EDGES do
+		local bar = ringFor(plate, block, edge)
+		if bar.Color ~= color then
+			bar.Color = color
+		end
+		if bar.Transparency ~= RING_TRANSPARENCY then
+			bar.Transparency = RING_TRANSPARENCY
+		end
+	end
+end
+
+--- Paint one block outline: the INTERIOR is always the neutral city plate, the ownership signal is
+--- the border ring. Owned or not, the plate wears the district tint CityLogic.blockOutlineColor
+--- gives an un-owned block (park green inside the park — the park can never be owned) at the SAME
+--- transparency (OWNED_PLATE_TRANSPARENCY, the 0.88 WorldGen baseline). Nothing about an owned plate
+--- is brighter or more saturated than a free one. `owner` lands as an `owner` attribute, so the
+--- ownership of a block is readable in Studio without the sync payload.
 ---
---- ROUND-12 (round-11 critic gap 4): an owned plate is a WORLD surface, so it wears
---- CityLogic.ownerWorldTint — the harmony blend (0.45 pull, 0.50 ceiling). Round-11 measured the raw
---- palette on these plates at 0.76 saturation, "one hot block visible from altitude"; the district
---- tints the un-owned plates wear measure 0.46..0.74, so an owned plate now sits inside that family
---- instead of shouting over the city (it also keeps the OWNED_TRANSPARENCY 0.55 bump, which is the
---- aerial read that ownership is not a district). The 2D map cell keeps the raw owner colour on
---- purpose (`ownerBlockColors` below, via ownerMapTint). ROUND-13 / A4 moved only the CARPET onto
---- `ownerCarpetTint`; this plate keeps the blend, so ownership still reads from altitude with full
---- harmony chroma while the street strip calms down.
+--- ROUND-19 / A4 (round-15 critic RESEND item 3): the ownership signal moved OFF the plate and onto
+--- a thin border ring (`ringFor` above). The history this replaces: round-12 painted the plate with
+--- CityLogic.ownerWorldTint (0.45 pull / 0.50 ceiling) and round-14 lowered its transparency to
+--- 0.72; the critic measured that as "still the brightest plate in the city" — 0.72 against the
+--- 0.879 baseline, a whole 56x56 Neon slab shouting. The full-plate wash is gone: interior neutral
+--- at 0.88, border ring in the pastel owner hue. The 2D map cell keeps the raw owner colour on
+--- purpose (`ownerBlockColors` below, via ownerMapTint) — the legend is not a world surface.
 local function paintOutline(part: BasePart, owner: number?): ()
 	local block = outlineBlock(part)
 	if block == nil then
@@ -475,13 +590,8 @@ local function paintOutline(part: BasePart, owner: number?): ()
 	if row == nil or col == nil then
 		return
 	end
-	local tint: CityLogic.Rgb
-	if owner ~= nil then
-		tint = CityLogic.ownerWorldTint(CityLogic.ownerColor(owner))
-	else
-		tint = CityLogic.blockOutlineColor(row, col)
-	end
-	local color = colorOf(tint)
+	-- A4: the interior is ALWAYS the neutral city plate. `owner` no longer tints the plate at all.
+	local color = colorOf(CityLogic.blockOutlineColor(row, col))
 	if part.Color ~= color then
 		part.Color = color
 	end
@@ -492,7 +602,8 @@ local function paintOutline(part: BasePart, owner: number?): ()
 	end
 	local transparency = baseTransparency
 	if owner ~= nil then
-		transparency = math.min(baseTransparency, OWNED_TRANSPARENCY)
+		-- One material floor: an owned plate is exactly as see-through as an un-owned one.
+		transparency = OWNED_PLATE_TRANSPARENCY
 	end
 	if part.Transparency ~= transparency then
 		part.Transparency = transparency
@@ -500,6 +611,7 @@ local function paintOutline(part: BasePart, owner: number?): ()
 	if part:GetAttribute("owner") ~= owner then
 		part:SetAttribute("owner", owner)
 	end
+	paintRing(part, block, owner)
 end
 
 -- Last owner map computed by refreshBlockOutlines, so a carpet strip that appears mid-build can be
@@ -604,9 +716,11 @@ end
 --- Round-13 (round-12 gap A4): the strip is a 2.5-stud kerb stripe, not a surface, so the owned
 --- tint is now CityLogic.ownerCarpetTint — the SAME harmony hue at a pastel saturation cap (0.32)
 --- and value 0.80. The round-12 critic read full strips at sat 0.50 / value 0.67 as loud candy pink
---- that dominated every street frame; the floating outline plate keeps `ownerWorldTint`, so
---- ownership still reads from altitude and the carpet now reads by brightness (a light wash) plus
---- hue. The MAP keeps the untouched owner colour (ownerBlockColors below), on purpose.
+--- that dominated every street frame; the carpet now reads by brightness (a light wash) plus hue.
+--- ROUND-19: the floating outline plate no longer wears `ownerWorldTint` at all (its interior is the
+--- neutral district plate and only the thin border ring carries the owner hue), so the carpet and
+--- the ring are the two world ownership signals. The MAP keeps the untouched owner colour
+--- (ownerBlockColors below), on purpose.
 local function paintCarpet(part: BasePart, owner: number?): ()
 	-- Tag-scoped (round-06): ownership paint is for ownership carpets. Road paint is never a carpet,
 	-- whatever tags a future WorldGen pass might put on it — that is the violet-crosswalk guard.
@@ -914,9 +1028,9 @@ end
 --- blockId -> owner colour, for the CitySync payload (blocks with no owner are absent).
 ---
 --- ROUND-06: this is the MAP half of the ownership tint, so it goes through CityLogic.ownerMapTint
---- and keeps the palette's FULL saturation — the harmony blend (ownerWorldTint) belongs to the world
---- surfaces only (carpet strips AND, since round-12, the floating outline plates), because a legend
---- swatch has to stay identifiable at a glance while a 2.5-stud road strip does not.
+--- and keeps the palette's FULL saturation — the harmonised world tints (the carpet strip and, since
+--- round-19, the plate's border ring) stay in the world, because a legend swatch has to stay
+--- identifiable at a glance while a 2.5-stud road strip does not.
 local function ownerBlockColors(byBlock: { [string]: number }): { [string]: CityLogic.Rgb }
 	local colors: { [string]: CityLogic.Rgb } = {}
 	for block, owner in byBlock do
@@ -1470,6 +1584,8 @@ local CitySystem: CitySystemModule = {
 	broadcastSync = broadcastSync,
 	refreshBlockOutlines = refreshBlockOutlines,
 	settleBlockRent = settleBlockRent,
+	OWNED_PLATE_TRANSPARENCY = OWNED_PLATE_TRANSPARENCY,
+	OWNER_RING_MAX_SATURATION = RING_MAX_SATURATION,
 }
 
 return CitySystem

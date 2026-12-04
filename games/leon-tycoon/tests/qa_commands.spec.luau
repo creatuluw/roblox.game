@@ -1256,7 +1256,7 @@ return function(t, m)
 	-- coverage — a rename on either side fails here instead of warning "without a known pose" in a
 	-- playtest while the critic waits for a camera move that never happens.
 	t:test(
-		"round-07: Camera.spec carries the five capture poses and refuses everything else",
+		"round-07/19: Camera.spec carries the six capture poses (myblock included) and refuses everything else",
 		function()
 			local spec = QACommandSet.get("Camera.spec")
 			assert(spec ~= nil, "Camera.spec must exist")
@@ -1268,14 +1268,20 @@ return function(t, m)
 			assert(spec.args[1].optional == false, "the pose is required")
 			assert(#spec.args[1].aliases == 0, "the pose has no legacy name")
 
-			-- Exactly these five names, no more, no fewer: init.client.luau's pose table matches this
-			-- list name for name.
+			-- Exactly these six names, no more, no fewer: init.client.luau's pose table matches this
+			-- list name for name. Round-19 added `myblock` (the player's own starter block).
 			assert(
-				#QACommandSet.CAMERA_POSES == 5,
-				`five capture poses, got {#QACommandSet.CAMERA_POSES}`
+				#QACommandSet.CAMERA_POSES == 6,
+				`six capture poses, got {#QACommandSet.CAMERA_POSES}`
 			)
-			local expected =
-				{ aerial = true, street = true, plaza = true, golden = true, night = true }
+			local expected = {
+				aerial = true,
+				street = true,
+				plaza = true,
+				golden = true,
+				night = true,
+				myblock = true,
+			}
 			for _, pose in QACommandSet.CAMERA_POSES do
 				assert(expected[pose] == true, `unexpected capture pose "{pose}"`)
 				assert(

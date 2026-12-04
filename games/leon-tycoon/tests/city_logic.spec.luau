@@ -14,6 +14,11 @@
 -- 0.50 world ceiling (owned plates stop painting the raw 0.76 map colour), and the plaza wall
 -- decision is arithmetic (PLAZA_WALL: >= 1.0-stud row caps + a wall-base plaque that names the map
 -- boards), pinned against WallText's own bands so the two modules cannot drift apart.
+-- ROUND-19 additions (round-15 critic RESEND items 3 + 4): the owned plate is a NEUTRAL plate at the
+-- one 0.88 baseline (the plan's own outline transparency is pinned here, `BlockOutline_B23` and
+-- every non-park outline alike) and ownership is a thin pastel BORDER RING capped at 0.35 saturation;
+-- and the canonical `myblock` capture pose is re-derived from the starter-slab rule, so the pose can
+-- only ever aim at the block the FTUE actually reserves (B23).
 -- Layout contract for src/shared/CityLogic.luau: 8x6 blocks of 7x7 slabs (2,352 slabs), the
 -- district map from design/GAME_SPEC.md §3 (Docks 8 / Old Town 12 / Midtown 12 / Uptown 10 /
 -- Parkside 6), id parsing and world placement. Runs headless via
@@ -1930,5 +1935,191 @@ return function(t, m)
 		assert(string.find(line, "x1.5 base", 1, true) ~= nil, `boot line: {line}`)
 		assert(string.find(line, "within 30 studs", 1, true) ~= nil, `boot line: {line}`)
 		assert(string.find(line, "1.03 stud cap", 1, true) ~= nil, `boot line: {line}`)
+	end)
+
+	-- ── ROUND-19 / A4: the owned plate is NEUTRAL at the 0.88 baseline; the border ring is pastel ──
+	t:test("round-19 A4: every block outline shares the 0.88 plate baseline", function()
+		-- The owned plate is no longer a brighter plate: it wears the SAME transparency as every
+		-- un-owned one (WorldGenPlanData.OUTLINE_TRANSPARENCY), so CitySystem's
+		-- OWNED_PLATE_TRANSPARENCY must mirror this exact number. The plan is the baseline's owner,
+		-- so the baseline is pinned here; the park plates keep their deliberate 0.9.
+		local WorldGenPlan = m["game/WorldGenPlan"]
+		local plan = WorldGenPlan.plan(CityLogic)
+		local baseline: number? = nil
+		local checked = 0
+		for _, part in plan.parts do
+			local blockId = string.match(part.name, "^BlockOutline_(B%d%d)$")
+			if blockId == nil then
+				continue
+			end
+			local row, col = CityLogic.parseBlockId(blockId)
+			assert(row ~= nil and col ~= nil, `outline block "{blockId}" is malformed`)
+			if CityLogic.isParkCenter(row, col) then
+				assert(
+					part.transparency == 0.9,
+					`park outline {blockId} is {part.transparency}, expected 0.9`
+				)
+				continue
+			end
+			if baseline == nil then
+				baseline = part.transparency
+			end
+			assert(
+				part.transparency == baseline,
+				`outline {blockId} is {part.transparency}, expected the {baseline} baseline`
+			)
+			checked += 1
+		end
+		assert(checked == 44, `{checked} non-park outlines, expected 44`)
+		assert(
+			baseline == 0.88,
+			`the plate baseline is {tostring(baseline)}, expected 0.88 (CitySystem.OWNED_PLATE_TRANSPARENCY mirrors it)`
+		)
+		-- ONE material floor means every non-park plate is the same transparency, owned or not: the
+		-- only thing ownership may add is the ring, never a brighter interior.
+		local b23 = CityLogic.parseBlockId("B23")
+		assert(b23 ~= nil, "B23 is a real block")
+		local neutral = CityLogic.blockOutlineColor(2, 3)
+		checkRgb(neutral, "blockOutlineColor(B23)")
+	end)
+
+	t:test("round-19 A4: the owner border ring stays at or under 0.35 saturation", function()
+		-- The ring carries the owner HUE at the un-owned world ceiling (0.35): a calm painted frame,
+		-- never the 0.72 -> 0.88 neon wash the round-15 critic measured as "the brightest plate in
+		-- the city". CityLogic.desaturateTo is the exact call CitySystem.paintRing makes.
+		local RING_MAX_SATURATION = 0.35
+		local slots = CityLogic.ownerColorCount()
+		assert(slots >= 8, `{slots} owner colours, expected the full palette`)
+		-- ownerColor takes a userId and hashes it, so walk ids until every palette slot has been
+		-- seen (the first `slots` ids already cover the palette; the guard makes that explicit).
+		local seen: { [string]: boolean } = {}
+		local covered = 0
+		for userId = 1, 10000 do
+			local hex = CityLogic.ownerColorHex(userId)
+			if seen[hex] == nil then
+				seen[hex] = true
+				covered += 1
+			end
+			if covered == slots then
+				break
+			end
+		end
+		assert(covered == slots, `only {covered} of {slots} owner colours are reachable`)
+		for userId = 1, slots do
+			local raw = CityLogic.ownerColor(userId)
+			local ring = CityLogic.desaturateTo(raw, RING_MAX_SATURATION)
+			checkRgb(ring, `ring({userId})`)
+			assert(
+				CityLogic.saturation(ring) <= RING_MAX_SATURATION + 1e-9,
+				`ring slot {userId} is {CityLogic.saturation(ring)} saturated, expected <= {RING_MAX_SATURATION}`
+			)
+			-- The hue survives the desaturation, which is what makes the ring READ as an owner signal
+			-- instead of a grey frame.
+			assert(
+				CityLogic.hueDistance(CityLogic.hueDegrees(ring), CityLogic.hueDegrees(raw)) < 1,
+				`ring slot {userId} drifted off the owner hue`
+			)
+			assert(
+				CityLogic.saturation(ring) <= CityLogic.saturation(raw),
+				`ring slot {userId} is more saturated than the palette colour`
+			)
+			-- Idempotent: a re-paint of an already-capped ring cannot walk it grey over time.
+			assert(
+				sameRgb(ring, CityLogic.desaturateTo(ring, RING_MAX_SATURATION)),
+				`ring slot {userId} is not idempotent under desaturateTo`
+			)
+		end
+	end)
+
+	-- ── ROUND-19 / myblock: the canonical "my block" capture pose ─────────────────────────────────
+	t:test("round-19: the myblock pose frames the starter block the FTUE reserves", function()
+		local FtueModel = m["game/FtueModel"]
+		local QACommandSet = m["game/QACommandSet"]
+		local pitch = CityLogic.SLABS_PER_SIDE * CityLogic.SLAB_STUDS + CityLogic.ROAD_STUDS
+		local origin = {
+			x = CityLogic.BLOCKS_W * pitch / 2,
+			z = CityLogic.BLOCKS_H * pitch / 2,
+		}
+		-- The same candidate set FTUESystem builds on a fresh join: every slab of every non-park
+		-- block, with its district's star rating. Nothing is owned yet, so nothing is excluded.
+		local candidates: { FtueModel.Candidate } = {}
+		for _, blockId in CityLogic.allBlockIds() do
+			if CityLogic.isParkBlock(blockId) then
+				continue
+			end
+			local row, col = CityLogic.parseBlockId(blockId)
+			assert(row ~= nil and col ~= nil, `block "{blockId}" is malformed`)
+			local stars = CityLogic.districtStars(CityLogic.districtForBlock(row, col))
+			for _, slabId in CityLogic.slabsOfBlock(blockId) do
+				local x, z = CityLogic.slabCenterWorld(slabId)
+				table.insert(candidates, { slabId = slabId, x = x, z = z, stars = stars })
+			end
+		end
+		local slabId, studs = FtueModel.chooseStarterSlab(candidates, origin)
+		assert(slabId ~= nil, "a fresh city has no starter slab")
+		assert(slabId == "B23:S77", `the starter slab is {tostring(slabId)}, expected B23:S77`)
+		assert(studs ~= nil and studs > 0, "the starter walk has no length")
+		local block = CityLogic.blockOfSlab(slabId :: string)
+		assert(block == "B23", `the starter block is {tostring(block)}, expected B23`)
+
+		-- B23's plate centre on the plate plane (y = 1.35, WorldGenPlanData OUTLINE_CENTER_Y).
+		local row, col = CityLogic.parseBlockId(block :: string)
+		assert(row ~= nil and col ~= nil, "the starter block id is malformed")
+		local centreX = (col :: number - 1) * pitch + 28
+		local centreZ = (row :: number - 1) * pitch + 28
+		assert(centreX == 172 and centreZ == 100, `B23 centre is {centreX},{centreZ}`)
+
+		local pose = QACommandSet.MYBLOCK_POSE
+		assert(pose ~= nil, "QACommandSet.MYBLOCK_POSE is missing")
+		-- The pose TARGETS that block centre on the plate plane: the camera looks at the plate, so
+		-- the whole 56x56 block (and its owner border ring) is what the frame judges.
+		assert(pose.target.x == centreX, `myblock target x is {pose.target.x}, expected {centreX}`)
+		assert(pose.target.z == centreZ, `myblock target z is {pose.target.z}, expected {centreZ}`)
+		assert(pose.target.y == 1.35, `myblock target y is {pose.target.y}, expected 1.35`)
+		-- Eye SOUTH-WEST and 30 studs up: -x, +z, one stud above the brief's 25-30 window's floor.
+		assert(pose.eye.y == 30, `myblock eye height is {pose.eye.y}, expected 30`)
+		assert(pose.eye.x < pose.target.x, "the myblock eye is not west of the block")
+		assert(pose.eye.z > pose.target.z, "the myblock eye is not south of the block")
+		local dx = pose.target.x - pose.eye.x
+		local dz = pose.target.z - pose.eye.z
+		local dy = pose.target.y - pose.eye.y
+		local horizontal = math.sqrt(dx * dx + dz * dz)
+		local distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+		assert(
+			horizontal > 95 and horizontal < 103,
+			`myblock horizontal run is {horizontal}, expected ~99 (the brief's ~90-100 SW)`
+		)
+		assert(distance > 100 and distance < 106, `myblock distance is {distance}, expected ~103`)
+		-- A slight pitch (12..20 deg), not a top-down map shot and not a street shot: the plate's
+		-- far edge must still be visible, which is what keeps the border ring in frame.
+		local pitchDegrees = math.deg(math.atan(-dy / horizontal))
+		assert(
+			pitchDegrees > 12 and pitchDegrees < 20,
+			`myblock pitch is {pitchDegrees} deg, expected 12..20`
+		)
+		-- The 56-stud plate at 103 studs with the default 70 deg FOV: the block spans ~25% of the
+		-- 1690x1080 width, comfortably inside the frame on every edge.
+		local halfFrameWidth = distance * math.tan(math.rad(70 / 2)) * 1690 / 1080
+		assert(
+			56 / 2 < halfFrameWidth * 0.5,
+			`the 56-stud block is not comfortably inside the frame half-width {halfFrameWidth}`
+		)
+
+		-- And the pose is legal on the QA surface: listed, parsed, and case-sensitive like the rest.
+		local listed = false
+		for _, name in QACommandSet.CAMERA_POSES do
+			if name == "myblock" then
+				listed = true
+			end
+		end
+		assert(listed, "myblock is not in QACommandSet.CAMERA_POSES")
+		local spec = QACommandSet.get("Camera.spec")
+		assert(spec ~= nil, "Camera.spec must exist")
+		local parsed = QACommandSet.parseArgs(spec, { pose = "myblock" })
+		assert(parsed ~= nil and parsed.pose == "myblock", "`Camera.spec myblock` must parse")
+		assert(
+			QACommandSet.parseArgs(spec, { pose = "MyBlock" }) == nil,
+			"pose names are case-sensitive; MyBlock must be refused"
+		)
 	end)
 end

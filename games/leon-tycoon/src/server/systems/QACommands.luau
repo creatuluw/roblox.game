@@ -1122,6 +1122,8 @@ end
 --- table lives in init.client's relay branch; this side validates + dispatches. Round-10: the CLIENT
 --- prints the whole contract (live viewport, session canonical, drift, stable stamp) because only the
 --- client can read `workspace.CurrentCamera.ViewportSize` — this side only reports the dispatch.
+--- ROUND-19: `Camera.spec myblock` is the canonical MY-BLOCK pose (the starter block B23, the
+--- player's own block); the client additionally prints `eye=... target=...` for it.
 local function cameraSpec(player: Player, parsed: ParsedArgs): Response
 	local pose = parsed.pose :: string
 	if not dispatchToClient(player, "Camera.spec", { pose = pose }) then

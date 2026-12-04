@@ -787,6 +787,26 @@ local function onQACommand(action: unknown, args: unknown): ()
 			-- night = the night-street BEAT camera (the lit avenue — same framing the pose beats
 			-- reserve actors for), evaluated at 22:00.
 			night = { pos = Vector3.new(352, 13, 140), look = Vector3.new(300, 8, 208) },
+			-- ROUND-19 (round-15 critic RESEND item 4): the canonical MY-BLOCK pose. The player's
+			-- own block is the one thing every per-round judgement is about, and until now no pose
+			-- framed it. It is aimed at the STARTER block (B23, OldTown): the free ★1–★2 slab
+			-- FTUESystem reserves is B23:S77, the slab closest to the Central Plaza spawn. Eye
+			-- (102, 30, 170) is ~70 studs west and ~70 south of the plate centre (172, 100) and 30
+			-- studs up — 98.99 studs horizontal, ~103 in 3D, a 16.1 degree pitch that frames the
+			-- whole 56x56 plate with its round-19 owner border ring readable. The numbers live in
+			-- QACommandSet.MYBLOCK_POSE (single source; tests/city_logic.spec.luau pins them).
+			myblock = {
+				pos = Vector3.new(
+					QACommandSet.MYBLOCK_POSE.eye.x,
+					QACommandSet.MYBLOCK_POSE.eye.y,
+					QACommandSet.MYBLOCK_POSE.eye.z
+				),
+				look = Vector3.new(
+					QACommandSet.MYBLOCK_POSE.target.x,
+					QACommandSet.MYBLOCK_POSE.target.y,
+					QACommandSet.MYBLOCK_POSE.target.z
+				),
+			},
 		}
 		local pose = payloadString(body, "pose")
 		local poseData = pose and poseNames[pose]
@@ -831,6 +851,12 @@ local function onQACommand(action: unknown, args: unknown): ()
 					.. `{contract.canonicalHeight} (now {contract.width}x{contract.height}) - `
 					.. `frames from the two sizes cannot be blind-compared`
 			)
+		end
+		-- ROUND-19: the MY-BLOCK pose names its two endpoints explicitly, because "the frame I am
+		-- judging is the player's own block" and "where the eye actually stood" are the two facts a
+		-- critic has to be able to check from the log alone.
+		if pose == "myblock" then
+			print(`[QA] Camera.spec myblock eye={poseData.pos} target={poseData.look}`)
 		end
 		return
 	end

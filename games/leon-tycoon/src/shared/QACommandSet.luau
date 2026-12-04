@@ -131,11 +131,33 @@ end
 
 -- Capture poses for the `Camera.spec` QA command — the deterministic-capture contract with
 -- src/client/init.client.luau's relay branch (names must match its pose table exactly).
-local CAMERA_POSES: { string } = { "aerial", "street", "plaza", "golden", "night" }
+--
+-- ROUND-19 (round-15 critic RESEND item 4): `myblock` is the canonical "my block" pose. Before it,
+-- the only street/aerial poses framed OTHER blocks, so the player's own block — the thing every
+-- per-round judgement is about — was never in a judged frame at all. It is aimed at the STARTER
+-- block: the free ★1–★2 slab FTUESystem reserves is B23's nearest-to-plaza corner slab
+-- (`B23:S77`), so the block is B23 (OldTown), whose plate centre is (172, 100) on the y = 1.35
+-- plate plane. The eye sits ~103 studs away to the SOUTH-WEST and 30 studs up: a slight 16° down
+-- pitch that frames the whole 56x56 plate, so the round-19 owner border ring is readable in frame.
+-- tests/city_logic.spec.luau re-derives the starter slab from CityLogic + FtueModel and pins both
+-- the block and these numbers, so the pose cannot drift off the block the player actually owns.
+local CAMERA_POSES: { string } = { "aerial", "street", "plaza", "golden", "night", "myblock" }
 local CAMERA_POSE_SET: { [string]: true } = {}
 for _, name in CAMERA_POSES do
 	CAMERA_POSE_SET[name] = true
 end
+
+--- A camera pose point in world studs (plain numbers: this module must stay engine-free).
+export type PosePoint = { x: number, y: number, z: number }
+
+--- The canonical MY-BLOCK pose (round-19): eye SOUTH-WEST of the starter block's plate, 30 studs
+--- up, looking down at the plate centre. Horizontal run 70 + 70 = 98.99 studs, 3D distance ~103, so
+--- the 56x56 plate plus its owner border ring sits comfortably inside a 1690x1080 frame at the
+--- default FOV with a slight 16.1 degree pitch.
+local MYBLOCK_POSE: { eye: PosePoint, target: PosePoint } = {
+	eye = { x = 102, y = 30, z = 170 },
+	target = { x = 172, y = 1.35, z = 100 },
+}
 
 -- The capture viewport the critic rig shoots at (1690x1080, the MCP screenshot size). `Camera.spec`
 -- prints the LIVE camera ViewportSize and names the drift when it differs, so a frame that cannot be
@@ -293,6 +315,10 @@ QACommandSet.INPUT_ACTIONS = INPUT_ACTIONS
 -- engine shell and the client print, so a refusal can always name the accepted ids).
 QACommandSet.STARTER_IDS = STARTER_IDS
 QACommandSet.CAMERA_POSES = CAMERA_POSES
+-- Round-19 (A4/myblock): the MY-BLOCK pose in world numbers, the single source the client relay and
+-- tests/city_logic.spec.luau share. `eye` is the camera position, `target` the point it looks at (the
+-- starter block's plate centre, y = 1.35 = the outline plate plane).
+QACommandSet.MYBLOCK_POSE = MYBLOCK_POSE
 QACommandSet.CAPTURE_VIEWPORT = CAPTURE_VIEWPORT
 QACommandSet.CAMERA_HOLD_SECONDS = CAMERA_HOLD_SECONDS
 QACommandSet.ASSET_SCAN_ID = ASSET_SCAN_ID
