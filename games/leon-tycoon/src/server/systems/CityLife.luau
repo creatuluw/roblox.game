@@ -1132,7 +1132,17 @@ local function rebuildPool(demand: Demand): ()
 			then busRoutes[spot.routeIndex]
 			elseif spot.routeSet == "avenue" then avenueRoutes[spot.routeIndex]
 			else carRoutes[spot.routeIndex]
-		if ring ~= nil then
+		-- ROUND-16 (#1): no vehicle may be placed on a circuit that touches the mayor square. LifePlan
+		-- already routes every car and bus around it (the four park-block circuits run the park's
+		-- perimeter roads); this filter is the belt to that braces, so a route added later can never
+		-- put traffic on the plaza. A refusal is loud: it means a route table needs fixing.
+		local blocked = ring ~= nil and LifePlan.routeEntersPlaza(ring)
+		if blocked and ring ~= nil then
+			warn(
+				`[CityLife] refusing a {spot.kind} on route "{ring.name}": it crosses the mayor square`
+			)
+		end
+		if ring ~= nil and not blocked then
 			-- Right-hand lane: the ring inset by the plan's lane offset, own length included.
 			local route = LifePlan.insetRing(ring, spot.laneOffset)
 			local actor = newActor(nextId, spot.kind, route)

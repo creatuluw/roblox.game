@@ -701,6 +701,36 @@ function WorldGen.init(): ()
 			.. `night pass = {WorldGenPlan.STREET_LAMP.nightMaterial} globe + PointLight(range {WorldGenPlan.STREET_LAMP.lightRange}, brightness {WorldGenPlan.STREET_LAMP.lightBrightness})`
 	)
 
+	-- ROUND-16 (#1) MAYOR SQUARE evidence: the square is pedestrian now, and the numbers a critic
+	-- checks (paving plates, bollards, the four mouths) come from the same contract WorldGenPlanData
+	-- exports to the plan and to the specs.
+	do
+		local square = WorldGenPlan.PLAZA_SQUARE
+		local byName: { [string]: WorldGenPlan.PartSpec } = {}
+		for _, spec in plan.parts do
+			if carriesTag(spec.tags, square.bollardTag) then
+				byName[spec.name] = spec
+			end
+		end
+		local mouths: { string } = {}
+		for index = 1, plan.meta.bollardCount, square.bollardCount do
+			local spec = byName[`PlazaBollard_{index}`]
+			if spec ~= nil then
+				table.insert(mouths, `({spec.x}, {spec.z})`)
+			end
+		end
+		print(
+			`[WorldGen] mayor square: {plan.meta.plazaPavingCount} cream paving plates (tag {square.pavingTag}) over the two dropped cross-road arms `
+				.. `({square.armHalf * 2} studs wide, {square.armReach * 2} long each, top y {square.pavingCenterY + square.pavingHeight / 2}); `
+				.. `{plan.meta.bollardCount} brass bollards (tag {square.bollardTag}, {square.bollardDiameter} studs round, {square.bollardHeight} tall, `
+				.. `{square.bollardCount} per mouth {square.bollardSpacing} studs apart) at {table.concat(
+					mouths,
+					" / "
+				)}; `
+				.. `no vehicle route may enter the {square.carExclusionHalf * 2}-stud exclusion rect`
+		)
+	end
+
 	-- ROUND-14 STREET DRESSING evidence (round-13 critic A1: "pair2's right half is still bare tan
 	-- tiles; pair1's left edge is a flat lavender field"). Counted from the FINAL part list by tag and
 	-- measured against the same cone test the placement pass uses, so the line a critic reads and the

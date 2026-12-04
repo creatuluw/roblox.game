@@ -20,6 +20,13 @@
 --     4 waypoints and 216 studs long; 48 blocks give 10,368 studs of block-edge walking, which
 --     is where the density of a tycoon city actually lives. Half the walkers traverse their
 --     ring backwards, so every curb has foot traffic in both directions.
+--     ROUND-16 (#1) EXCEPTION: the four park blocks walk the PLAZA APRON RING (a 192-stud square
+--     24 studs out from the fountain) instead of their own curbs, because the two cross roads their
+--     curbs followed are plaza paving now. Citizens on the square are correct; citizens marching
+--     through the fountain or the monument are not, so nothing walks inside radius 16.
+--     Vehicles are the mirror image: NO route may enter the square's 72-stud exclusion rect
+--     (LifePlan.routeEntersPlaza is the contract, CityLife filters through it, the spec pins it),
+--     and the four park blocks' circuits slide one block out of the park, where the roads are free.
 --   * cars drive RINGS around blocks on the ROAD CENTRELINES with a +3 stud right-hand lane
 --     offset. Because a ring runs clockwise in grid order, two neighbouring blocks share a road
 --     in opposite directions and the +3 offset lands on the correct side of each: right-hand
@@ -73,7 +80,8 @@
 -- can decode with this module and never guess the layout.
 --
 -- Part budget (what CityLife actually creates):
---   * sidewalks    32 static ledges
+--   * sidewalks    36 static ledges (ROUND-16 #1: the 4 that crossed the mayor square are split
+--                  at its edge, so no kerb band crosses the plaza)
 --   * citizens     <= 400 x 7 parts (R6 rig: torso, head + face decal, 2 arms, 2 legs, hair)
 --                  = 2,800 parts at the cap (ROUND-11 #2; the box rig before it was 5 x 400 =
 --                  2,000). CityLife.stats().citizenParts is the live count.
@@ -428,6 +436,93 @@ local ROAD_LENGTH_Z = SPAN_Z + ROAD_STUDS -- 432
 local ROAD_COUNT_H = BLOCKS_H + 1 -- 7 east-west strips (row 0..6)
 local ROAD_COUNT_V = BLOCKS_W + 1 -- 9 north-south strips (col 0..8)
 
+-- ── ROUND-16 (#1): THE MAYOR SQUARE IS VEHICLE-FREE ──────────────────────────────────────────
+-- The road grid used to run two full-length strips straight through the central 2x2 park: the
+-- north-south street at x = 280 and the east-west street at z = 208 (span x 272..288 / z 200..216).
+-- Cars drove them and the four park-block walking rings traced the curbs beside them, so traffic and
+-- pedestrians alike crossed the plaza. WorldGenPlan now drops those two 128-stud cross arms into
+-- cream plaza paving and bollards the four lane mouths off; this half keeps every VEHICLE route out
+-- of the square, and reroutes the four park-block walking rings onto the plaza apron perimeter (a
+-- square ring 24 studs out from the fountain, between the park's tree rows) — citizens on the square
+-- are correct, citizens marching through the fountain are not.
+-- The numbers mirror WorldGenPlan.PLAZA_SQUARE (this module is require-free by design, the same way
+-- it mirrors CityLogic's block pitch); tests/life_plan.spec.luau pins that both halves agree.
+local PLAZA_CENTER_X = CENTER_X -- 280
+local PLAZA_CENTER_Z = CENTER_Z -- 208
+local PLAZA_CAR_EXCLUSION_HALF = 36 -- x 244..316, z 172..244: pad + apron + walkable margin
+local PLAZA_APRON_RADIUS = 24 -- the pedestrian ring round the terrace (apothem 22, vertices 23.8)
+-- Half the park span the dropped cross roads cross: 2 blocks + the street between them, over 2.
+local PLAZA_ARM_REACH = (2 * SLABS_PER_SIDE * SLAB_STUDS + ROAD_STUDS) / 2 -- 64
+local PLAZA_APRON_INNER_RADIUS = 16 -- nothing walks this close to the fountain/monument
+local PARK_ROW_MIN = 3
+local PARK_ROW_MAX = 4
+local PARK_COL_MIN = 4
+local PARK_COL_MAX = 5
+
+--- True for the four blocks of the protected central 2x2 park (CityLogic.isParkCenter's rectangle).
+local function isParkBlock(row: number, col: number): boolean
+	return row >= PARK_ROW_MIN
+		and row <= PARK_ROW_MAX
+		and col >= PARK_COL_MIN
+		and col <= PARK_COL_MAX
+end
+
+--- Liang-Barsky: does the segment (x0, z0) -> (x1, z1) touch the axis-aligned box of half-size
+--- `half` around (cx, cz)? Pure and boundary-inclusive, so a route that merely grazes the square's
+--- edge counts as entering it — which is the contract we want to pin.
+local function segmentHitsBox(
+	x0: number,
+	z0: number,
+	x1: number,
+	z1: number,
+	cx: number,
+	cz: number,
+	half: number
+): boolean
+	local t0, t1 = 0, 1
+	local dx = x1 - x0
+	local dz = z1 - z0
+	local minX, maxX = cx - half, cx + half
+	local minZ, maxZ = cz - half, cz + half
+
+	local function clip(p: number, q: number): boolean
+		if p == 0 then
+			return q >= 0
+		end
+		local r = q / p
+		if p < 0 then
+			if r > t1 then
+				return false
+			end
+			if r > t0 then
+				t0 = r
+			end
+		else
+			if r < t0 then
+				return false
+			end
+			if r < t1 then
+				t1 = r
+			end
+		end
+		return true
+	end
+
+	if not clip(-dx, x0 - minX) then
+		return false
+	end
+	if not clip(dx, maxX - x0) then
+		return false
+	end
+	if not clip(-dz, z0 - minZ) then
+		return false
+	end
+	if not clip(dz, maxZ - z0) then
+		return false
+	end
+	return t0 <= t1
+end
+
 -- Sidewalk ledges: 2 studs wide, sitting 9 studs off the road centreline (half road + 1 curb).
 local SIDEWALK_WIDTH = 2
 local SIDEWALK_OFFSET = ROAD_HALF + 1 -- 9
@@ -710,7 +805,10 @@ LifePlan.PEAK_PEOPLE_DAY = PEAK_PEOPLE_DAY
 LifePlan.PEAK_CARS_DAY = PEAK_CARS_DAY
 
 LifePlan.COUNTS = {
-	sidewalks = ROAD_COUNT_H * 2 + ROAD_COUNT_V * 2,
+	-- ROUND-16 (#1): 32 + 4. The two curbs that run across the mayor square (the z = 208 east-west
+	-- strip and the x = 280 north-south one, one ledge per side) are split at the square's edge like
+	-- the carriageway is, so no concrete band crosses the cream paving.
+	sidewalks = ROAD_COUNT_H * 2 + ROAD_COUNT_V * 2 + 4,
 	pedRoutes = BLOCKS_W * BLOCKS_H,
 	carRoutes = BLOCKS_W * BLOCKS_H,
 	busRoutes = BUS_LOOP_COUNT,
@@ -771,27 +869,57 @@ function LifePlan.mulberry32(seed: number): () -> number
 	end
 end
 
---- One 2-stud ledge per road strip per side, 32 in total. `side` 0 is the -offset side
+--- One 2-stud ledge per road strip per side, 36 in total. `side` 0 is the -offset side
 --- (west/north of the centreline), `side` 1 the +offset one.
+--- ROUND-16 (#1): the two strips that crossed the mayor square (row 3 at z = 208, col 4 at x = 280)
+--- are SPLIT at the square's edge, so no concrete kerb band runs across the cream paving — their
+--- four ledges become eight, named `SidewalkH_<row>_side<n>_W` / `_E` and `SidewalkV_<col>_side<n>_N`
+--- / `_S`, exactly like the carriageway halves WorldGenPlan builds.
 function LifePlan.sidewalks(): { PartSpec }
 	local specs: { PartSpec } = table.create(LifePlan.COUNTS.sidewalks)
+
+	local function addSidewalk(name: string, x: number, z: number, sx: number, sz: number): ()
+		table.insert(specs, {
+			name = name,
+			x = x,
+			y = SIDEWALK_CENTER_Y,
+			z = z,
+			sx = sx,
+			sy = SIDEWALK_HEIGHT,
+			sz = sz,
+			color = SIDEWALK_COLOR,
+			material = "Concrete",
+			tags = { SIDEWALK_TAG },
+		})
+	end
+
+	-- The plaza arms: half the park span on each axis, measured from the city centre.
+	local reach = PLAZA_ARM_REACH -- 64
+	local plazaRow = BLOCKS_H / 2 -- 3
+	local plazaCol = BLOCKS_W / 2 -- 4
 
 	for row = 0, BLOCKS_H do
 		local roadZ = row * BLOCK_PITCH - ROAD_HALF
 		for side = 0, 1 do
 			local sign = if side == 0 then -1 else 1
-			table.insert(specs, {
-				name = `SidewalkH_{row}_side{side}`,
-				x = CENTER_X,
-				y = SIDEWALK_CENTER_Y,
-				z = roadZ + sign * SIDEWALK_OFFSET,
-				sx = ROAD_LENGTH_X,
-				sy = SIDEWALK_HEIGHT,
-				sz = SIDEWALK_WIDTH,
-				color = SIDEWALK_COLOR,
-				material = "Concrete",
-				tags = { SIDEWALK_TAG },
-			})
+			local z = roadZ + sign * SIDEWALK_OFFSET
+			local name = `SidewalkH_{row}_side{side}`
+			if row == plazaRow then
+				local westEnd = CENTER_X - reach
+				local eastStart = CENTER_X + reach
+				local lowX = CENTER_X - ROAD_LENGTH_X / 2
+				local highX = CENTER_X + ROAD_LENGTH_X / 2
+				addSidewalk(`{name}_W`, (lowX + westEnd) / 2, z, westEnd - lowX, SIDEWALK_WIDTH)
+				addSidewalk(
+					`{name}_E`,
+					(eastStart + highX) / 2,
+					z,
+					highX - eastStart,
+					SIDEWALK_WIDTH
+				)
+			else
+				addSidewalk(name, CENTER_X, z, ROAD_LENGTH_X, SIDEWALK_WIDTH)
+			end
 		end
 	end
 
@@ -799,18 +927,24 @@ function LifePlan.sidewalks(): { PartSpec }
 		local roadX = col * BLOCK_PITCH - ROAD_HALF
 		for side = 0, 1 do
 			local sign = if side == 0 then -1 else 1
-			table.insert(specs, {
-				name = `SidewalkV_{col}_side{side}`,
-				x = roadX + sign * SIDEWALK_OFFSET,
-				y = SIDEWALK_CENTER_Y,
-				z = CENTER_Z,
-				sx = SIDEWALK_WIDTH,
-				sy = SIDEWALK_HEIGHT,
-				sz = ROAD_LENGTH_Z,
-				color = SIDEWALK_COLOR,
-				material = "Concrete",
-				tags = { SIDEWALK_TAG },
-			})
+			local x = roadX + sign * SIDEWALK_OFFSET
+			local name = `SidewalkV_{col}_side{side}`
+			if col == plazaCol then
+				local northEnd = CENTER_Z - reach
+				local southStart = CENTER_Z + reach
+				local lowZ = CENTER_Z - ROAD_LENGTH_Z / 2
+				local highZ = CENTER_Z + ROAD_LENGTH_Z / 2
+				addSidewalk(`{name}_N`, x, (lowZ + northEnd) / 2, SIDEWALK_WIDTH, northEnd - lowZ)
+				addSidewalk(
+					`{name}_S`,
+					x,
+					(southStart + highZ) / 2,
+					SIDEWALK_WIDTH,
+					highZ - southStart
+				)
+			else
+				addSidewalk(name, x, CENTER_Z, SIDEWALK_WIDTH, ROAD_LENGTH_Z)
+			end
 		end
 	end
 
@@ -849,17 +983,45 @@ end
 --- Each ring traces the four curbs that bound its block: +x along the near curb, +z up the east
 --- curb, -x along the far curb, -z down the west curb. Two adjacent rings therefore walk the
 --- same road's two curbs in opposite directions, which is the two-way foot traffic the refs show.
+--- ROUND-16 (#1): the four PARK blocks (rows 3-4, cols 4-5) are the exception. Their curb rings ran
+--- beside the two cross roads that now no longer exist inside the square, so all four walk the
+--- PLAZA APRON RING instead: a square 24 studs out from the fountain pad, which threads between the
+--- park's tree rows (slab centres sit at 20/28/36/44 studs on each axis, never at 24) and stays
+--- clear of the 22-stud apron apothem and its 23.8-stud vertices. Four rings share it, which is
+--- exactly what a square should look like: the busiest pedestrian circuit in the city.
 function LifePlan.pedRoutes(): { Route }
 	local routes: { Route } = table.create(BLOCKS_W * BLOCKS_H)
 	for row = 1, BLOCKS_H do
 		for col = 1, BLOCKS_W do
-			local x0, x1, z0, z1 = ringBounds(row, col, SIDEWALK_OFFSET)
-			local points: { Waypoint } = {
-				{ x = x0, z = z0 },
-				{ x = x1, z = z0 },
-				{ x = x1, z = z1 },
-				{ x = x0, z = z1 },
-			}
+			local points: { Waypoint }
+			if isParkBlock(row, col) then
+				points = {
+					{
+						x = PLAZA_CENTER_X - PLAZA_APRON_RADIUS,
+						z = PLAZA_CENTER_Z - PLAZA_APRON_RADIUS,
+					},
+					{
+						x = PLAZA_CENTER_X + PLAZA_APRON_RADIUS,
+						z = PLAZA_CENTER_Z - PLAZA_APRON_RADIUS,
+					},
+					{
+						x = PLAZA_CENTER_X + PLAZA_APRON_RADIUS,
+						z = PLAZA_CENTER_Z + PLAZA_APRON_RADIUS,
+					},
+					{
+						x = PLAZA_CENTER_X - PLAZA_APRON_RADIUS,
+						z = PLAZA_CENTER_Z + PLAZA_APRON_RADIUS,
+					},
+				}
+			else
+				local x0, x1, z0, z1 = ringBounds(row, col, SIDEWALK_OFFSET)
+				points = {
+					{ x = x0, z = z0 },
+					{ x = x1, z = z0 },
+					{ x = x1, z = z1 },
+					{ x = x0, z = z1 },
+				}
+			end
 			table.insert(routes, {
 				name = `Ped_{row}_{col}`,
 				tag = SIDEWALK_TAG,
@@ -874,17 +1036,41 @@ end
 --- 48 driving circuits, one per block, on the ROAD CENTRELINES (inset 0). The +3 lane offset is applied by
 --- the caller, so one circuit serves its whole lane; four intersections per lap is the "turn at
 --- intersections" behaviour, and neighbouring circuits produce opposite lanes on a shared road.
+--- ROUND-16 (#1): a park block's own ring crosses the square (two of its four sides run on the
+--- dropped cross roads) and the two sides that survive are an open L, not a loop. So each park
+--- block's circuit slides ONE BLOCK OUT of the park, away from the square: west for the west column
+--- (cols 4) and east for the east column (col 5), keeping its own row band. That keeps the
+--- 288-stud circuit, keeps every side on a real road and clear of the exclusion rect, gives the four
+--- blocks four DISTINCT loops (four copies of one lane would stack, and would multiply the pose
+--- reservations that lane earns), and puts two of them — the east column's — on the x = 352 park
+--- avenue the avenue-a camera stands on and looks down, so that judged frame keeps its traffic.
 function LifePlan.carRoutes(): { Route }
 	local routes: { Route } = table.create(BLOCKS_W * BLOCKS_H)
+	-- The park's own perimeter streets; the park blocks' circuits sit one pitch outside them.
+	local parkX0 = PARK_COL_MIN * BLOCK_PITCH - ROAD_HALF - BLOCK_PITCH -- 208
+	local parkX1 = PARK_COL_MAX * BLOCK_PITCH - ROAD_HALF -- 352
+	local parkZ0 = PARK_ROW_MIN * BLOCK_PITCH - ROAD_HALF - BLOCK_PITCH -- 136
 	for row = 1, BLOCKS_H do
 		for col = 1, BLOCKS_W do
-			local x0, x1, z0, z1 = ringBounds(row, col, 0)
-			local points: { Waypoint } = {
-				{ x = x0, z = z0 },
-				{ x = x1, z = z0 },
-				{ x = x1, z = z1 },
-				{ x = x0, z = z1 },
-			}
+			local points: { Waypoint }
+			if isParkBlock(row, col) then
+				local x0 = if col == PARK_COL_MIN then parkX0 - BLOCK_PITCH else parkX1
+				local z0 = parkZ0 + (row - PARK_ROW_MIN) * BLOCK_PITCH
+				points = {
+					{ x = x0, z = z0 },
+					{ x = x0 + BLOCK_PITCH, z = z0 },
+					{ x = x0 + BLOCK_PITCH, z = z0 + BLOCK_PITCH },
+					{ x = x0, z = z0 + BLOCK_PITCH },
+				}
+			else
+				local x0, x1, z0, z1 = ringBounds(row, col, 0)
+				points = {
+					{ x = x0, z = z0 },
+					{ x = x1, z = z0 },
+					{ x = x1, z = z1 },
+					{ x = x0, z = z1 },
+				}
+			end
 			table.insert(routes, {
 				name = `Car_{row}_{col}`,
 				tag = ROAD_TAG,
@@ -894,6 +1080,47 @@ function LifePlan.carRoutes(): { Route }
 		end
 	end
 	return routes
+end
+
+--- The mayor square's vehicle exclusion rect, as the plan sees it (WorldGenPlan.PLAZA_SQUARE).
+LifePlan.PLAZA_SQUARE = {
+	centreX = PLAZA_CENTER_X,
+	centreZ = PLAZA_CENTER_Z,
+	armReach = PLAZA_ARM_REACH,
+	carExclusionHalf = PLAZA_CAR_EXCLUSION_HALF,
+	apronRadius = PLAZA_APRON_RADIUS,
+	apronInnerRadius = PLAZA_APRON_INNER_RADIUS,
+} :: {
+	centreX: number,
+	centreZ: number,
+	armReach: number,
+	carExclusionHalf: number,
+	apronRadius: number,
+	apronInnerRadius: number,
+}
+
+--- True when any segment of `route` (including the closing one) touches the square's exclusion
+--- rect. Every vehicle route in this module must answer FALSE; CityLife also calls this as a
+--- defensive filter, so a route added later cannot quietly drive through the plaza.
+function LifePlan.routeEntersPlaza(route: Route, half: number?): boolean
+	local margin = half or PLAZA_CAR_EXCLUSION_HALF
+	local count = #route.points
+	if count == 0 then
+		return false
+	end
+	if count == 1 then
+		local only = route.points[1]
+		return math.abs(only.x - PLAZA_CENTER_X) <= margin
+			and math.abs(only.z - PLAZA_CENTER_Z) <= margin
+	end
+	for index = 1, count do
+		local from = route.points[index]
+		local to = route.points[index % count + 1]
+		if segmentHitsBox(from.x, from.z, to.x, to.z, PLAZA_CENTER_X, PLAZA_CENTER_Z, margin) then
+			return true
+		end
+	end
+	return false
 end
 
 --- A ring route inset `amount` studs toward its own interior. On a block ring the right-hand
@@ -1309,9 +1536,7 @@ local function blockCenter(row: number, col: number): (number, number)
 end
 
 --- True for the central 2x2 park (CityLogic.isParkCenter, mirrored: rows 3-4, cols 4-5).
-local function isParkBlock(row: number, col: number): boolean
-	return row >= 3 and row <= 4 and col >= 4 and col <= 5
-end
+--- Declared near the top of the file (ROW-16 #1): the park-block routing rules need it.
 
 local occluderCache: { Occluder }? = nil
 
@@ -1639,9 +1864,16 @@ end
 local POSE_BEATS: { PoseBeat } = {
 	{
 		-- round-03b/07 pair 1: the park-ring avenue, east side, noon.
+		-- ROUND-16 (#1): the car floor drops 5 -> 1. This camera looks ACROSS the mayor square, and
+		-- the square is pedestrian now: its only lane in frame is the x = 352 park avenue (the Grand
+		-- Parade loop's east side), of which ~40 of 576 studs sit in the wedge. The reservation maths
+		-- turns a small share into a big count (`count * share = floor`), so a floor of 5 parked ~69
+		-- cars on one 576-stud loop — a traffic jam, more than half the day pool, and at night (54
+		-- cars in the whole city) it starved every block ring. 1 is what 40 studs of lane can
+		-- honestly carry: ~14 cars, one every 41 studs, with the crowd this frame always had (25p).
 		name = "avenue-a",
 		peds = 8,
-		cars = 5,
+		cars = 1,
 		phase = "day",
 		pose = copiedPose("avenue", "avenue-a"),
 	},
@@ -1684,7 +1916,9 @@ local POSE_BEATS: { PoseBeat } = {
 		-- (round-07 read 0p/0c there). The floor is lower, but its people must be on a LIT ring.
 		name = "night-street",
 		peds = 6,
-		cars = 2,
+		-- ROUND-16 (#1): 2 -> 1, for the same reason avenue-a dropped to 1 — it is the same camera,
+		-- and this floor is the one the plan would otherwise have to over-reserve.
+		cars = 1,
 		phase = "night",
 		pose = copiedPose("avenue", "night-street"),
 	},

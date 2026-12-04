@@ -16,6 +16,11 @@
 --   * bridges     rows 1 and 4, 48 x 16, raised half a stud above the street so they read
 --                 as bridges instead of zebra crossings
 --   * plaza       brass pad + spawn on the city centre crossing, inside the 2x2 park blocks
+--   * mayor square ROUND-16 (#1): the two strips that crossed that 2x2 park (the x = 280 road and
+--                 the z = 208 one) are CUT at the square's edge, so the middle 128 studs of each is
+--                 cream plaza paving instead of asphalt and no car or citizen crosses the plaza.
+--                 Every lane that ends there is closed by a 3-post brass bollard row. See
+--                 PLAZA_SQUARE below / WorldGenPlanData's plaza-square contract block.
 --
 -- Block outlines: one thin neon plate per block, tinted by the district's star rating, sunk to
 -- y 1.35 at 0.88 transparency — a map hint under the camera's highest zoom, not a frame (the
@@ -326,7 +331,11 @@ export type FillerSource = (seed: number) -> FillerSpec?
 
 export type PlanMeta = {
 	slabCount: number,
+	-- ROUND-16 (#1): `Road`-tagged strips (18: 7 east-west + 9 north-south, with the two strips that
+	-- crossed the mayor square each split into two halves around it) and the square's own furniture.
 	roadCount: number,
+	plazaPavingCount: number,
+	bollardCount: number,
 	-- Plots-first composition (revision 2026-12-01b).
 	-- Empty plots (buyable, nothing built on them): one for-sale plate each.
 	plotCount: number,
@@ -511,6 +520,17 @@ local ROAD_TAG = Data.ROAD_TAG
 local CANAL_TAG = Data.CANAL_TAG
 local BRIDGE_TAG = Data.BRIDGE_TAG
 local PLAZA_TAG = Data.PLAZA_TAG
+-- ROUND-16 (#1): the mayor square is pedestrian (see the contract block in WorldGenPlanData).
+local PLAZA_PAVING_TAG = Data.PLAZA_PAVING_TAG
+local PLAZA_BOLLARD_TAG = Data.PLAZA_BOLLARD_TAG
+local PLAZA_ARM_HALF = Data.PLAZA_ARM_HALF
+local PLAZA_ARM_REACH = Data.PLAZA_ARM_REACH
+local PLAZA_PAVING_HEIGHT = Data.PLAZA_PAVING_HEIGHT
+local PLAZA_PAVING_CENTER_Y = Data.PLAZA_PAVING_CENTER_Y
+local PLAZA_BOLLARD_DIAMETER = Data.PLAZA_BOLLARD_DIAMETER
+local PLAZA_BOLLARD_HEIGHT = Data.PLAZA_BOLLARD_HEIGHT
+local plazaBollards: (centreX: number, centreZ: number) -> { { x: number, z: number } } =
+	Data.plazaBollards
 local PLOT_TAG = Data.PLOT_TAG
 local FOR_SALE_TAG = Data.FOR_SALE_TAG
 local AMBIENCE_TAG = Data.AMBIENCE_TAG
@@ -1126,6 +1146,37 @@ local aerialGroundFillAt: (AerialPoint, AerialPoint, number, number, number, num
 
 WorldGenPlan.PALETTE = PALETTE
 WorldGenPlan.SLAB_TOP_Y = SLAB_TOP_Y
+-- ROUND-16 (#1): the mayor square's pedestrian contract. LifePlan keeps every car route out of
+-- `carExclusionHalf` of the centre, WorldGenPlanData suppresses the road paint on the arms, and the
+-- spec re-derives the paving + bollards from these numbers.
+WorldGenPlan.PLAZA_SQUARE = {
+	pavingTag = PLAZA_PAVING_TAG,
+	bollardTag = PLAZA_BOLLARD_TAG,
+	armHalf = PLAZA_ARM_HALF,
+	armReach = PLAZA_ARM_REACH,
+	pavingHeight = PLAZA_PAVING_HEIGHT,
+	pavingCenterY = PLAZA_PAVING_CENTER_Y,
+	bollardCount = Data.PLAZA_BOLLARD_COUNT,
+	bollardSpacing = Data.PLAZA_BOLLARD_SPACING,
+	bollardDiameter = PLAZA_BOLLARD_DIAMETER,
+	bollardHeight = PLAZA_BOLLARD_HEIGHT,
+	bollardInset = Data.PLAZA_BOLLARD_INSET,
+	carExclusionHalf = Data.PLAZA_CAR_EXCLUSION_HALF,
+} :: {
+	pavingTag: string,
+	bollardTag: string,
+	armHalf: number,
+	armReach: number,
+	pavingHeight: number,
+	pavingCenterY: number,
+	bollardCount: number,
+	bollardSpacing: number,
+	bollardDiameter: number,
+	bollardHeight: number,
+	bollardInset: number,
+	carExclusionHalf: number,
+}
+WorldGenPlan.plazaBollards = plazaBollards
 WorldGenPlan.STREET_POSE = Data.STREET_POSE
 WorldGenPlan.STREET_POSE_ARCHETYPES = Data.STREET_POSE_ARCHETYPES
 WorldGenPlan.STREET_LAMP = STREET_LAMP
@@ -1629,19 +1680,34 @@ end
 
 --- East-west and north-south road strips on every block boundary. The outer strips are
 --- centred on the city edge (half of each hangs outside), which closes the grid visually.
+--- ROUND-16 (#1): the two strips that used to run straight through the mayor square are SPLIT at
+--- the square's edge — the middle 128 studs of each is plaza paving now (buildPlaza), so the cars
+--- that used to drive through the plaza have no street left to drive on. The split halves are
+--- named `RoadH_<row>_W` / `_E` and `RoadV_<col>_N` / `_S`.
 local function buildRoads(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): number
 	local count = 0
 	local roadLengthX = metrics.spanX + layout.ROAD_STUDS
 	local roadLengthZ = metrics.spanZ + layout.ROAD_STUDS
-	for row = 0, layout.BLOCKS_H do
+	local xMin = metrics.centerX - roadLengthX / 2
+	local xMax = metrics.centerX + roadLengthX / 2
+	local zMin = metrics.centerZ - roadLengthZ / 2
+	local zMax = metrics.centerZ + roadLengthZ / 2
+	-- The two cross roads are the ones that run through the city centre (row 3 / col 4 today).
+	local plazaRow = layout.BLOCKS_H / 2
+	local plazaCol = layout.BLOCKS_W / 2
+	-- The mouths are the paving edges (centre +/- reach): the asphalt stops there, and buildPlaza
+	-- lays the 16-stud-wide paving (2 x armHalf) across the gap between them.
+	local reach = PLAZA_ARM_REACH
+
+	local function addRoad(name: string, x: number, z: number, sx: number, sz: number): ()
 		table.insert(parts, {
-			name = `RoadH_{row}`,
-			x = metrics.centerX,
+			name = name,
+			x = x,
 			y = ROAD_CENTER_Y,
-			z = row * metrics.blockPitch - metrics.roadHalf,
-			sx = roadLengthX,
+			z = z,
+			sx = sx,
 			sy = ROAD_HEIGHT,
-			sz = layout.ROAD_STUDS,
+			sz = sz,
 			color = PALETTE.asphalt,
 			-- Enum.Material.Asphalt applies to BaseParts (verified in the Roblox material enum), so
 			-- the streets read as paving instead of navy slate.
@@ -1650,22 +1716,35 @@ local function buildRoads(layout: CityLayout, metrics: Metrics, parts: { PartSpe
 		})
 		count += 1
 	end
+
+	for row = 0, layout.BLOCKS_H do
+		local z = row * metrics.blockPitch - metrics.roadHalf
+		if row == plazaRow then
+			-- Split around the square: the street stops at its edge on both sides.
+			local westEnd = metrics.centerX - reach
+			local eastStart = metrics.centerX + reach
+			addRoad(`RoadH_{row}_W`, (xMin + westEnd) / 2, z, westEnd - xMin, layout.ROAD_STUDS)
+			addRoad(`RoadH_{row}_E`, (eastStart + xMax) / 2, z, xMax - eastStart, layout.ROAD_STUDS)
+		else
+			addRoad(`RoadH_{row}`, metrics.centerX, z, roadLengthX, layout.ROAD_STUDS)
+		end
+	end
 	for col = 0, layout.BLOCKS_W do
-		table.insert(parts, {
-			name = `RoadV_{col}`,
-			x = col * metrics.blockPitch - metrics.roadHalf,
-			y = ROAD_CENTER_Y,
-			z = metrics.centerZ,
-			sx = layout.ROAD_STUDS,
-			sy = ROAD_HEIGHT,
-			sz = roadLengthZ,
-			color = PALETTE.asphalt,
-			-- Enum.Material.Asphalt applies to BaseParts (verified in the Roblox material enum), so
-			-- the streets read as paving instead of navy slate.
-			material = "Asphalt",
-			tags = { ROAD_TAG },
-		})
-		count += 1
+		local x = col * metrics.blockPitch - metrics.roadHalf
+		if col == plazaCol then
+			local northEnd = metrics.centerZ - reach
+			local southStart = metrics.centerZ + reach
+			addRoad(`RoadV_{col}_N`, x, (zMin + northEnd) / 2, layout.ROAD_STUDS, northEnd - zMin)
+			addRoad(
+				`RoadV_{col}_S`,
+				x,
+				(southStart + zMax) / 2,
+				layout.ROAD_STUDS,
+				zMax - southStart
+			)
+		else
+			addRoad(`RoadV_{col}`, x, metrics.centerZ, layout.ROAD_STUDS, roadLengthZ)
+		end
 	end
 	return count
 end
@@ -1713,8 +1792,11 @@ local function buildBridges(layout: CityLayout, metrics: Metrics, parts: { PartS
 	end
 end
 
---- Central plaza: a brass pad on the city centre crossing, plus the spawn pad on top of it.
-local function buildPlaza(metrics: Metrics, parts: { PartSpec })
+--- Central plaza: a brass pad on the city centre crossing, plus the spawn pad on top of it, the
+--- cream paving that fills the two dropped cross-road arms, and the brass bollard rows that close
+--- the four lane mouths (ROUND-16 #1 — the square is pedestrian).
+--- Returns (paving parts, bollards).
+local function buildPlaza(metrics: Metrics, parts: { PartSpec }): (number, number)
 	table.insert(parts, {
 		name = "PlazaPad",
 		x = metrics.centerX,
@@ -1739,6 +1821,82 @@ local function buildPlaza(metrics: Metrics, parts: { PartSpec })
 		material = "Concrete",
 		tags = { PLAZA_TAG },
 	})
+
+	-- ── ROUND-16 (#1): the paving that replaces the two dropped cross-road segments ──
+	-- Cream SmoothPlastic, the same family as PlazaSystem's apron. Same top face as a slab (y = 1),
+	-- so the square is flush with the park around it and stands 0.25 studs proud of the asphalt at
+	-- each mouth — the kerb of a pedestrian square. `collide` stays TRUE: this IS the floor now (the
+	-- carriageway it replaces was the only thing under these 128 studs), so a player must not fall
+	-- through it. The east-west arm covers the crossing whole and the north-south arm is laid as its
+	-- two ends, so no two plates overlap (coplanar top faces would z-fight).
+	local armHalf = PLAZA_ARM_HALF
+	local reach = PLAZA_ARM_REACH
+	local paving: { { name: string, x: number, z: number, sx: number, sz: number } } = {
+		-- East-west arm: the full 128-stud cross, straight through the crossing.
+		{
+			name = "PlazaPaving_Cross",
+			x = metrics.centerX,
+			z = metrics.centerZ,
+			sx = reach * 2,
+			sz = armHalf * 2,
+		},
+		-- North-south arm, north end: paving edge to crossing edge.
+		{
+			name = "PlazaPaving_North",
+			x = metrics.centerX,
+			z = metrics.centerZ - (reach + armHalf) / 2,
+			sx = armHalf * 2,
+			sz = reach - armHalf,
+		},
+		-- North-south arm, south end.
+		{
+			name = "PlazaPaving_South",
+			x = metrics.centerX,
+			z = metrics.centerZ + (reach + armHalf) / 2,
+			sx = armHalf * 2,
+			sz = reach - armHalf,
+		},
+	}
+	for _, plate in paving do
+		table.insert(parts, {
+			name = plate.name,
+			x = plate.x,
+			y = PLAZA_PAVING_CENTER_Y,
+			z = plate.z,
+			sx = plate.sx,
+			sy = PLAZA_PAVING_HEIGHT,
+			sz = plate.sz,
+			color = PALETTE.cream,
+			material = "SmoothPlastic",
+			tags = { PLAZA_PAVING_TAG },
+			collide = true,
+		})
+	end
+
+	-- ── ROUND-16 (#1): the bollards that END the lanes ──
+	-- Three brass posts across each mouth, 4 studs out from the paving edge and 4 studs apart. They
+	-- collide, so a character (and a car, if one ever got a route in here) is physically refused; a
+	-- 3.2-stud gap is narrower than any car in CAR_TYPES (3.6-4.0 wide). A Part cylinder's axis is
+	-- its local X, so `rz = 90` stands the post upright and `sx` is the height.
+	local bollards = plazaBollards(metrics.centerX, metrics.centerZ)
+	for index, station in bollards do
+		table.insert(parts, {
+			name = `PlazaBollard_{index}`,
+			x = station.x,
+			y = ROAD_CENTER_Y + ROAD_HEIGHT / 2 + PLAZA_BOLLARD_HEIGHT / 2,
+			z = station.z,
+			sx = PLAZA_BOLLARD_HEIGHT,
+			sy = PLAZA_BOLLARD_DIAMETER,
+			sz = PLAZA_BOLLARD_DIAMETER,
+			color = PALETTE.brass,
+			material = "Metal",
+			shape = "Cylinder",
+			rz = 90,
+			tags = { PLAZA_BOLLARD_TAG },
+			collide = true,
+		})
+	end
+	return #paving, #bollards
 end
 
 --- ── STREET LAMPS (ROUND-08 night pass) ────────────────────────────────────────────────────────
@@ -3750,7 +3908,7 @@ function WorldGenPlan.plan(
 	local lampCount, streetLampPoseCount = buildStreetLamps(layout, metrics, parts)
 	buildCanal(layout, metrics, parts)
 	buildBridges(layout, metrics, parts)
-	buildPlaza(metrics, parts)
+	local plazaPavingCount, bollardCount = buildPlaza(metrics, parts)
 	local dashCount, crosswalkCount = buildRoadMarkings(layout, metrics, parts)
 	local parkPartCount, treeCount, benchCount = buildPark(layout, metrics, parts)
 	local dockCount = buildDocks(layout, metrics, parts)
@@ -3811,6 +3969,10 @@ function WorldGenPlan.plan(
 		meta = {
 			slabCount = slabCount,
 			roadCount = roadCount,
+			-- ROUND-16 (#1): the square's pedestrian half — the cream paving plates that replace the
+			-- two dropped cross-road segments and the brass bollards that close the four lane mouths.
+			plazaPavingCount = plazaPavingCount,
+			bollardCount = bollardCount,
 			plotCount = #composition.plots,
 			plotPartCount = plotPartCount,
 			kerbCount = kerbCount,

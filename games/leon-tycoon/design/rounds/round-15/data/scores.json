@@ -1,0 +1,47 @@
+{
+  "round": 15,
+  "date": "2026-12-04",
+  "studio": "c863953b-2d36-42d9-af43-673021ad0825",
+  "placeId": 130801253090344,
+  "canary": "round-14-2026-12-04 (round-15 work is uncommitted; no round-15 tag exists)",
+  "coverage": "39/39",
+  "note": "ACCEPT = >=9/10 AND >=90% fidelity where a pair exists; r14 column for deltas",
+  "ab": {
+    "pairs": 4,
+    "results": [
+      { "pose": "avenue-a", "ours": 35, "ref": 50, "winner": "REF", "fidelity": 70, "r14_fidelity": 83 },
+      { "pose": "business-row", "ours": 36, "ref": 51, "winner": "REF", "fidelity": 71, "r14_fidelity": 85 },
+      { "pose": "bakery-corner", "ours": 41, "ref": 42, "winner": "REF (by 1)", "fidelity": 98, "r14_fidelity": 98 },
+      { "pose": "aerial", "ours": 34, "ref": 43, "winner": "REF", "fidelity": 79, "r14_fidelity": 96 }
+    ],
+    "avg_fidelity": 79.5,
+    "r14_avg_fidelity": 90.5,
+    "seal_note": "seed printed at pair creation (tooling slip); per-side notes composed image-first; .key.json unopened until after scoring; key copied to data/ab-key.json"
+  },
+  "scores": {
+    "A1": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": 79, "note": "aerial fill ~80% row-extent, plate clips left/bottom/right, no sky in frame, docks+boats integrated; consist moving (+2.7/6s rigid-20) geometrically in frame right, not legible (documented); flat dark-teal sea wall mass top-right corner; periwinkle roof-tile field still uniform" },
+    "A2": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "tags transcribable at every pose (FLORIST/NEWSSTAND/DELI/BARBERSHOP/AUCTION/CAFE/BOOK STORE/BAKERY + road carpets MARLTON/ARDEN); plaza wall titles only" },
+    "A3": { "r14": 8, "r15": 7, "verdict": "REJECT", "fidelity": null, "note": "claimed ColorCorrectionEffect NightGrade DOES NOT EXIST (zero in src/, zero in live Lighting at day or night); dome pixels (83-93,46-53,2-5) amber-brown, identical family to r14; navy reaches only Atmosphere.Color; amber banding arcs visible again" },
+    "A4": { "r14": 8, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "FIX VERIFIED: owned slabs read pastel owner magenta (sat 0.42 wash) in 5 day shots + calm at aerial night; un-owned blocks district colors; no muted-gray inversion; trans 0.72 live. Residuals: plate still 0.72 vs 0.879 un-owned baseline (brightest plate in city, still full 56x56 Neon), 'my block' canonical pose still missing" },
+    "A5": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "beats PASS day+night, R6 faces, crossing pairs, kerb walkers, car motion 57-61 studs/6s; BUT r14 rank-4 kerb-eye exclusion NOT delivered (tree still dead-centers avenue-a ~25% and business-row left ~22%)" },
+    "A7": { "r14": 8, "r15": 6, "verdict": "REJECT", "fidelity": null, "note": "boot asserts FAIL at BOTH proximity canvases (100px frozen vs rows 293/319px) — same signature as r14; refit COMPUTES correctly (textPx=278/303) but the TextSize write reverts to the engine's TextScaled layout value (manual write reverted within 0.5s, same instance, no constraints, single code writer); plaza pose rows not transcribable (3x crop = dark smear)" },
+    "B8": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "chips == ledger to the cent (+124.53/+94.52/+109.30/-38.73, streak 5/5/5/0, red X live); wart carried 2nd round: Suggested/Hire double-draw echo" },
+    "B9": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "header truth after grants+lease (40 for sale · 4 yours · 4 businesses), match=true drift={}, no forced selection (Tap a block)" },
+    "B10": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "+$100/60-unit fixture verbatim; staff 2/2; auto-stock ON; Fire/Hire bottom clip at 1499x897 (minor)" },
+    "B11": { "r14": 9, "r15": 7, "verdict": "REJECT", "fidelity": null, "note": "the capture-contract boot line printed NOTHING this boot (host demonstrably ran: fps heartbeat live; source+call verified in the running clone; no error line); window sat at 1007x664/1259x830 captures all morning with NO contract line flagging it — the exact failure the check exists to surface; critic keeper-loop resize restored 1805x1080" },
+    "C14": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "40h rejoin -> 2 deterministic day lines, seed 21637612, net 819.726; 14h -> 0 days is correct boundary behavior, not a bug" },
+    "C15": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "x1.25 / $200 / 86400s" },
+    "C16": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "settlement hooks wrote keys (0 kept in memory only day 6), honest preview, footer; WALL ROW readability is A7's reject" },
+    "C17": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "advisor line live: 'Accept the suggested price at your Grocer (now 150%)'" },
+    "C18": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "validators 11/11 refused, burst 60->6, guards 6 remotes, limiter 9/120 honest" },
+    "D19": { "r14": 8, "r15": 8, "verdict": "REJECT", "fidelity": null, "note": "day identity strong (two-band, carpets, clocks); night dome still amber (shared root with A3) — 2nd round on this reject" },
+    "D20": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "loss -> hard reset -> declining LIVE: priceMult 1.5 via real remote, Grocer -$38.73 streak 0 red X, declining=1 on day 7 (ADR-007)" },
+    "E1": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "+$100/60 verbatim; TRUE cap refusal capReason=cap" },
+    "E2": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "serverParts 23961, bound ok, streaming declared, fps 60 level=0 (after window fix; 50-54 at the small window — fps tracks window size)" },
+    "E3": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "unionjack hood car, mint/teal/purple/red/blue sedans + wagons/vans, moving 57-61 studs/6s + parked" },
+    "E4": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "R6 rigs with faces, crossing pairs (yellow+green hand-hold), kerb walkers, beats PASS" },
+    "R8": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "escrow exact 27400->23900 held 3500; settle -> landlord lease; below-min-bid refused WITH example" },
+    "R9": { "r14": 9, "r15": 9, "verdict": "ACCEPT", "fidelity": null, "note": "permits 1->4; chain un-probed again (drives set permits before gate); no contradiction" }
+  },
+  "summary": { "accept": 19, "reject": 4, "avg": 8.65, "r14_avg": 8.83, "rejects": ["A3", "A7", "B11", "D19"], "flipped": ["A4 8->9 ACCEPT"], "dropped": ["A7 8->6", "B11 9->7", "A3 8->7"] }
+}

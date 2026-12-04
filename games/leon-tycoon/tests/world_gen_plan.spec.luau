@@ -196,6 +196,8 @@ type KitPart = {
 	material: string,
 	shape: string?,
 	ry: number?,
+	rx: number?,
+	rz: number?,
 	transparency: number?,
 	collide: boolean?,
 }
@@ -354,9 +356,20 @@ return function(t, m)
 	-- asserts the sheets clear every city part, so this exemption is checked, not a hole in the rule.
 	local GLOW_LIMIT = 100
 
-	t:test("census: 8128 parts, 1910 plots, 241 shops, 5 landmarks, 96 street names", function()
+	t:test("census: 8352 parts, 1910 plots, 241 shops, 5 landmarks, 96 street names", function()
 		assert(plan.meta.slabCount == 2352, `slabCount is {plan.meta.slabCount}, expected 2352`)
-		assert(plan.meta.roadCount == 16, `roadCount is {plan.meta.roadCount}, expected 16`)
+		-- ROUND-16 (#1): 16 -> 18 strips. The two roads that crossed the mayor square are each split
+		-- at the square's edge into a west/east (or north/south) pair, so the player never drives
+		-- over the plaza — the middle 128 studs of each is cream paving now.
+		assert(plan.meta.roadCount == 18, `roadCount is {plan.meta.roadCount}, expected 18`)
+		assert(
+			plan.meta.plazaPavingCount == 3,
+			`plazaPavingCount is {plan.meta.plazaPavingCount}, expected 3 plates`
+		)
+		assert(
+			plan.meta.bollardCount == 12,
+			`bollardCount is {plan.meta.bollardCount}, expected 4 mouths x 3`
+		)
 		assert(plan.meta.plotCount == 1910, `plotCount is {plan.meta.plotCount}, expected 1910`)
 		assert(
 			plan.meta.plotPartCount == plan.meta.plotCount,
@@ -381,10 +394,10 @@ return function(t, m)
 			plan.meta.outlineCount == 48,
 			`outlineCount is {plan.meta.outlineCount}, expected 48`
 		)
-		assert(plan.meta.dashCount == 218, `dashCount is {plan.meta.dashCount}, expected 218`)
+		assert(plan.meta.dashCount == 212, `dashCount is {plan.meta.dashCount}, expected 212`)
 		assert(
-			plan.meta.crosswalkCount == 408,
-			`crosswalkCount is {plan.meta.crosswalkCount}, expected 408`
+			plan.meta.crosswalkCount == 396,
+			`crosswalkCount is {plan.meta.crosswalkCount}, expected 396`
 		)
 		assert(
 			plan.meta.markingCount == plan.meta.dashCount + plan.meta.crosswalkCount,
@@ -496,7 +509,10 @@ return function(t, m)
 		-- They are the first parts the plan has ever put ABOVE the city (y 72..92).
 		-- Round-14 street dressing (A1 world palette): +100 parts = 8,364 - 12 street trees x 3,
 		-- 4 kiosks x 4 and 8 parked cars x 6, all in the kerb band (see the dressing specs below).
-		assert(plan.meta.total == 8364, `total is {plan.meta.total}, expected 8364`)
+		-- ROUND-16 (#1) mayor square: 8,364 -> 8,363. +2 road halves (the two cross roads split around
+		-- the square), +3 cream paving plates and +12 brass bollards = +17, against -18 pieces of road
+		-- paint (6 lane dashes + 12 zebra bars that would otherwise be painted on the plaza).
+		assert(plan.meta.total == 8363, `total is {plan.meta.total}, expected 8363`)
 		assert(#parts == plan.meta.total, `{plan.meta.total} in meta, {#parts} parts in the list`)
 
 		-- The filler carpet is gone: no part may be tagged Filler any more.
@@ -4325,23 +4341,210 @@ return function(t, m)
 		end
 	end)
 
-	t:test("roads are 16 asphalt strips per block boundary", function()
-		local roads = tagged("Road")
-		assert(#roads == 16, `{#roads} road parts, expected 16`)
-		local seen: { [string]: boolean } = {}
-		for _, road in roads do
-			assert(isRgb(road.color, 58, 63, 70), `road "{road.name}" is not asphalt (58, 63, 70)`)
-			assert(road.y == 0.25 and road.sy == 1, `road "{road.name}" is not a 1-stud street`)
-			assert(road.material == "Asphalt", `road "{road.name}" is {road.material}`)
-			assert(not seen[road.name], `road "{road.name}" is duplicated`)
-			seen[road.name] = true
+	t:test(
+		"roads are 18 asphalt strips: every block boundary, split around the mayor square",
+		function()
+			local roads = tagged("Road")
+			assert(#roads == 18, `{#roads} road parts, expected 18`)
+			local seen: { [string]: boolean } = {}
+			for _, road in roads do
+				assert(
+					isRgb(road.color, 58, 63, 70),
+					`road "{road.name}" is not asphalt (58, 63, 70)`
+				)
+				assert(road.y == 0.25 and road.sy == 1, `road "{road.name}" is not a 1-stud street`)
+				assert(road.material == "Asphalt", `road "{road.name}" is {road.material}`)
+				assert(not seen[road.name], `road "{road.name}" is duplicated`)
+				seen[road.name] = true
+			end
+			-- Seven east-west strips, nine north-south, except the two that crossed the plaza: those are
+			-- cut at the square's edge and carried as a pair of halves.
+			for row = 0, 6 do
+				if row == 3 then
+					assert(not seen[`RoadH_{row}`], "RoadH_3 still runs through the mayor square")
+					assert(seen[`RoadH_{row}_W`], `missing west half RoadH_{row}_W`)
+					assert(seen[`RoadH_{row}_E`], `missing east half RoadH_{row}_E`)
+				else
+					assert(seen[`RoadH_{row}`], `missing east-west road RoadH_{row}`)
+				end
+			end
+			for col = 0, 8 do
+				if col == 4 then
+					assert(not seen[`RoadV_{col}`], "RoadV_4 still runs through the mayor square")
+					assert(seen[`RoadV_{col}_N`], `missing north half RoadV_{col}_N`)
+					assert(seen[`RoadV_{col}_S`], `missing south half RoadV_{col}_S`)
+				else
+					assert(seen[`RoadV_{col}`], `missing north-south road RoadV_{col}`)
+				end
+			end
+
+			-- THE CONTRACT: nothing asphalt-tagged may enter the square's 128-stud cross arms.
+			for _, road in roads do
+				local lowX, highX = road.x - road.sx / 2, road.x + road.sx / 2
+				local lowZ, highZ = road.z - road.sz / 2, road.z + road.sz / 2
+				local northSouth = math.abs(road.x - 280) < 1e-6
+					and lowZ < 272 - 1e-6
+					and highZ > 144 + 1e-6
+				local eastWest = math.abs(road.z - 208) < 1e-6
+					and lowX < 344 - 1e-6
+					and highX > 216 + 1e-6
+				assert(
+					not northSouth,
+					`road "{road.name}" still runs into the mayor square (z {lowZ}..{highZ})`
+				)
+				assert(
+					not eastWest,
+					`road "{road.name}" still runs into the mayor square (x {lowX}..{highX})`
+				)
+			end
 		end
-		for row = 0, 6 do
-			assert(seen[`RoadH_{row}`], `missing east-west road RoadH_{row}`)
+	)
+
+	-- ── ROUND-16 (#1): THE MAYOR SQUARE IS VEHICLE-FREE ──────────────────────────────────────────
+	-- The two cross roads used to run straight through the 2x2 park, so cars and citizens crossed
+	-- the plaza. The streets are now cut at the square's edge, the gap is cream plaza paving, and
+	-- each lane ends in a row of brass bollards. These three specs pin the plan half of that.
+	t:test(
+		"mayor square: cream paving fills both dropped road arms, flush with the park",
+		function()
+			local square = WorldGenPlan.PLAZA_SQUARE
+			local paving = tagged(square.pavingTag)
+			assert(#paving == plan.meta.plazaPavingCount, "paving parts disagree with meta")
+			assert(#paving == 3, `{#paving} paving plates, expected 3`)
+			for _, plate in paving do
+				assert(
+					isRgb(plate.color, 242, 232, 213),
+					`paving "{plate.name}" is not cream (242, 232, 213)`
+				)
+				assert(
+					plate.material == "SmoothPlastic",
+					`paving "{plate.name}" is {plate.material}`
+				)
+				-- Flush with the slabs (top y = 1), so the square is level with the park and one 0.25-stud
+				-- kerb above the asphalt at each mouth.
+				assert(
+					plate.y == 0.5 and plate.sy == 1,
+					`paving "{plate.name}" is not a 1-stud plate`
+				)
+				assert(plate.collide == true, `paving "{plate.name}" is not the floor`)
+			end
+
+			-- The east-west arm covers the crossing whole, the north-south arm its two ends: three plates,
+			-- no overlap (two coplanar tops would z-fight).
+			local byName: { [string]: PartSpec } = {}
+			for _, plate in paving do
+				byName[plate.name] = plate
+			end
+			local cross = byName["PlazaPaving_Cross"]
+			assert(cross ~= nil, "no PlazaPaving_Cross plate")
+			assert(
+				cross.sx == 128 and cross.sz == 16 and cross.x == 280 and cross.z == 208,
+				`the crossing plate is {cross.sx}x{cross.sz} at ({cross.x}, {cross.z})`
+			)
+			local north = byName["PlazaPaving_North"]
+			local south = byName["PlazaPaving_South"]
+			assert(north ~= nil and south ~= nil, "the north-south arm is not laid as two plates")
+			assert(north.sx == 16 and north.sz == 56, `north plate is {north.sx}x{north.sz}`)
+			assert(south.sx == 16 and south.sz == 56, `south plate is {south.sx}x{south.sz}`)
+			-- The arms reach exactly the park's perimeter streets (x 216..344 / z 144..272) and never past
+			-- them, so the paving cannot swallow a carriageway.
+			for _, plate in paving do
+				assert(
+					plate.x - plate.sx / 2 >= 216 - 1e-6 and plate.x + plate.sx / 2 <= 344 + 1e-6,
+					`paving "{plate.name}" reaches past the park's west/east streets`
+				)
+				assert(
+					plate.z - plate.sz / 2 >= 144 - 1e-6 and plate.z + plate.sz / 2 <= 272 + 1e-6,
+					`paving "{plate.name}" reaches past the park's north/south streets`
+				)
+			end
 		end
-		for col = 0, 8 do
-			assert(seen[`RoadV_{col}`], `missing north-south road RoadV_{col}`)
+	)
+
+	t:test("mayor square: 4 brass bollard rows close the lanes that end there", function()
+		local square = WorldGenPlan.PLAZA_SQUARE
+		local bollards = tagged(square.bollardTag)
+		assert(#bollards == plan.meta.bollardCount, "bollard parts disagree with meta")
+		assert(#bollards == 12, `{#bollards} bollards, expected 4 mouths x 3`)
+		for _, post in bollards do
+			assert(isRgb(post.color, 217, 164, 65), `bollard "{post.name}" is not brass`)
+			assert(post.material == "Metal", `bollard "{post.name}" is {post.material}`)
+			assert(post.shape == "Cylinder", `bollard "{post.name}" is not a round post`)
+			assert(post.rz == 90, `bollard "{post.name}" is lying on its side`)
+			-- A Part cylinder's axis is local X, so `sx` is the height and sy/sz the diameter.
+			assert(post.sx == 2.2, `bollard "{post.name}" is {post.sx} tall, expected 2.2`)
+			assert(post.sy == 0.8 and post.sz == 0.8, `bollard "{post.name}" is not 0.8 round`)
+			assert(post.collide == true, `bollard "{post.name}" does not collide`)
+			assert(post.y - post.sx / 2 == 0.75, `bollard "{post.name}" does not stand on asphalt`)
 		end
+
+		-- Four mouths, three posts each, 4 studs apart, straddling the lane 4 studs out from the
+		-- paving edge: (280,140) / (280,276) across x, (212,208) / (348,208) across z.
+		local expected: { { number } } = {
+			{ 276, 140 },
+			{ 280, 140 },
+			{ 284, 140 },
+			{ 276, 276 },
+			{ 280, 276 },
+			{ 284, 276 },
+			{ 212, 204 },
+			{ 212, 208 },
+			{ 212, 212 },
+			{ 348, 204 },
+			{ 348, 208 },
+			{ 348, 212 },
+		}
+		for index, station in expected do
+			local post = bollards[index]
+			assert(post ~= nil, `bollard {index} is missing`)
+			assert(
+				post.x == station[1] and post.z == station[2],
+				`bollard {index} is at ({post.x}, {post.z}), expected ({station[1]}, {station[2]})`
+			)
+		end
+
+		-- The plan's own station table agrees with the parts, so a spec and the drawer cannot drift.
+		local stations = WorldGenPlan.plazaBollards(280, 208)
+		assert(#stations == 12, `{plan.meta.bollardCount} bollards but {#stations} stations`)
+		for index, station in stations do
+			assert(
+				station.x == expected[index][1] and station.z == expected[index][2],
+				`station {index} disagrees with the parts`
+			)
+		end
+
+		-- A row of 3 at 4-stud spacing leaves 3.2-stud gaps: no car in the plan (3.6-4.0 wide) fits.
+		for index = 1, 12, 3 do
+			local a = bollards[index]
+			local b = bollards[index + 1]
+			local gap = math.abs(a.x - b.x) + math.abs(a.z - b.z)
+			assert(gap == 4, `mouth {math.floor((index - 1) / 3) + 1} spacing is {gap}, expected 4`)
+		end
+	end)
+
+	t:test("mayor square: no road paint is left on the paving", function()
+		-- The plaza is not a road, so neither a lane dash nor a zebra bar may be painted on it. The
+		-- paint pass skips the arms and the mouth approach that now faces a pedestrian square.
+		local function onArm(x: number, z: number): boolean
+			local dx = math.abs(x - 280)
+			local dz = math.abs(z - 208)
+			return (dx <= 8 and dz <= 64) or (dz <= 8 and dx <= 64)
+		end
+		local dashes = 0
+		local bars = 0
+		for _, part in tagged("RoadMarking") do
+			if string.match(part.name, "^Dash") ~= nil then
+				dashes += 1
+			elseif string.match(part.name, "^Crosswalk") ~= nil then
+				bars += 1
+			end
+			assert(
+				not onArm(part.x, part.z),
+				`marking "{part.name}" is painted on the mayor square at ({part.x}, {part.z})`
+			)
+		end
+		assert(dashes == 212, `{dashes} lane dashes, expected 212`)
+		assert(bars == 396, `{bars} zebra bars, expected 396`)
 	end)
 
 	t:test("one teal canal with two bridges east of the city", function()
@@ -4426,8 +4629,11 @@ return function(t, m)
 			end
 		end
 		assert(dashes == plan.meta.dashCount, `{dashes} dashes, meta says {plan.meta.dashCount}`)
-		assert(horizontal == 111, `{horizontal} east-west dashes, expected 111`)
-		assert(vertical == 107, `{vertical} north-south dashes, expected 107`)
+		-- ROUND-16 (#1): 111/107 -> 108/104. Three dashes on each of the two dropped cross-road arms
+		-- (the ones outside the plaza pad's own 26-stud clear radius) are no longer painted: the
+		-- square is paving, not a carriageway, and a brass lane dash on cream would read as a bug.
+		assert(horizontal == 108, `{horizontal} east-west dashes, expected 108`)
+		assert(vertical == 104, `{vertical} north-south dashes, expected 104`)
 	end)
 
 	t:test("crosswalks give every interior intersection four three-bar crossings", function()
@@ -4469,9 +4675,22 @@ return function(t, m)
 			bars == plan.meta.crosswalkCount,
 			`{bars} bars, meta says {plan.meta.crosswalkCount}`
 		)
-		assert(bars == 34 * 4 * 3, `{bars} crosswalk bars, expected 34 junctions x 4 x 3`)
+		-- ROUND-16 (#1): 408 -> 396. At each of the four junctions that bound the mayor square, the
+		-- approach that faces the plaza is no longer a crossing (there is no street to cross into),
+		-- so 4 junctions carry 3 crossings x 3 bars = 9 bars instead of 12.
+		assert(bars == 34 * 4 * 3 - 12, `{bars} crosswalk bars, expected 34 junctions x 4 x 3 - 12`)
+		local mouthJunctions: { [string]: boolean } = {
+			["4_2"] = true, -- (280, 136) north mouth
+			["4_4"] = true, -- (280, 280) south mouth
+			["3_3"] = true, -- (208, 208) west mouth
+			["5_3"] = true, -- (352, 208) east mouth
+		}
 		for key, count in crossings do
-			assert(count == 12, `junction {key} has {count} bars, expected 4 crossings x 3`)
+			if mouthJunctions[key] == true then
+				assert(count == 9, `plaza-mouth junction {key} has {count} bars, expected 3 x 3`)
+			else
+				assert(count == 12, `junction {key} has {count} bars, expected 4 crossings x 3`)
+			end
 		end
 		for _, part in tagged("RoadMarking") do
 			local dx = part.x - 280
@@ -4799,19 +5018,29 @@ return function(t, m)
 					`${pose.name}: {carLeft + carRight} cars, expected {pose.carCount}`
 				)
 				-- Both sides of the view axis, because the round-13 defects are side-specific.
-				assert(
-					treeLeft >= 1 and treeRight >= 1,
-					`${pose.name}: trees only on one side ({treeLeft}L/{treeRight}R)`
-				)
-				assert(
-					carLeft >= 1 and carRight >= 1,
-					`${pose.name}: cars only on one side ({carLeft}L/{carRight}R)`
-				)
-				if pose.kioskCount >= 1 then
+				-- ROUND-16 (#1): a pose with a zero quota is a frame with no carriageway left in it
+				-- (the avenue, which now looks across the pedestrian square), so it has no sides to
+				-- fill — asserted the other way round instead.
+				if pose.treeCount == 0 then
 					assert(
-						kioskLeft + kioskRight == 1,
-						`${pose.name}: a kiosk count of 1 cannot be split across both sides`
+						treeLeft + treeRight == 0 and carLeft + carRight == 0,
+						`${pose.name}: dressing placed in a frame with no quota`
 					)
+				else
+					assert(
+						treeLeft >= 1 and treeRight >= 1,
+						`${pose.name}: trees only on one side ({treeLeft}L/{treeRight}R)`
+					)
+					assert(
+						carLeft >= 1 and carRight >= 1,
+						`${pose.name}: cars only on one side ({carLeft}L/{carRight}R)`
+					)
+					if pose.kioskCount >= 1 then
+						assert(
+							kioskLeft + kioskRight == pose.kioskCount,
+							`${pose.name}: {kioskLeft + kioskRight} kiosks, expected {pose.kioskCount}`
+						)
+					end
 				end
 			end
 
@@ -4860,9 +5089,15 @@ return function(t, m)
 				return count
 			end
 
+			-- ROUND-16 (#1): pair1's quota is 0 — that frame now looks across the pedestrian square,
+			-- so the round-13 lavender-edge fix moved to the three street frames (the road paint and
+			-- the cream paving are the vocabulary there instead). So pair1's contract is inverted:
+			-- NOTHING may stand in its frame, on either side.
 			local leftEdge = piecesOnSide("avenue", 1)
+			local rightEdge = piecesOnSide("avenue", -1)
+			assert(leftEdge == 0, `{leftEdge} pieces stand on the pedestrian square (pair1)`)
+			assert(rightEdge == 0, `{rightEdge} pieces stand on the pedestrian square (pair1)`)
 			local rightHalf = piecesOnSide("business-row", -1)
-			assert(leftEdge >= 2, `only {leftEdge} pieces in pair1's left edge (bar 2)`)
 			assert(rightHalf >= 2, `only {rightHalf} pieces in pair2's right half (bar 2)`)
 
 			-- ...and the pieces are visible MASS at those distances, not pixels: a canopy is 6-8 studs

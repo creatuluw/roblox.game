@@ -1290,6 +1290,71 @@ local function insidePlaza(x: number, z: number, metrics: Metrics, radius: numbe
 	local dz = z - metrics.centerZ
 	return dx * dx + dz * dz < radius * radius
 end
+
+-- ── ROUND-16 (#1): THE MAYOR SQUARE IS VEHICLE-FREE ──────────────────────────────────────────
+-- The road grid used to run two full-length strips straight through the central 2x2 park: the
+-- north-south street at x = 280 and the east-west street at z = 208. Cars and citizens therefore
+-- drove / walked THROUGH the plaza. Those two 128-stud cross arms are now plaza paving (cream
+-- SmoothPlastic, top face y = 1 like a slab, so the square is flush with the park and one 0.25-stud
+-- kerb above the asphalt at every mouth), each lane is bollarded off 4 studs out from its mouth,
+-- and no vehicle route may cross the exclusion rect. The numbers below are the ONE source of truth
+-- for the plan half (WorldGenPlan: paving + bollards), LifePlan (the car-route filter) and the
+-- specs; both halves derive from `metrics`, so the two can never disagree about where the square is.
+local PLAZA_PAVING_TAG = "PlazaPaving"
+local PLAZA_BOLLARD_TAG = "PlazaBollard"
+-- Half the carriageway: the arms are exactly the 16-stud streets they replace.
+local PLAZA_ARM_HALF = 8
+-- Half of the park the arms cross (2 blocks x [7 slabs x 8 studs + 16 road] = 128 studs).
+local PLAZA_ARM_REACH = 64
+local PLAZA_PAVING_HEIGHT = SLAB_HEIGHT
+local PLAZA_PAVING_CENTER_Y = SLAB_CENTER_Y
+-- Bollards: a row of 3 closing each lane mouth, PLAZA_BOLLARD_INSET studs out into the carriageway
+-- and 4 studs apart, so the row straddles the lane the cars used to drive up. A car is 3.6-4.0
+-- wide, so the 3.2-stud gaps between them cannot pass one.
+local PLAZA_BOLLARD_COUNT = 3
+local PLAZA_BOLLARD_SPACING = 4
+local PLAZA_BOLLARD_DIAMETER = 0.8
+local PLAZA_BOLLARD_HEIGHT = 2.2
+local PLAZA_BOLLARD_INSET = 4
+-- The square a car may not enter (x 244..316, z 172..244): the pad, its apron and the walkable
+-- margin the bollards stand guard over, all parked inside the park's own perimeter streets.
+local PLAZA_CAR_EXCLUSION_HALF = 36
+
+--- True when (x, z) lies on one of the two plaza cross arms (the dropped cross-road segments).
+--- Used by the paint pass: a lane dash or a zebra bar may never be painted on the square.
+local function insidePlazaCross(x: number, z: number, metrics: Metrics): boolean
+	local dx = math.abs(x - metrics.centerX)
+	local dz = math.abs(z - metrics.centerZ)
+	local northSouth = dx <= PLAZA_ARM_HALF + 1e-6 and dz <= PLAZA_ARM_REACH + 1e-6
+	local eastWest = dz <= PLAZA_ARM_HALF + 1e-6 and dx <= PLAZA_ARM_REACH + 1e-6
+	return northSouth or eastWest
+end
+
+--- The four lane mouths, each closed by PLAZA_BOLLARD_COUNT brass bollards across the carriageway.
+--- One row per mouth, north / south / west / east, each row ordered west-to-east or north-to-south
+--- so a spec (and WorldGen) can lay them out without re-deriving the arithmetic.
+function Data.plazaBollards(centreX: number, centreZ: number): { { x: number, z: number } }
+	local rows: { { x: number, z: number } } = {}
+	local half = (PLAZA_BOLLARD_COUNT - 1) / 2
+	local mouths = {
+		-- North and south mouths sit on the north-south lane: the row runs across x.
+		{ x = centreX, z = centreZ - PLAZA_ARM_REACH - PLAZA_BOLLARD_INSET, acrossX = true },
+		{ x = centreX, z = centreZ + PLAZA_ARM_REACH + PLAZA_BOLLARD_INSET, acrossX = true },
+		-- West and east mouths sit on the east-west lane: the row runs across z.
+		{ x = centreX - PLAZA_ARM_REACH - PLAZA_BOLLARD_INSET, z = centreZ, acrossX = false },
+		{ x = centreX + PLAZA_ARM_REACH + PLAZA_BOLLARD_INSET, z = centreZ, acrossX = false },
+	}
+	for _, mouth in mouths do
+		for index = 0, PLAZA_BOLLARD_COUNT - 1 do
+			local offset = (index - half) * PLAZA_BOLLARD_SPACING
+			table.insert(rows, {
+				x = mouth.x + (if mouth.acrossX then offset else 0),
+				z = mouth.z + (if mouth.acrossX then 0 else offset),
+			})
+		end
+	end
+	return rows
+end
 local STREET_LAMP: StreetLampContract = {
 	tag = "StreetLamp",
 	postWidth = 0.55,
@@ -1489,7 +1554,10 @@ local function buildRoadMarkings(
 			local junctionX = col * step - metrics.roadHalf
 			for index, offset in DASH_OFFSETS do
 				local x = junctionX + offset
-				if not insidePlaza(x, roadZ, metrics, PLAZA_MARK_CLEAR) then
+				if
+					not insidePlaza(x, roadZ, metrics, PLAZA_MARK_CLEAR)
+					and not insidePlazaCross(x, roadZ, metrics)
+				then
 					dashes += 1
 					table.insert(parts, {
 						name = `DashH_{row}_{col}_{index}`,
@@ -1515,7 +1583,10 @@ local function buildRoadMarkings(
 			local junctionZ = row * step - metrics.roadHalf
 			for index, offset in DASH_OFFSETS do
 				local z = junctionZ + offset
-				if not insidePlaza(roadX, z, metrics, PLAZA_MARK_CLEAR) then
+				if
+					not insidePlaza(roadX, z, metrics, PLAZA_MARK_CLEAR)
+					and not insidePlazaCross(roadX, z, metrics)
+				then
 					dashes += 1
 					table.insert(parts, {
 						name = `DashV_{col}_{row}_{index}`,
@@ -1549,39 +1620,45 @@ local function buildRoadMarkings(
 					local crossX = junctionX + direction * CROSSWALK_OFFSET
 					for bar = 1, CROSSWALK_BAR_COUNT do
 						local offset = (bar - (CROSSWALK_BAR_COUNT + 1) / 2) * CROSSWALK_BAR_PITCH
-						crosswalks += 1
-						table.insert(parts, {
-							name = `CrosswalkH_{col}_{row}_{tag}{bar}`,
-							x = crossX,
-							y = MARKING_CENTER_Y,
-							z = junctionZ + offset,
-							sx = CROSSWALK_BAR_LENGTH,
-							sy = MARKING_HEIGHT,
-							sz = CROSSWALK_BAR_WIDTH,
-							color = CROSSWALK_COLOR,
-							material = "SmoothPlastic",
-							tags = MARKING_TAGS,
-							collide = false,
-						})
+						-- ROUND-16 (#1): the approach that faces the mayor square is not a crossing any
+						-- more (there is no street to cross into), so its three bars are not painted.
+						if not insidePlazaCross(crossX, junctionZ + offset, metrics) then
+							crosswalks += 1
+							table.insert(parts, {
+								name = `CrosswalkH_{col}_{row}_{tag}{bar}`,
+								x = crossX,
+								y = MARKING_CENTER_Y,
+								z = junctionZ + offset,
+								sx = CROSSWALK_BAR_LENGTH,
+								sy = MARKING_HEIGHT,
+								sz = CROSSWALK_BAR_WIDTH,
+								color = CROSSWALK_COLOR,
+								material = "SmoothPlastic",
+								tags = MARKING_TAGS,
+								collide = false,
+							})
+						end
 					end
 					-- Crossing the north-south road: bars run along z, spaced across x.
 					local crossZ = junctionZ + direction * CROSSWALK_OFFSET
 					for bar = 1, CROSSWALK_BAR_COUNT do
 						local offset = (bar - (CROSSWALK_BAR_COUNT + 1) / 2) * CROSSWALK_BAR_PITCH
-						crosswalks += 1
-						table.insert(parts, {
-							name = `CrosswalkV_{col}_{row}_{tag}{bar}`,
-							x = junctionX + offset,
-							y = MARKING_CENTER_Y,
-							z = crossZ,
-							sx = CROSSWALK_BAR_WIDTH,
-							sy = MARKING_HEIGHT,
-							sz = CROSSWALK_BAR_LENGTH,
-							color = CROSSWALK_COLOR,
-							material = "SmoothPlastic",
-							tags = MARKING_TAGS,
-							collide = false,
-						})
+						if not insidePlazaCross(junctionX + offset, crossZ, metrics) then
+							crosswalks += 1
+							table.insert(parts, {
+								name = `CrosswalkV_{col}_{row}_{tag}{bar}`,
+								x = junctionX + offset,
+								y = MARKING_CENTER_Y,
+								z = crossZ,
+								sx = CROSSWALK_BAR_WIDTH,
+								sy = MARKING_HEIGHT,
+								sz = CROSSWALK_BAR_LENGTH,
+								color = CROSSWALK_COLOR,
+								material = "SmoothPlastic",
+								tags = MARKING_TAGS,
+								collide = false,
+							})
+						end
 					end
 				end
 			end
@@ -1856,7 +1933,13 @@ local KIOSK_SIGN_COLOR: Rgb = PALETTE.brass
 --- stations for that pose at every kerb inset. The corner it photographs is already the reserved
 --- shop corner (STREET_POSE), so nothing regresses there; the quota went to golden instead.
 local DRESSING_POSES: { DressingPose } = {
-	-- pair1 (round-13): park-ring avenue, the pose whose LEFT edge is the flat lavender field.
+	-- pair1 (round-13): the park-ring avenue — the pose whose LEFT edge was the flat lavender field.
+	-- ROUND-16 (#1): its quota is ZERO. That camera looks across the mayor square, and the square is
+	-- pedestrian from this round on: a parked car, a market stall or a planted kerb tree standing on
+	-- its cream paving is exactly the defect the round removes. The plaza is furnished by
+	-- PlazaSystem (10 lamps, 8 benches, 4 planters), so nothing here has to be dressed at all; the
+	-- twelve trees / four kiosks / eight cars are rebalanced onto the three frames that still have a
+	-- carriageway in front of them.
 	{
 		name = "avenue",
 		eyeX = 352,
@@ -1865,9 +1948,9 @@ local DRESSING_POSES: { DressingPose } = {
 		lookZ = 208,
 		nearStuds = 16,
 		farStuds = 90,
-		treeCount = 3,
-		carCount = 2,
-		kioskCount = 1,
+		treeCount = 0,
+		carCount = 0,
+		kioskCount = 0,
 	},
 	-- pair2 (round-13): the business rows, the pose whose RIGHT half is the bare tan tile field.
 	{
@@ -1878,9 +1961,10 @@ local DRESSING_POSES: { DressingPose } = {
 		lookZ = 220,
 		nearStuds = 16,
 		farStuds = 90,
-		treeCount = 3,
-		carCount = 2,
-		kioskCount = 1,
+		-- ROUND-16 (#1): 3/2/1 -> 4/3/2 (pair1's share moved here).
+		treeCount = 4,
+		carCount = 3,
+		kioskCount = 2,
 	},
 	-- The OldTown lane (LifePlan.POSES, the third judged street camera).
 	{
@@ -1891,8 +1975,9 @@ local DRESSING_POSES: { DressingPose } = {
 		lookZ = 136,
 		nearStuds = 16,
 		farStuds = 90,
-		treeCount = 3,
-		carCount = 2,
+		-- ROUND-16 (#1): 3/2/1 -> 4/3/1 (pair1's share moved here).
+		treeCount = 4,
+		carCount = 3,
 		kioskCount = 1,
 	},
 	-- The golden / bakery corner pose (Camera.spec, eye (60,60) -> look (76,76)).
@@ -1904,7 +1989,8 @@ local DRESSING_POSES: { DressingPose } = {
 		lookZ = 76,
 		nearStuds = 16,
 		farStuds = 90,
-		treeCount = 3,
+		-- ROUND-16 (#1): 3/2/1 -> 4/2/1 (pair1's share moved here).
+		treeCount = 4,
 		carCount = 2,
 		kioskCount = 1,
 	},
@@ -1988,6 +2074,13 @@ function buildStreetDressing(layout: CityLayout, metrics: Metrics, parts: { Part
 				return
 			end
 			if insidePlaza(x, z, metrics, PLAZA_CLEAR_RADIUS + 2) then
+				return
+			end
+			-- ROUND-16 (#1): the mayor square is pedestrian, so nothing may be PARKED or PLANTED on it
+			-- either. The dressing poses look down the two through-avenues, whose kerbs now run over
+			-- the plaza's cream paving — a parked car, a kiosk or a street tree there is exactly the
+			-- defect this round removes.
+			if insidePlazaCross(x, z, metrics) then
 				return
 			end
 			-- A lamp post owns its station: keep the clearance the piece's own silhouette needs.
@@ -3744,6 +3837,20 @@ Data.PALETTE = PALETTE
 Data.PIER_Z = PIER_Z
 Data.PLAZA_CLEAR_RADIUS = PLAZA_CLEAR_RADIUS
 Data.PLAZA_TAG = PLAZA_TAG
+-- ROUND-16 (#1): the mayor square's pedestrian contract (see the block above insidePlaza).
+Data.PLAZA_PAVING_TAG = PLAZA_PAVING_TAG
+Data.PLAZA_BOLLARD_TAG = PLAZA_BOLLARD_TAG
+Data.PLAZA_ARM_HALF = PLAZA_ARM_HALF
+Data.PLAZA_ARM_REACH = PLAZA_ARM_REACH
+Data.PLAZA_PAVING_HEIGHT = PLAZA_PAVING_HEIGHT
+Data.PLAZA_PAVING_CENTER_Y = PLAZA_PAVING_CENTER_Y
+Data.PLAZA_BOLLARD_COUNT = PLAZA_BOLLARD_COUNT
+Data.PLAZA_BOLLARD_SPACING = PLAZA_BOLLARD_SPACING
+Data.PLAZA_BOLLARD_DIAMETER = PLAZA_BOLLARD_DIAMETER
+Data.PLAZA_BOLLARD_HEIGHT = PLAZA_BOLLARD_HEIGHT
+Data.PLAZA_BOLLARD_INSET = PLAZA_BOLLARD_INSET
+Data.PLAZA_CAR_EXCLUSION_HALF = PLAZA_CAR_EXCLUSION_HALF
+Data.insidePlazaCross = insidePlazaCross
 Data.PLOT_SLAB_TAGS = PLOT_SLAB_TAGS
 Data.PLOT_TAG = PLOT_TAG
 Data.RAIL_TRAIN_CAR_PARTS = RAIL_TRAIN_CAR_PARTS

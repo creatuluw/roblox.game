@@ -1,0 +1,19 @@
+{
+  "round": 15,
+  "capturedAt": "2026-12-04",
+  "finalState": { "permits": 1, "cash": 500, "businesses": 0, "day": 9, "timeOffset": 648997, "note": "post-Data.reset" },
+  "peakState": { "cash": 61700, "permits": 4, "businesses": 4, "slabs": 5, "leased": ["B31 (auction, landlord)"], "blocksOwned": ["B21", "B22", "B23", "B24"] },
+  "economy": {
+    "auction": { "id": "A1", "block": "B31", "bid": 3500, "escrow": "27400 -> 23900", "settle": "landlord lease 3500" },
+    "campaign": { "slab": "B23:S77", "multiplier": 1.25, "cost": 200, "durationS": 86400 },
+    "upgrades": { "bought": "tier 1 (1000, x0.90) + tier 2 (5000, x0.80) + tier 3 (20000, x0.70)", "capRefusal": "tier beyond 3 refused, capReason=cap" },
+    "offline": { "hours14": "0 days (no midnight crossed)", "hours40": "2 days, 8 lines, net 819.726, seed 21637612" },
+    "lossChain": { "lever": "BusinessConfigRequest priceMult=1.5 (real remote)", "grocer": "streak 0, last -$38.73, red X", "bakeries": "+124.53 / +94.52 / +109.30 streak 5", "declining": 1 }
+  },
+  "ftue": { "complete": "tutorialDoneBefore=false -> completed", "resetLatch": "completed-skipped, no re-arm mid-session" },
+  "hardening": { "validators": "11/11 refused", "burst": "60 -> 6 allowed", "limiter": "9/120 sliding 60s honest", "guards": "6 remotes" },
+  "mapTruth": { "header": "48 blocks · 40 for sale · 4 yours · 4 businesses", "drift": {}, "match": true },
+  "perf": { "serverParts": 23961, "instances": 82257, "fps": "60 level=0 (steady at 1806x1152 window; 50-54 at 1314x919)", "streaming": "on (declared)" },
+  "nightDome": { "colorCorrection": false, "pixels": [[93, 53, 4], [83, 46, 2], [84, 47, 5], [48, 23, 1]], "navyTarget": [12, 18, 34] },
+  "plazaWall": { "bootAsserts": "FAIL x2 at proximity canvases", "liveTextSize": 100, "fittedTarget": 278, "manualWriteReverts": true }
+}
