@@ -225,18 +225,25 @@ local FACE_DECAL_NAME = "Face"
 -- recipe (LifePlan.carRideHeight), so the lowest part of any type lands on the asphalt.
 
 -- Buses are 8.6 long, 2.4 wide, canal teal, and carry a roof sign so they read as buses at zoom.
-local BUS_WIDTH = 2.4
-local BUS_BODY_SIZE = Vector3.new(BUS_WIDTH, 1.5, 8.6)
-local BUS_BODY_Y = 1.25
-local BUS_CABIN_SIZE = Vector3.new(2.1, 0.7, 1.6)
-local BUS_CABIN_Y = 1.85
-local BUS_CABIN_Z = -3.4
+-- ROUND-21 (user): real-life proportions — the bus was 8.6 studs against a 5-stud citizen
+-- (1.7 person-lengths; a real bus is ~6.9). LENGTH grows x1.8 (15.5 studs, 2.4 car-lengths)
+-- and HEIGHT x1.5; WIDTH stays 2.4 because the bus loops ride the ROAD CENTRELINES and the
+-- lane cars' near edge is 1.0 stud out — a wider bus would sideswipe every car it passes.
+-- Wheels stay unscaled: their track (BUS_WHEEL_X) and the WHEEL_Y == size/2 road-contact
+-- identity are both tuned to the 2.4-wide body; only the AXLE SPACING (z) stretches.
+local BUS_SCALE = { x = 1.0, y = 1.5, z = 1.8 }
+local BUS_WIDTH = 2.4 * BUS_SCALE.x
+local BUS_BODY_SIZE = Vector3.new(BUS_WIDTH, 1.5 * BUS_SCALE.y, 8.6 * BUS_SCALE.z)
+local BUS_BODY_Y = 1.25 * BUS_SCALE.y
+local BUS_CABIN_SIZE = Vector3.new(2.1 * BUS_SCALE.x, 0.7 * BUS_SCALE.y, 1.6 * BUS_SCALE.z)
+local BUS_CABIN_Y = 1.85 * BUS_SCALE.y
+local BUS_CABIN_Z = -3.4 * BUS_SCALE.z
 local BUS_WHEEL_SIZE = Vector3.new(0.72, 0.72, 0.72)
 local BUS_WHEEL_X = 1.05
 local BUS_WHEEL_Y = 0.36
-local BUS_WHEEL_Z: { number } = { -3, 0, 3 }
-local BUS_SIGN_SIZE = Vector3.new(2.5, 0.28, 1.9)
-local BUS_SIGN_Y = 2.14
+local BUS_WHEEL_Z: { number } = { -3 * BUS_SCALE.z, 0, 3 * BUS_SCALE.z }
+local BUS_SIGN_SIZE = Vector3.new(2.5 * BUS_SCALE.x, 0.28 * BUS_SCALE.y, 1.9 * BUS_SCALE.z)
+local BUS_SIGN_Y = 2.14 * BUS_SCALE.y
 
 -- Model:PivotTo aims the PrimaryPart (the torso / the vehicle body), so the pivot height is the
 -- surface the feet or wheels rest on PLUS that part's centre offset. Feet land on the curb top,

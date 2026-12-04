@@ -2024,6 +2024,35 @@ Data.STREET_TREE_TAG = STREET_TREE_TAG
 Data.KIOSK_TAG = KIOSK_TAG
 Data.PARKED_PROP_TAG = PARKED_PROP_TAG
 Data.DRESSING_CAR_TYPES = DRESSING_CARS
+
+-- ROUND-21 (user): parked cars match the moving fleet's real-life proportions (the same per-axis
+-- factors as LifePlan.CAR_SCALE, duplicated because this module is pure data): width x1.0 (the
+-- kerb band and the driving lane fix the lateral extent), height x1.5, length x1.9, wheels
+-- round (diameter x1.9, thickness x1.0). The builder derives its lift from
+-- wheelDiameter/2 - wheelY, so the wheels still kiss the asphalt at any scale.
+local PARKED_SCALE = { x = 1.0, y = 1.5, z = 1.9 }
+for _, recipe in DRESSING_CARS do
+	recipe.body = {
+		recipe.body[1] * PARKED_SCALE.x,
+		recipe.body[2] * PARKED_SCALE.y,
+		recipe.body[3] * PARKED_SCALE.z,
+		recipe.body[4] * PARKED_SCALE.y,
+		recipe.body[5] * PARKED_SCALE.z,
+	}
+	recipe.glass = {
+		recipe.glass[1] * PARKED_SCALE.x,
+		recipe.glass[2] * PARKED_SCALE.y,
+		recipe.glass[3] * PARKED_SCALE.z,
+		recipe.glass[4] * PARKED_SCALE.y,
+		recipe.glass[5] * PARKED_SCALE.z,
+	}
+	recipe.trackHalf *= PARKED_SCALE.x
+	recipe.wheelY *= PARKED_SCALE.y
+	recipe.wheelFront *= PARKED_SCALE.z
+	recipe.wheelRear *= PARKED_SCALE.z
+	recipe.wheelDiameter *= PARKED_SCALE.z
+	recipe.wheelThickness *= PARKED_SCALE.x
+end
 Data.DRESSING_TREE_KERB_INSET = TREE_KERB_INSET
 Data.DRESSING_KIOSK_KERB_INSET = KIOSK_KERB_INSET
 Data.DRESSING_CAR_KERB_INSET = CAR_KERB_INSET

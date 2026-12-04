@@ -3297,6 +3297,18 @@ local CANDY_PALETTE: { Rgb } = {
 }
 LifePlan.CANDY_PALETTE = CANDY_PALETTE
 
+-- ROUND-21 (user): real-life proportions against the 5-stud citizen. The recipes below were
+-- authored at 1.1 person-lengths per car (real: 2.6) with knee-height roofs — toy cars next to
+-- people. Rather than retype seven recipes, every part scales PER AXIS on the way out:
+-- LENGTH x1.9 (11-12 studs, a 4-metre car against a 1.75-metre person) and HEIGHT x1.5 (roof at
+-- ~0.6 person-heights). WIDTH stays x1.0: the 16-stud roads carry two 8-stud lanes plus the kerb
+-- band plus the sidewalk walking ring at 9 — a 5-stud-wide car would push parked cars into the
+-- driving lane and over the walkers, so width is the road system's constraint, not the ratio's.
+-- Wheels/hubcaps are the exception: a cylinder's Y and Z are both its DIAMETER, so they must
+-- scale by the SAME factor (the length scale) or the wheel turns into an ellipse — round-12's
+-- oval defect, one scale away.
+LifePlan.CAR_SCALE = { x = 1.0, y = 1.5, z = 1.9 }
+
 local function carPart(
 	name: string,
 	sx: number,
@@ -3310,10 +3322,32 @@ local function carPart(
 	fixed: Rgb?,
 	yaw: number?
 ): CarPartSpec
+	local scaleY = LifePlan.CAR_SCALE.y
+	if role == "wheel" or role == "hubcap" then
+		scaleY = LifePlan.CAR_SCALE.z
+	end
+	-- The union-jack livery is exempt: its stripes are tuned THIN (0.16 wide, ±0.115 apart) so
+	-- they read as separate stripes, not a merged white slab — scaling their width by 1.9 puts
+	-- them right back into round-12's slab defect. A slightly small flag on a bigger hood is
+	-- correct; a slab is not.
+	local isFlag = string.sub(name, 1, 4) == "Flag"
+	local scaleX = if isFlag then 1 else LifePlan.CAR_SCALE.x
+	local scaleZ = if isFlag then 1 else LifePlan.CAR_SCALE.z
+	if isFlag then
+		scaleY = 1
+	end
 	return {
 		name = name,
-		size = { x = sx, y = sy, z = sz },
-		offset = { x = ox, y = oy, z = oz },
+		size = {
+			x = sx * scaleX,
+			y = sy * scaleY,
+			z = sz * scaleZ,
+		},
+		offset = {
+			x = ox * scaleX,
+			y = oy * scaleY,
+			z = oz * scaleZ,
+		},
 		role = role,
 		shape = shape,
 		fixedColor = fixed,
