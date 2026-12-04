@@ -12,8 +12,14 @@
 --   Sidewalks/  32 anchored ledges, tagged "Sidewalk"
 --   Citizens/   <= 400 Models of an R6 rig: torso, head (+face decal), 2 arms, 2 legs, hair (<= 7
 --               parts, LifePlan.rigParts), tagged "Citizen"
---   Cars/       <= 120 Models of 6 parts (body, cabin, 4 wheel stubs), tagged "Vehicle"
+--   Cars/       <= 120 Models of a 7-recipe silhouette (body, glass, lights, bumpers, 4 circular
+--               wheels + 4 hubcaps; 16-26 parts, LifePlan.CAR_TYPES), tagged "Vehicle"
 --   Buses/        <= 6 Models of 9 parts (long body, cabin, 6 wheels, roof sign), tagged "Vehicle"
+--
+-- ROUND-12 (E3, car variety was judged 8/10 against a 9 bar): every car carries hubcaps and a front
+-- AND rear bumper, the union-jack novelty wears a legible hood flag (four rotated white diagonal
+-- stripes, two red ones, white+red cross), and the type/paint seed mixes each car's STREET RANK
+-- (actor.carRank) so a stationary curb queue that mixes two streets cannot show twins nose to tail.
 --
 -- Street life follows the Monopoly-Tycoon reference DNA (design/GAME_SPEC.md §7):
 --   * citizens walk the curb ring around every block — 48 rings, 216 studs each — half of them
@@ -201,9 +207,10 @@ local ROLL_RADIANS = 0.05
 -- own height jitter, hence pedPivotY() instead of a constant.
 local FACE_DECAL_NAME = "Face"
 
--- Cars are 4.4 long on Z (Roblox forward is -Z, which is what CFrame.lookAt aims), 2.2 wide, with
--- a glass cabin and four 0.68 wheel stubs sitting on the asphalt.
-local CAR_BODY_Y = 0.72
+-- Cars are 5.2-6.6 studs long on Z (Roblox forward is -Z, which is what CFrame.lookAt aims),
+-- 3.6-4.0 wide, and their silhouette (body / glass / lights / bumpers / wheels / hubcaps) is a
+-- per-type recipe in LifePlan.CAR_TYPES. Round-12: every car's ride height is DERIVED from its
+-- recipe (LifePlan.carRideHeight), so the lowest part of any type lands on the asphalt.
 
 -- Buses are 8.6 long, 2.4 wide, canal teal, and carry a roof sign so they read as buses at zoom.
 local BUS_WIDTH = 2.4
@@ -222,7 +229,8 @@ local BUS_SIGN_Y = 2.14
 -- Model:PivotTo aims the PrimaryPart (the torso / the vehicle body), so the pivot height is the
 -- surface the feet or wheels rest on PLUS that part's centre offset. Feet land on the curb top,
 -- wheels on the asphalt: get one of these wrong and the whole crowd sinks into the ground.
-local CAR_PIVOT_Y = LifePlan.GEOMETRY.roadTopY + CAR_BODY_Y
+-- Round-12: cars no longer use one constant — each silhouette's body sits at a different height
+-- above its wheels, so the spawn sets baseY = roadTopY + LifePlan.carRideHeight(type).
 local BUS_PIVOT_Y = LifePlan.GEOMETRY.roadTopY + BUS_BODY_Y
 
 --- Pivot height of one citizen: the curb top plus ITS OWN torso centre (the rig is scaled ±5% per
@@ -278,6 +286,10 @@ export type LifeStats = {
 	-- the face decal are new).
 	citizenParts: number,
 	citizenPartsMax: number,
+	-- ROUND-12 (E3): the fleet's live part count and its bound (120 cars x 26 for the union-jack
+	-- flag car). Round-11's log printed `cars * 6`, which stopped being true when cars became recipes.
+	carParts: number,
+	carPartsMax: number,
 }
 
 export type CityLifeModule = {
@@ -305,11 +317,15 @@ type Actor = {
 	t: number,
 	-- The plan's lane inset in studs (vehicles only; already baked into `route`, kept for QA).
 	laneOffset: number,
-	-- Height the model pivot rides at: curb top + torso offset for people, asphalt + body offset
-	-- for vehicles (see pedPivotY / CAR_PIVOT_Y / BUS_PIVOT_Y).
+	-- Height the model pivot rides at: curb top + torso offset for people, asphalt + the recipe's
+	-- own ride height for cars (see pedPivotY / LifePlan.carRideHeight / BUS_PIVOT_Y).
 	baseY: number,
 	-- 1-based LifePlan.PALETTE index (roster/proxy colour: car paint, citizen fallback).
 	variant: number,
+	-- ROUND-12: the street rank a car belongs to (its block ring's grid row, or an avenue loop's own
+	-- index past the grid). LifePlan.carTypeForRow mixes it into the type/paint seed so a curb queue
+	-- that mixes two ranks never shows twins; 0 for pedestrians and buses.
+	carRank: number,
 	-- ROUND-11 #2: the citizen's skin/shirt/pants/hair/height profile (LifePlan.appearance). Set for
 	-- every actor because it is one hash per spawn and it removes a nil check from the ped path;
 	-- vehicles simply never read it.
@@ -387,6 +403,9 @@ local lastPoseEstimates: { LifePlan.PoseEstimate } = {}
 -- ROUND-11 #2: live part count of the citizen pool (6 or 7 per citizen), so the ADR-009 budget can
 -- be read instead of recomputed. Maintained by rebuildPool.
 local pedParts = 0
+-- ROUND-12: the same honesty for the fleet. Cars are 16-26 parts (LifePlan.CAR_TYPES) and there are
+-- up to 120 of them, so the live sum is printed next to LifePlan.LIMITS.cars * CAR_PARTS_CEILING.
+local carParts = 0
 -- ROUND-10: the plaza wall audience (LifePlan.wallWalkers) — counted out of the same pool, so the
 -- ADR-009 caps still hold and `stats().wallCrowd` plus `stats().npcs` always add up.
 local wallCount = 0
@@ -527,13 +546,23 @@ local function buildPedModel(actor: Actor): Model
 	return model
 end
 
---- A car: painted body, dark cabin and four wheel stubs (6 parts).
--- Round-11: cars are DATA now — LifePlan.CAR_TYPES holds per-type part recipes (body/glass/
--- wheels/lights/bumpers, sizes + pivot-relative offsets), and this builder instantiates the
--- recipe for the car's deterministic type. Silhouettes differ per type; candy paint per car.
+--- A car, instantiated from its LifePlan.CAR_TYPES recipe.
+-- Round-11 made cars DATA: per-type part recipes (body/glass/wheels/hubcaps/lights/bumpers, sizes +
+-- recipe-relative offsets). This builder only picks colours/materials/classes and places parts —
+-- silhouettes, detail and the flag all live in the plan, where specs can count them.
+--
+-- ROUND-12: three engine-side facts the plan cannot express.
+--   * `yaw` on a part spec rotates it about the car's up axis; without it the union-jack diagonals
+--     are impossible (stacked axis-aligned boxes can only make one white slab).
+--   * the model pivot is the PrimaryPart (recipe part 1), so parts are placed at their RAW offsets
+--     and the spawn's baseY (roadTopY + LifePlan.carRideHeight) is what puts the wheels on the road.
+--     Round-11 baked a hand-tuned per-type pivot height here; it was cancelled out by PivotTo and
+--     went stale the moment a wheel changed size.
+--   * hubcaps are their own role (light grey, Plastic) so "every car has four" is countable.
 local CAR_ROLE_COLORS: { [string]: Color3 } = {
 	glass = Color3.fromRGB(140, 210, 215),
 	wheel = Color3.fromRGB(43, 43, 43),
+	hubcap = Color3.fromRGB(206, 206, 212),
 	bumper = Color3.fromRGB(235, 235, 235),
 	headlight = Color3.fromRGB(255, 240, 200),
 	taillight = Color3.fromRGB(220, 50, 50),
@@ -548,21 +577,9 @@ local function buildCarModel(actor: Actor): Model
 	local model = Instance.new("Model")
 	model.Name = `Car_{actor.id}`
 
-	local typeIndex = LifePlan.carTypeFor(actor.id)
+	local typeIndex = LifePlan.carTypeForRow(actor.id, actor.carRank)
 	local recipe = LifePlan.CAR_TYPES[typeIndex]
-	local paint = rgbOf(LifePlan.carPaintFor(actor.id, typeIndex))
-
-	local pivotY = 1.35
-	if recipe.name == "van" then
-		pivotY = 1.95
-	elseif recipe.name == "pickup" then
-		pivotY = 1.35
-	elseif recipe.name == "sports" or recipe.name == "unionjack" then
-		pivotY = 1.15
-	elseif recipe.name == "wagon" then
-		pivotY = 1.25
-	end
-	local pivot = CFrame.new(0, pivotY, 0)
+	local paint = rgbOf(LifePlan.carPaintForRow(actor.id, actor.carRank, typeIndex))
 
 	for partIndex, spec in recipe.parts do
 		local color: Color3
@@ -574,6 +591,8 @@ local function buildCarModel(actor: Actor): Model
 			color = CAR_ROLE_COLORS.glass
 		elseif spec.role == "wheel" then
 			color = CAR_ROLE_COLORS.wheel
+		elseif spec.role == "hubcap" then
+			color = CAR_ROLE_COLORS.hubcap
 		elseif spec.role == "headlight" then
 			color = CAR_ROLE_COLORS.headlight
 		elseif spec.role == "taillight" then
@@ -603,15 +622,24 @@ local function buildCarModel(actor: Actor): Model
 		part.Color = color
 		part.Material = if spec.role == "glass"
 			then Enum.Material.Glass
-			elseif spec.role == "wheel" then Enum.Material.Plastic
+			elseif spec.role == "wheel" or spec.role == "hubcap" then Enum.Material.Plastic
 			elseif spec.role == "headlight" or spec.role == "taillight" then Enum.Material.Neon
 			else Enum.Material.SmoothPlastic
-		place(model, part, pivot, Vector3.new(spec.offset.x, spec.offset.y, spec.offset.z))
+		local offset = CFrame.new(Vector3.new(spec.offset.x, spec.offset.y, spec.offset.z))
+		if spec.yaw ~= nil then
+			offset = offset * CFrame.Angles(0, math.rad(spec.yaw), 0)
+		end
+		part.CFrame = offset
+		part.Parent = model
 		if partIndex == 1 then
 			model.PrimaryPart = part
 		end
 	end
 
+	-- ROUND-12 QA: a critic can read the silhouette and its detail census off the live model without
+	-- colour-picking pixels ("all 7 look complete from all four sides" becomes a name query).
+	model:SetAttribute("carType", recipe.name)
+	model:SetAttribute("carRank", actor.carRank)
 	return model
 end
 
@@ -679,6 +707,16 @@ local function attachModel(actor: Actor, parent: Folder): Model
 end
 
 ---- demand ----
+
+--- The street rank a vehicle spawn belongs to, for LifePlan.carTypeForRow. Block rings are indexed
+--- row-major (Car_r_c), so the ring index carries the grid row; the four avenue loops get ranks
+--- PAST the grid so a queue that mixes a ring car with an avenue car still differs in seed.
+local function carRankForSpot(routeSet: string, routeIndex: number): number
+	if routeSet == "avenue" then
+		return LifePlan.GEOMETRY.blocksH + routeIndex
+	end
+	return math.ceil(routeIndex / LifePlan.GEOMETRY.blocksW)
+end
 
 --- Route index of a block in the plan's row-major ring order (Ped_r_c / Car_r_c).
 local function ringIndex(row: number, col: number): number?
@@ -980,6 +1018,7 @@ local function newActor(id: number, kind: string, route: LifePlan.Route): Actor
 		laneOffset = 0,
 		baseY = 0,
 		variant = 1,
+		carRank = 0,
 		look = LifePlan.appearance(id),
 		walked = 0,
 		pauses = {},
@@ -1029,6 +1068,7 @@ local function rebuildPool(demand: Demand): ()
 	pedCount = 0
 	pedParts = 0
 	carCount = 0
+	carParts = 0
 	busCount = 0
 
 	local nextId = 1
@@ -1100,8 +1140,22 @@ local function rebuildPool(demand: Demand): ()
 			actor.speed = spot.speedStudsPerSec
 			actor.t = spot.startT
 			actor.laneOffset = spot.laneOffset
-			actor.baseY = if spot.kind == "bus" then BUS_PIVOT_Y else CAR_PIVOT_Y
-			actor.variant = if spot.kind == "bus" then 1 else LifePlan.variantOf(actor.id)
+			if spot.kind == "bus" then
+				actor.baseY = BUS_PIVOT_Y
+				actor.variant = 1
+			else
+				-- ROUND-12: the type/paint seed mixes the car's STREET RANK (a curb queue mixes ranks, so
+				-- this is what kills the "two unionjacks nose to tail" twin), and the ride height comes
+				-- from the recipe: its lowest part lands on the asphalt whatever the wheels measure.
+				actor.carRank = carRankForSpot(spot.routeSet, spot.routeIndex)
+				local typeIndex = LifePlan.carTypeForRow(actor.id, actor.carRank)
+				actor.baseY = LifePlan.GEOMETRY.roadTopY + LifePlan.carRideHeight(typeIndex)
+				-- The roster variant only colours the CLIENT PROXY box (LifeView falls back to boxes while
+				-- server visuals are off), which is drawn from LifePlan.PALETTE, not the car's candy
+				-- paint — so this stays the id hash it always was. The paint belongs to the model.
+				actor.variant = LifePlan.variantOf(actor.id)
+				carParts += LifePlan.carPartsFor(typeIndex)
+			end
 			actor.pauses = LifePlan.vehiclePauses(LifePlan.SEED + actor.id * 131, 4)
 			-- Start the stop clock partway through its gap so traffic never stops in unison.
 			actor.sinceStop = spot.startT * 25
@@ -1241,7 +1295,15 @@ function CityLife.init(): ()
 	print(
 		`[CityLife] citizen parts {pedParts}/{LifePlan.LIMITS.people * LifePlan.RIG.maxParts} `
 			.. `(R6 rigs, <= {LifePlan.RIG.maxParts} each; sidewalks {LifePlan.COUNTS.sidewalks}, `
-			.. `citizens {pedParts}, cars {carCount * 6}, buses {busCount * 9})`
+			.. `citizens {pedParts}, cars {carParts}, buses {busCount * 9})`
+	)
+	-- ROUND-12: the fleet budget in the same shape. Round-11 printed `cars * 6`, which was the stale
+	-- pre-recipe number; the recipes cost 16-26 parts (the union-jack flag car is the top of that), so
+	-- 120 x LifePlan.CAR_PARTS_CEILING is the bound and the average is carParts / carCount.
+	print(
+		`[CityLife] car parts {carParts}/{LifePlan.LIMITS.cars * LifePlan.CAR_PARTS_CEILING} `
+			.. `(7 silhouettes, {LifePlan.CAR_TYPE_COUNT} recipes, <= {LifePlan.CAR_PARTS_CEILING} each; `
+			.. `{carCount} cars, hubcaps + bumpers on every type)`
 	)
 	print(`[CityLife] density {densityLine()}`)
 	print(`[CityLife] pose beats {poseLine()}`)
@@ -1268,6 +1330,8 @@ function CityLife.stats(): LifeStats
 		wallRingStuds = LifePlan.wallRoute().length,
 		citizenParts = pedParts,
 		citizenPartsMax = LifePlan.LIMITS.people * LifePlan.RIG.maxParts,
+		carParts = carParts,
+		carPartsMax = LifePlan.LIMITS.cars * LifePlan.CAR_PARTS_CEILING,
 	}
 end
 
@@ -1314,6 +1378,7 @@ function CityLife.stop(): ()
 	pedCount = 0
 	pedParts = 0
 	carCount = 0
+	carParts = 0
 	busCount = 0
 	inited = false
 	if lifeFolder ~= nil then

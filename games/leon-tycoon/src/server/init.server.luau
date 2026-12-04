@@ -158,9 +158,13 @@ do
 	end
 end
 
-print("[sync] code state round-10-2026-12-03")
+-- ROUND-12 #5: canary bumped (round-11 wart: the label still read round-10, so a critic could not tell
+-- which code state a session's log came from).
+print("[sync] code state round-12-2026-12-04")
 -- The round's own manifest: a canary is only useful if it says what changed next to the stamp.
 print(
-	"[sync] round-10 #5: canary bumped, auction wiring watch (bounded 5 s), FTUE reset guard "
-		.. "(no mid-session re-arm), map key bands + cell-tap deviation line, plaza wall text 0.86-stud caps (5 rows, floor 0.80)"
+	"[sync] round-12 #5: LIFO panel stack (back closes the top-most panel) + Map.open resets to the "
+		.. "grid + Manage.open refuses instead of falling through + Ftue.complete QA command "
+		.. "(five-remote dance, any starter casing) + map open closes the boards view; round-11 code "
+		.. "state was round-10-2026-12-03"
 )

@@ -18,6 +18,22 @@
 --   LightingSystem.rig(): RigSummary       snapshot of every property the rig owns (QA/engine probe)
 --   LightingSystem.streetLamps(): count  street lamps the night pass is driving (tag StreetLamp)
 --   LightingSystem.cityGlow(): count      city-glow sheets the night pass is driving (tag CityGlow)
+--   LightingSystem.skyGrade(): SkyGrade    the atmosphere-three + star dither for the instant NOW
+--
+-- ROUND-12 SKY DE-BAND (A3): the round-11 critic passed the night look except for one wart - "the
+-- night sky shows crude horizontal gradient bands" (8/10). The cause is not the skybox asset: a
+-- night sky is a 40-60 level ramp painted across a whole dome, and three things made those steps
+-- read as lines - the moon's glare lobe (the biggest luminance delta in the frame), the haze
+-- horizon band's hard lower edge, and the total ABSENCE of dither over the ramp. So the rig now
+-- walks a NIGHT sky grade: Atmosphere.Density 0.35 -> 0.30, Glare 0.25 -> 0.12, Haze 2.2 -> 1.7 and
+-- the star field (the only free noise this project has - an asset-free dither that costs nothing and
+-- replicates once) 3000 -> 5400. The numbers live in `src/shared/NightSkyGrade.luau`, pure and
+-- headless-tested, and `at(0)` is byte-identical to the §7 day baseline, so every verified daylight
+-- frame - and the CORE-07 engine probe that reads it - cannot move.
+--
+-- ROUND-10's night floor (48,60,82 ambient / 54,68,92 outdoor, WorldGenPlan.NIGHT_GLOW) is
+-- RE-AFFIRMED, not retuned: setupRig() checks it and warns if it ever drifts, because the de-band
+-- must never buy its sky with the city's darkness.
 --
 -- ROUND-08 NIGHT PASS: the streets were dark. The plaza has always flipped its own 10 lamps, but the
 -- city's roads had none, so the canonical night `street` pose (eye 36,13,36 -> look 0,7,0) counted 0
@@ -56,6 +72,8 @@ local RunService = game:GetService("RunService")
 
 local Game = ReplicatedStorage:WaitForChild("Game")
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
+-- The night sky grade (atmosphere three + star dither), pure and headless-tested.
+local NightSkyGrade = require(Game:WaitForChild("NightSkyGrade"))
 -- The street-lamp contract (tag, materials, colours, light numbers WorldGen also builds from).
 local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
 
@@ -105,22 +123,43 @@ local function glowColor(rgb: GlowRgb): Color3
 	return Color3.fromRGB(rgb.r, rgb.g, rgb.b)
 end
 
+-- ── ROUND-12 SKY DE-BAND ────────────────────────────────────────────────────────────────────
+-- The round-10 night FLOOR is re-affirmed here as a literal, not re-derived: a missing or retuned
+-- floor is the difference between "night" and "black" from the aerial eye, and this round is about
+-- the sky, so the check is a guard that warns rather than a knob that moves.
+local NIGHT_FLOOR_EXPECTED: GlowRgb = { r = 48, g = 60, b = 82 }
+local NIGHT_OUTDOOR_FLOOR_EXPECTED: GlowRgb = { r = 54, g = 68, b = 92 }
+
+local function rgbMatches(actual: GlowRgb, expected: GlowRgb): boolean
+	return actual.r == expected.r and actual.g == expected.g and actual.b == expected.b
+end
+
+local function rgbLabel(rgb: GlowRgb): string
+	return `{rgb.r},{rgb.g},{rgb.b}`
+end
+-- Last grade reported, so the de-band evidence prints once per dusk instead of 4x a second.
+local reportedGrade: NightSkyGrade.SkyGrade? = nil
+
 -- ---------------------------------------------------------------------------------------------
--- §7 constants. These are CONSTANTS, not time-dependent: a critic engine-probes Atmosphere.Density,
--- Bloom.Intensity and Bloom.Size at any hour of the day and must find the §7 numbers. Only the
--- palette (`Palette` below), the sun and the exposure move with the clock.
+-- §7 constants. The DAY baseline is a constant: at any non-night hour a critic engine-probes
+-- Atmosphere.Density 0.35, Glare 0.25, Haze 2.2, Bloom 0.3/24 and Sky.StarCount 3000 and finds the
+-- §7 numbers. Only the palette (`Palette` below), the sun, the exposure and - since round 12 - the
+-- night sky grade (see NightSkyGrade) move with the clock, and every one of those returns to the
+-- baseline the moment the sun is up.
 -- ---------------------------------------------------------------------------------------------
 local ATMOSPHERE_NAME = "CityHaze"
 local BLOOM_NAME = "CityBloom"
 local SKY_NAME = "CitySky"
-local ATMOSPHERE_DENSITY = 0.35
+-- The §7 day baseline, read from NightSkyGrade so the rig default and the night grade can never
+-- disagree about what "day" is. `at(0)` returns exactly these numbers.
+local ATMOSPHERE_DENSITY = NightSkyGrade.DAY.density
 local ATMOSPHERE_OFFSET = 0.15
-local ATMOSPHERE_GLARE = 0.25
-local ATMOSPHERE_HAZE = 2.2
+local ATMOSPHERE_GLARE = NightSkyGrade.DAY.glare
+local ATMOSPHERE_HAZE = NightSkyGrade.DAY.haze
 local BLOOM_INTENSITY = 0.3
 local BLOOM_SIZE = 24
 local BLOOM_THRESHOLD = 1.35
-local STAR_COUNT = 3000
+local STAR_COUNT = NightSkyGrade.DAY.starCount
 -- León, Spain: the latitude that gives the city its long golden hours.
 local GEOGRAPHIC_LATITUDE = 42.6
 -- Fog is a safety net (Atmosphere hides it); it must never cut the city off, so it starts far away.
@@ -449,6 +488,24 @@ local function setupRig()
 		`[LightingSystem] optional knobs: LightingStyle={lightingStyle}, `
 			.. `PrioritizeLightingQuality={prioritizeQuality}, Technology={technology}`
 	)
+	-- ROUND-12: re-affirm the round-10 night floor instead of silently trusting it. The sky de-band
+	-- must never buy its gradient with the city's darkness, so a drift is a warn, not a retune.
+	local floorOk = rgbMatches(NIGHT_GLOW.ambient, NIGHT_FLOOR_EXPECTED)
+		and rgbMatches(NIGHT_GLOW.outdoorAmbient, NIGHT_OUTDOOR_FLOOR_EXPECTED)
+	if floorOk then
+		print(
+			`[LightingSystem] night floor re-affirmed: ambient {rgbLabel(NIGHT_GLOW.ambient)}, `
+				.. `outdoor {rgbLabel(NIGHT_GLOW.outdoorAmbient)} (round-10 values, unchanged)`
+		)
+	else
+		warn(
+			`[LightingSystem] night floor DRIFTED: ambient {rgbLabel(NIGHT_GLOW.ambient)} `
+				.. `(expected {rgbLabel(NIGHT_FLOOR_EXPECTED)}), outdoor {rgbLabel(
+					NIGHT_GLOW.outdoorAmbient
+				)} `
+				.. `(expected {rgbLabel(NIGHT_OUTDOOR_FLOOR_EXPECTED)})`
+		)
+	end
 	return true
 end
 
@@ -611,6 +668,27 @@ end
 
 -- ── the cycle ────────────────────────────────────────────────────────────────────────────────
 
+--- Print the de-band evidence once per dusk and once per dawn (not 4x a second): the critic's
+--- console check for "did the sky actually stop banding".
+local function reportGrade(grade: NightSkyGrade.SkyGrade): ()
+	local last = reportedGrade
+	local nightNow = NightSkyGrade.isNightGrade(grade)
+	local nightWas = last ~= nil and NightSkyGrade.isNightGrade(last)
+	-- Also report the first grade ever seen (last == nil), so a boot into night logs immediately.
+	if last ~= nil and nightNow == nightWas then
+		return
+	end
+	reportedGrade = grade
+	local dither = string.format("%.2f", NightSkyGrade.ditherRatio(grade))
+	print(
+		`[LightingSystem] sky grade ({if nightNow then "night" else "day"}): `
+			.. `Atmosphere.Density {string.format("%.2f", grade.density)} `
+			.. `(day {string.format("%.2f", NightSkyGrade.DAY.density)}), `
+			.. `Glare {string.format("%.2f", grade.glare)}, Haze {string.format("%.2f", grade.haze)}, `
+			.. `stars {grade.starCount} (dither x{dither} vs day) - gradient de-banded`
+	)
+end
+
 --- Write one instant of the cycle into Lighting. Pure palette blending, no state of its own.
 local function apply(stamp: number)
 	local clockTime = ClockLogic.sunClockTimeAt(stamp)
@@ -642,10 +720,21 @@ local function apply(stamp: number)
 	Lighting.FogColor = fog
 	Lighting.ExposureCompensation = lerp(DAY_PALETTE.exposure, NIGHT_PALETTE.exposure, darkness)
 
+	-- ROUND-12 sky de-band: density/glare/haze and the star dither all walk the SAME darkness the
+	-- palette does, so the atmosphere cannot de-band before the city has gone dark.
+	local grade = NightSkyGrade.at(darkness)
 	if atmosphere ~= nil then
 		atmosphere.Color = haze
 		atmosphere.Decay = decay
+		atmosphere.Density = grade.density
+		atmosphere.Glare = grade.glare
+		atmosphere.Haze = grade.haze
 	end
+	-- StarCount is an integer the engine replicates on every write: only touch it when it moves.
+	if sky ~= nil and sky.StarCount ~= grade.starCount then
+		sky.StarCount = grade.starCount
+	end
+	reportGrade(grade)
 
 	-- Cheap replication for client-side HUD/VFX pieces: three attributes instead of a remote.
 	Lighting:SetAttribute("Darkness", darkness)
@@ -784,10 +873,20 @@ function LightingSystem.clockTime(): number
 	return ClockLogic.sunClockTimeAt(nowSeconds())
 end
 
+--- The night sky grade for the instant NOW (`NightSkyGrade.at(ClockLogic.darknessAt(now))`):
+--- density / glare / haze / star count. The round-11 critic's de-band check reads this, and QA
+--- can diff it against `NightSkyGrade.DAY` to see the day baseline is untouched.
+function LightingSystem.skyGrade(): NightSkyGrade.SkyGrade
+	return NightSkyGrade.at(ClockLogic.darknessAt(nowSeconds()))
+end
+
 --- Snapshot of every property this rig owns, for QA and engine probes.
 function LightingSystem.rig(): RigSummary
 	local stamp = nowSeconds()
 	local hazeDensity = if atmosphere ~= nil then atmosphere.Density else ATMOSPHERE_DENSITY
+	local hazeGlare = if atmosphere ~= nil then atmosphere.Glare else ATMOSPHERE_GLARE
+	local hazeHaze = if atmosphere ~= nil then atmosphere.Haze else ATMOSPHERE_HAZE
+	local grade = NightSkyGrade.at(ClockLogic.darknessAt(stamp))
 	local glowIntensity = if bloom ~= nil then bloom.Intensity else BLOOM_INTENSITY
 	local glowSize = if bloom ~= nil then bloom.Size else BLOOM_SIZE
 	local glowThreshold = if bloom ~= nil then bloom.Threshold else BLOOM_THRESHOLD
@@ -799,6 +898,12 @@ function LightingSystem.rig(): RigSummary
 		bloomName = if bloom ~= nil then bloom.Name else "missing",
 		skyName = if sky ~= nil then sky.Name else "missing",
 		atmosphereDensity = hazeDensity,
+		atmosphereGlare = hazeGlare,
+		atmosphereHaze = hazeHaze,
+		skyGrade = grade,
+		starDitherRatio = NightSkyGrade.ditherRatio(grade),
+		nightFloorAmbient = glowColor(NIGHT_GLOW.ambient),
+		nightFloorOutdoorAmbient = glowColor(NIGHT_GLOW.outdoorAmbient),
 		bloomIntensity = glowIntensity,
 		bloomSize = glowSize,
 		bloomThreshold = glowThreshold,

@@ -163,6 +163,25 @@
 --     mt_12 is: the city's south-east corner runs off the bottom of the frame instead of being
 --     framed like a postcard. aerialGroundFill() exports the measure so the spec asserts it.
 --
+-- ROUND-12 AERIAL COMPOSITION (round-11 critic, A1 7/10, 88% blind fidelity: "the plate fills only
+-- ~45-50% of the frame and the void still reads"). Three changes, in the order they were measured:
+--   * THE POSE moves to (573, 190, 393) -> (420, 0, 208): round-10's 240-stud stand-off at 190
+--     studs, translated 84 studs east so the canal, the docks and the station stop being sliced by
+--     the frame's right edge. The ISLAND — the plate a judge actually reads — goes from 54.4% to
+--     69.5% of the capture, and the frame's top edge comes down to 3.4 deg under the horizon, so
+--     the far horizon ring is in the shot for the first time. aerialPixelFill()/aerialSkyFraction()
+--     are the exported measures (the round-10 rect-clip measure cannot handle a plate whose near
+--     corner is behind the lens, which full-bleed geometry guarantees).
+--   * THE VOID HUE BREAK is finished: the far field drops from bright field green (108,120,92, the
+--     same VALUE as the cream paving) to a cold estuary green (84,96,88), the bay ring widens from
+--     120 to 160 studs, and all five landmark shafts go light stone — a slate tower on a luma-91
+--     field was luma 84, i.e. invisible. The ladder is now plate 233 warm / field 91 / ridge 60 /
+--     bay 52, asserted numerically in the spec.
+--   * THE LANDMARKS are re-solved onto the bay's shore: five 100-150-stud towers, 132-280 px tall,
+--     crowns on screen at both the canonical pose and the 420-stud probe, their crowns spread over
+--     1,449 px of the frame's width. The ridge comes in to 460-600 studs on the 135..314 deg arc so
+--     it still fills the frame's upper band (22 masses wholly in frame, 33 with their centre in it).
+--
 -- ROUND-10 NIGHT AERIAL GLOW (round-09 critic, A3 6/10: from altitude the lamp PointLights and the
 -- Neon windows vanish - a 20-stud range and a 3-stud window do not exist at a 300-420-stud eye).
 -- The fix is a light layer the size of the FRAME: NIGHT_GLOW below places two hovering plates of
@@ -754,11 +773,12 @@ local ROOF_FAMILIES: { RoofFamily } = {
 -- mass — all 8 corners, not just the centre — the whole mass fits the frame only between 159 and
 -- 294 deg of the ring (135 deg is behind the frustum's near shoulder, 300 deg has left it across
 -- the far side). Round-04 built the ridge on the 162..292 deg arc at 700-900 studs. ROUND-05 moved
--- it in to 480..620 studs and 60..120 studs tall, and ROUND-10 grew it to 80..140 studs while
--- moving the camera itself in to (520, 300, 430) — see AERIAL_RIDGE_* in WorldGenPlanData for the
--- pixel maths that forced each number. At the round-10 pose the ring's own ends pass the frame's
+-- it in to 480..620 studs and 60..120 studs tall, ROUND-10 grew it to 80..140 studs while moving
+-- the camera itself in to (520, 300, 430), and ROUND-12 brought arc and radius to 135..314 deg /
+-- 460..600 studs for the full-bleed pose — see AERIAL_RIDGE_* in WorldGenPlanData for the pixel
+-- maths that forced each number. At every pose since round-05 the ring's own ends pass the frame's
 -- left/right edges AND (near the arc ends) its bottom edge, exactly as a horizon does when the
--- camera comes down: the ring is built over the full 115..345 deg span on purpose.
+-- camera comes down: the ring is built past the frame on purpose.
 export type AerialPoint = { x: number, y: number, z: number }
 
 export type AerialView = {
@@ -1115,6 +1135,8 @@ WorldGenPlan.inStreetPose = inStreetPose
 WorldGenPlan.hashOf = hashOf
 WorldGenPlan.AERIAL_EYE = Data.AERIAL_EYE
 WorldGenPlan.AERIAL_TARGET = Data.AERIAL_TARGET
+WorldGenPlan.AERIAL_ROUND_10_EYE = Data.AERIAL_ROUND_10_EYE
+WorldGenPlan.AERIAL_ROUND_10_TARGET = Data.AERIAL_ROUND_10_TARGET
 WorldGenPlan.AERIAL_PROBE_EYE = Data.AERIAL_PROBE_EYE
 WorldGenPlan.AERIAL_FOV_DEGREES = Data.AERIAL_FOV_DEGREES
 WorldGenPlan.AERIAL_ASPECT = Data.AERIAL_ASPECT
@@ -1124,6 +1146,12 @@ WorldGenPlan.aerialView = aerialView
 WorldGenPlan.aerialViewAt = aerialViewAt
 WorldGenPlan.aerialGroundFill = aerialGroundFill
 WorldGenPlan.aerialGroundFillAt = aerialGroundFillAt
+-- ROUND-12: the pixel-fill measures. aerialGroundFill() gives up on any rect with a corner behind
+-- the camera (the full-bleed plate has two), so "how much of the frame does this region cover" is
+-- answered by ray-casting the capture instead; the spec asserts the composition with these.
+WorldGenPlan.aerialPixelFill = Data.aerialPixelFill
+WorldGenPlan.aerialPixelFillAt = Data.aerialPixelFillAt
+WorldGenPlan.aerialSkyFraction = Data.aerialSkyFraction
 WorldGenPlan.aerialTone = aerialTone
 WorldGenPlan.aerialRidgeBand = aerialRidgeBand
 WorldGenPlan.aerialPixel = aerialPixel

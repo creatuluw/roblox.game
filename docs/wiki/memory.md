@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19:42:14.892Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T00:05:53.937Z.
 
 ## Recent Decisions
 
@@ -49,17 +49,18 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19
 
 ## Recent Learnings — development patterns
 
+- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-04)
+- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-04)
+- [Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer](learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent (2026-12-03)
 - [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions: (2026-12-03)
 - [Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
 - [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **`games/leon-tycoon/src/shared/PerfBudget.luau` is the ONE place the §13 technical budget exists** (new in round-09). Previously the number… (2026-12-03)
 - [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in `WorldGenPlan.plan()`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-03)
 - [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: `Script.Source` / `ModuleScript.Source` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assi… (2026-12-03)
 - [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-03)
-- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-03)
 - [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, `pi -p` works as a vision fallback. Separately, OS-level clicks can steal window focus f… (2026-12-03)
 - [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: `--task EditPlace --placeId ...`. This solves the r… (2026-12-03)
 - [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the modul… (2026-12-03)
-- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-03)
 - [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-pluginsecurity-blocks-script-writes.md) — The Assistant's execute_luau can write `Script.Source` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses t… (2026-12-02)
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats `/PID` f… (2026-12-02)
 - [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
@@ -68,7 +69,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named `nul`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife `supervise()` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing `blockId=B44` to `Business.place` silently fell through to auto-pick because the function never read `blockId`. Now resolves the nam… (2026-12-02)
-- [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
 
 ## Architecture
 

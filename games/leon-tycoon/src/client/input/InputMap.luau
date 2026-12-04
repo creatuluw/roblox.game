@@ -11,9 +11,13 @@
 --   * one ContextActionService binding each, at a priority above the defaults so M/P/O/O/Esc reach
 --     the panels instead of the world; every fired action prints one console line
 --     (`[input] action=map device=keyboard`) — CORE-09-AC1's "its handler logs a console line",
---   * the SINGLE BACK route: `back` closes whichever panel is open (first open panel in the
---     caller's priority order), sinks the input when it did something and passes it through when
---     nothing was open so Escape still opens the Roblox menu, as players expect,
+--   * the SINGLE BACK route as a LIFO STACK: `back` closes the panel that was opened MOST RECENTLY
+--     (src/shared/PanelStack.luau owns the order, tests/panel_stack.spec.luau pins it), sinks the
+--     input when it did something and passes it through when nothing was open so Escape still opens
+--     the Roblox menu, as players expect. ROUND-11 CRITIC: the old code closed the first panel a
+--     caller LISTED that happened to be open — a priority order — so cosmetics opened on top of the
+--     map stayed up after Back ("four backs cleared everything"). `deps.panels` is now the panel
+--     UNIVERSE; the open history decides the order.
 --   * GAMEPAD NAVIGATION: Roblox's native GuiService navigation already moves left-stick/DPad focus
 --     and ButtonA activates the focused GuiButton (that is §8's "left-stick navigate + ButtonA
 --     select" — no re-implementation, no sinking of ButtonA). What it cannot do alone is stay
@@ -39,7 +43,12 @@
 local ContextActionService = game:GetService("ContextActionService")
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+
+-- The LIFO order is pure, so it lives in src/shared (Lune-testable) and this file only applies it to
+-- Instances. ROUND-12 #5: see that module's header for the round-11 Back repro.
+local PanelStack = require(ReplicatedStorage:WaitForChild("Game"):WaitForChild("PanelStack"))
 
 export type ThemeModule = {
 	[string]: any, -- full Theme module is passed; consumers use the fields they need
@@ -70,7 +79,9 @@ export type Deps = {
 	theme: ThemeModule,
 	-- action name -> what it does. `back` is handled inside this module (see closeTopPanel).
 	handlers: { [string]: (device: string) -> () },
-	-- Checked in order: the FIRST open panel is the one `back` closes.
+	-- The panel UNIVERSE, not a priority order: `back` closes whichever of these the player opened
+	-- most recently (PanelStack). The listing order only breaks a tie between two panels that opened
+	-- inside one poll interval, so it must be stable — it is the same table every reconcile.
 	panels: { PanelBinding },
 }
 
@@ -85,10 +96,15 @@ export type Api = {
 	-- Fire an action programmatically (QA, a HUD button that wants the same log line). Returns true
 	-- when something handled it.
 	fire: (name: string, device: string?) -> boolean,
-	-- §8 single Back: close the topmost open panel. Returns true when a panel was closed.
+	-- §8 single Back: close the MOST RECENTLY opened panel. Returns true when a panel was asked to
+	-- close (whether it actually closed is reported by the `[input] back -> ...` line).
 	back: () -> boolean,
-	-- The id of the first open panel, or nil.
+	-- The id on top of the stack (the panel `back` closes next), or nil.
 	openPanel: () -> string?,
+	-- The whole stack, bottom -> top (a copy; the caller cannot mutate it).
+	stack: () -> { string },
+	-- One line: `stack=[map > cosmetics] depth=2 top=cosmetics`.
+	stackLine: () -> string,
 	-- The Selectable the gamepad is on inside the open panel (nil when no panel is open).
 	focusSelection: () -> GuiObject?,
 	checkTouchTargets: (root: Instance) -> TouchReport,
@@ -212,14 +228,38 @@ function InputMap.build(deps: Deps): Api
 	local destroyed = false
 	local lastPanelId: string? = nil
 
-	--- The panel `back` closes: the first one the caller listed that reports itself open.
-	local function openPanel(): PanelBinding?
-		for _, panel in deps.panels do
-			if panel.isOpen() then
-				return panel
-			end
+	-- The panel universe as (stable id list + binding lookup), so PanelStack can reconcile against it
+	-- without this file passing closures around: `deps.panels` is data, the stack is the history.
+	local panelOrder: { string } = {}
+	local bindings: { [string]: PanelBinding } = {}
+	for _, panel in deps.panels do
+		if bindings[panel.id] == nil then
+			bindings[panel.id] = panel
+			table.insert(panelOrder, panel.id)
 		end
-		return nil
+	end
+	local stack = PanelStack.new()
+
+	local function isPanelOpen(id: string): boolean
+		local panel = bindings[id]
+		return panel ~= nil and panel.isOpen()
+	end
+
+	--- Bring the stack in line with what the panels report RIGHT NOW. Called on every read, so `back`
+	--- never acts on a 0.25 s stale order (a HUD tap can open a panel and Back arrive in the same
+	--- frame). Idempotent: a second call with the same state changes nothing (PanelStack.reconcile).
+	local function refreshStack(): PanelStack.Changes
+		return PanelStack.reconcile(stack, panelOrder, isPanelOpen)
+	end
+
+	--- The panel `back` closes: the LAST one the player opened that still reports itself open.
+	local function openPanel(): PanelBinding?
+		refreshStack()
+		local id = PanelStack.top(stack)
+		if id == nil then
+			return nil
+		end
+		return bindings[id]
 	end
 
 	--- Keep the gamepad focus inside the open panel (and nowhere at all when none is open).
@@ -247,16 +287,24 @@ function InputMap.build(deps: Deps): Api
 		return first
 	end
 
-	local function closeTopPanel(): string?
-		local panel = openPanel()
-		if panel == nil then
-			return nil
+	local function closeTopPanel(): (string?, boolean)
+		refreshStack()
+		local id = PanelStack.top(stack)
+		if id == nil then
+			return nil, false
 		end
-		panel.close()
+		local panel = bindings[id]
+		if panel ~= nil then
+			panel.close()
+		end
+		-- Believe only the panel's own answer: a close() that leaves isOpen() true is the round-11
+		-- "cosmetics scrim still Visible" failure, and it must be printed, not assumed away.
+		local closed = not isPanelOpen(id)
+		refreshStack()
 		-- The panel is gone: hand the thumbstick back to the character.
 		GuiService.SelectedObject = nil
-		lastPanelId = nil
-		return panel.id
+		lastPanelId = PanelStack.top(stack)
+		return id, closed
 	end
 
 	local function logAction(name: string, device: string, handled: boolean): ()
@@ -272,9 +320,21 @@ function InputMap.build(deps: Deps): Api
 		end
 		local from = device or "api"
 		if name == "back" then
-			local closed = closeTopPanel()
-			logAction(name, from, closed ~= nil)
-			return closed ~= nil
+			local closedId, didClose = closeTopPanel()
+			if closedId ~= nil then
+				print(
+					`[input] back -> closed "{closedId}" ({tostring(didClose)}) `
+						.. PanelStack.summary(stack)
+				)
+				if not didClose then
+					warn(
+						`[input] back asked "{closedId}" to close but its isOpen() still reports open `
+							.. `- the screen would stay up (round-11 repro)`
+					)
+				end
+			end
+			logAction(name, from, closedId ~= nil)
+			return closedId ~= nil
 		end
 		local handler = deps.handlers[name]
 		if handler == nil then
@@ -293,6 +353,16 @@ function InputMap.build(deps: Deps): Api
 	function api.openPanel(): string?
 		local panel = openPanel()
 		return if panel ~= nil then panel.id else nil
+	end
+
+	function api.stack(): { string }
+		refreshStack()
+		return PanelStack.ids(stack)
+	end
+
+	function api.stackLine(): string
+		refreshStack()
+		return PanelStack.summary(stack)
 	end
 
 	function api.focusSelection(): GuiObject?
@@ -473,6 +543,9 @@ function InputMap.build(deps: Deps): Api
 			local id = api.openPanel()
 			if id ~= lastPanelId then
 				lastPanelId = id
+				-- ROUND-12 #5: the stack itself is the evidence - bottom -> top, with the panel `back`
+				-- will close next named last. A critic can compare it against the screenshot.
+				print(`[input] panel stack {PanelStack.summary(stack)}`)
 				if id == nil then
 					GuiService.SelectedObject = nil
 				else
@@ -492,6 +565,9 @@ function InputMap.build(deps: Deps): Api
 			player.CharacterRemoving:Connect(function()
 				GuiService.SelectedObject = nil
 				lastPanelId = nil
+				-- The history belongs to the session that died; the bindings re-report what is really open
+				-- on the next reconcile, so nothing can inherit a stale order across a respawn.
+				PanelStack.clear(stack)
 				api.rebind()
 			end)
 		)

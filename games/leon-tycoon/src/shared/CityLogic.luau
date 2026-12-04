@@ -21,8 +21,12 @@
 --   * `CARPET_NAME` — the carpet street-name SIZE contract (caps >= 1.5 studs).
 --   * ROUND-10 `ownerWorldTint` — the WORLD owner tint as a measured HARMONY blend: every owner
 --     colour is pulled towards the §7 terracotta (brick red) by its own hue distance and then
---     capped at 0.55 saturation with its luminance kept. The MAP half (`ownerMapTint`) still
---     returns the palette untouched: the legend keeps full saturation.
+--     capped at OWNER_WORLD_MAX_SATURATION with its luminance kept. The MAP half (`ownerMapTint`)
+--     still returns the palette untouched: the legend keeps full saturation.
+--   * ROUND-12 — the harmony pull goes 0.30 -> 0.45 and the world ceiling 0.55 -> 0.50 (round-11
+--     critic: owned surfaces still read harsh in some frames), and `PLAZA_WALL` carries the plaza
+--     leaderboard walls' legibility decision as arithmetic (>= 1.0-stud row caps + the wall-base
+--     plaque that points at the map boards), so PlazaSystem applies numbers instead of taste.
 --   * ROUND-10 `STREET_PAINT` — the two-way street-name contract: which curb is the other curb of
 --     the same road, which way a curb's glyphs point, which canonical camera reads a plate, and
 --     the 0/180 degree turn that makes it read. CitySystem applies it; no part yaw changes.
@@ -752,7 +756,7 @@ end
 
 CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
 
--- ── Round-10: ownership tint harmony (the WORLD blend) ──────────────────────────────────────
+-- ── Round-10/12: ownership tint harmony (the WORLD blend) ──────────────────────────────────
 --
 -- Round-05 measured the OWNED strips as "garish magenta" that "buzzes"; round-06 calmed every slot
 -- 35% towards its own luminance-matched pastel, and round-09 STILL rejected it: "magenta is
@@ -765,38 +769,51 @@ CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
 --        where `warm(c)` is the §7 terracotta anchor (brick red #B5482F) scaled to c's OWN Rec.601
 --        luminance (lifted towards white when that scale would overflow), and the pull
 --            p = OWNER_HARMONY_MAX_PULL x hueDistance(c, terracotta) / 180
---        so a hue that already lives in the terracotta/rose family barely moves (red p=0.007,
---        orange 0.031) while the alien cool hues are pulled hardest (teal 0.281, blue 0.277,
---        green 0.208). Value is preserved by construction: every slot moves < 1 luminance step.
+--        so a hue that already lives in the terracotta/rose family barely moves (red p=0.011,
+--        orange 0.047) while the alien cool hues are pulled hardest (teal 0.422, blue 0.415,
+--        green 0.312). Value is preserved by construction: every slot moves < 1 luminance step.
 --        This is the "desaturate towards the terracotta/rose family" the round-09 critic asked for,
 --        expressed per hue distance instead of as a flat wash.
 --     2. CEILING.  the harmonised colour is walked towards the grey of its own luminance (1% steps,
---        deterministic) until HSV saturation <= OWNER_WORLD_MAX_SATURATION (0.55). That is the
---        invariant every slot now satisfies: 0.471..0.550, down from 0.69..0.90 raw.
+--        deterministic) until HSV saturation <= OWNER_WORLD_MAX_SATURATION. That is the invariant
+--        every slot now satisfies: 0.370..0.500, down from 0.69..0.90 raw.
 --
--- THE MAP IS NOT TOUCHED. `ownerColor` (the 2D CityMap key, the floating outline plates and the
--- CitySync `ownerBlockColors` payload) stays at full saturation: the map is the legend and has to be
--- identifiable at a glance. `ownerMapTint` spells that contract out in code so a later pass cannot
--- quietly blend the legend, and tests/city_logic.spec.luau pins every one of the 8 slots on both
--- sides: world tints stay distinct from each other AND from the muted un-owned tint (which never
--- exceeds 0.35 saturation), map colours stay >= 0.68.
-local OWNER_WORLD_MAX_SATURATION = 0.55
+-- ROUND-12 TUNE (round-11 critic gap 4: "BlockOutline_* parts paint the RAW map colour (sat 0.76)
+-- — one hot block visible from altitude"). The critic's own instruction was to run the outline
+-- through the world tint, and the tint itself was one notch too hot: the pull goes 0.30 -> 0.45 and
+-- the ceiling 0.55 -> 0.50, so an owned plate now measures 0.370..0.500 raw / 0.328..0.439 on the
+-- 75%-coverage carpet composite — a family tint that sits INSIDE the §7 palette's own saturation
+-- range (brick 0.74 is the only palette colour above it, by design). The cost is deliberate and
+-- measured: the least-saturated slot (canal teal) composites to 0.328 against the un-owned carpet
+-- ceiling of <= 0.30, so ownership still separates — by hue and brightness rather than by raw
+-- chroma, which is what harmony means.
+--
+-- THE MAP IS NOT TOUCHED. `ownerColor` (the 2D CityMap key and the CitySync `ownerBlockColors`
+-- payload) stays at full saturation: the map is the legend and has to be identifiable at a glance.
+-- `ownerMapTint` spells that contract out in code so a later pass cannot quietly blend the legend,
+-- and tests/city_logic.spec.luau pins every one of the 8 slots on both sides: world tints stay
+-- distinct from each other AND from the muted un-owned tint (which never exceeds 0.35 saturation),
+-- map colours stay >= 0.68. Round-12 adds the third surface that reads the world tint: the floating
+-- block outlines (CitySystem.paintOutline), which are the plates the critic measured.
+local OWNER_WORLD_MAX_SATURATION = 0.5
 -- 1% steps: 100 candidates is exact enough and the loop is deterministic (no RNG), so every server
 -- and every Lune run land on the same colour.
 local OWNER_TINT_STEPS = 100
 -- The harmony anchor: the §7 palette's terracotta. "Terracotta/rose family" is a HUE FAMILY, not a
 -- flat wash, so the pull is scaled by how far a slot's hue sits from this one.
 local OWNER_HARMONY_ANCHOR: Rgb = PALETTE.brick
-local OWNER_HARMONY_MAX_PULL = 0.3
+local OWNER_HARMONY_MAX_PULL = 0.45
 local OWNER_HARMONY_SWEEP_DEGREES = 180
 -- Carpets are 25% transparent over asphalt (WorldGenPlan CARPET_TRANSPARENCY 0.25), so 75% of what
 -- a player sees is the tint: every harmony floor below is measured on that composite, never on the
 -- bare Part.Color.
 local CARPET_COVERAGE = 0.75
 -- An OWNED carpet has to clear this on the composite: ownership must read at a glance. After the
--- round-10 blend the eight slots composite at 0.427..0.500, and the lowest (park green) is the park
--- colour under a carpet nobody may build on, so 0.40 is the guard, not the target.
-local OWNED_CARPET_MIN_SATURATION = 0.4
+-- round-12 blend the eight slots composite at 0.328..0.439, and the lowest (canal teal) is still
+-- above the 0.30 ceiling every un-owned carpet is held to — so 0.32 is the guard (the measured floor
+-- minus rounding), not the target. Ownership separates by hue AND brightness on the street, and the
+-- opaque outline plate plus the map swatch carry the primary read.
+local OWNED_CARPET_MIN_SATURATION = 0.32
 -- An UN-OWNED carpet additionally recedes towards the asphalt (round-05: an un-owned Uptown plum
 -- strip still read as a VIOLET band lying across the avenue, which the critic mistook for a violet
 -- crosswalk). Saturation alone did not fix it — brightness contrast did: pulling the tint 45% of the
@@ -900,20 +917,21 @@ function CityLogic.desaturateTo(rgb: Rgb, maxSaturation: number): Rgb
 	return target
 end
 
---- The ownership tint of a WORLD surface (an owned carpet): the round-10 harmony blend — pulled
---- towards the value-matched terracotta by `harmonyPull(rgb)` and capped at
---- OWNER_WORLD_MAX_SATURATION. Every slot lands at 0.471..0.550 saturation with its luminance held
---- to +-0.6, which is what turns the neon into a family tint that sits inside the §7 palette.
---- Never call this for the map/legend — that is `ownerMapTint`.
+--- The ownership tint of a WORLD surface (an owned carpet AND, since round-12, an owned floating
+--- block outline): the harmony blend — pulled towards the value-matched terracotta by
+--- `harmonyPull(rgb)` and capped at OWNER_WORLD_MAX_SATURATION. Every slot lands at 0.370..0.500
+--- saturation with its luminance held to +-0.6, which is what turns the neon into a family tint
+--- that sits inside the §7 palette. Never call this for the map/legend — that is `ownerMapTint`.
 function CityLogic.ownerWorldTint(rgb: Rgb): Rgb
 	local anchor = CityLogic.valueMatched(rgb, OWNER_HARMONY_ANCHOR)
 	local harmonised = CityLogic.blend(rgb, anchor, CityLogic.harmonyPull(rgb))
 	return CityLogic.desaturateTo(harmonised, OWNER_WORLD_MAX_SATURATION)
 end
 
---- The ownership tint of a MAP surface (the 2D legend, the floating outline plates, the
---- `ownerBlockColors` payload): the owner colour, untouched. Returns a copy so a caller cannot
---- mutate the palette through it.
+--- The ownership tint of a MAP surface (the 2D legend and the `ownerBlockColors` payload): the
+--- owner colour, untouched. Returns a copy so a caller cannot mutate the palette through it.
+--- (Until round-12 the floating outline plates also read this — round-11's critic measured one of
+--- them at 0.76 saturation from altitude; they are world surfaces and now wear `ownerWorldTint`.)
 function CityLogic.ownerMapTint(rgb: Rgb): Rgb
 	return { r = rgb.r, g = rgb.g, b = rgb.b }
 end
@@ -1314,6 +1332,246 @@ CARPET_NAME.minFontPixels = CityLogic.signageFontPixels(
 	CARPET_NAME.capRatio
 )
 CityLogic.CARPET_NAME = CARPET_NAME
+
+-- ── Round-12: plaza leaderboard-wall legibility (the A7 decision) ─────────────────────────────
+--
+-- Round-11's critic: "the 0.86-stud caps didn't make wall rows transcribable from the plaza pose"
+-- (the number came from WallText's band x 0.72 em box). The round-12 decision, as arithmetic:
+--
+--   1. ROWS CLEAR 1.0 STUD OF CAP HEIGHT — and the honest part is that a row has TWO bounds, not
+--      one. A TextScaled label fills its box in BOTH directions, so
+--          cap = min( bandHeight x capRatio, columnWidth / lineEm x capRatio )
+--      Round-10/11 only ever raised the first. Measured on the round-11 wall (16 studs wide, columns
+--      0.10 rank / 0.62 name / 0.26 value), the width bounds were 0.82 studs for a 13-character name
+--      (LeaderboardLogic.WALL_NAME_CHARS) and 0.51 for a 9-character money label — the band's 0.88
+--      was never reachable, which is why two rounds of "taller rows" moved no pixels. The wall grows
+--      to 24 studs wide and the row budget to 4 rows, with rebalanced columns 0.10 / 0.53 / 0.35:
+--      band 1.4875 studs -> 1.071 cap, rank 1.282, name 1.045, value 1.030. The row's cap is the
+--      smallest of those four: 1.03 studs (a 24-stud wall at the old 16 is 0.69, value-bound).
+--   2. THE WALL BASE CARRIES A PLAQUE ("BOARDS ON THE MAP"), sized by the SAME two-bound arithmetic
+--      (18 x 1.9 studs -> 1.13-stud cap), so the surface that is definitely readable at plaza
+--      distance (the map panel's boards view — round-11 verified it in pixels) is named on the wall.
+--
+-- The cap ratio is the em-box ratio a TextScaled label fills: 0.72, the same number
+-- WallText.CAP_RATIO pins. It is duplicated rather than required because CityLogic must stay
+-- engine-free AND dependency-free (WallText is the renderer's module); tests/city_logic.spec.luau
+-- asserts the two constants are equal and that the row well fraction matches WallText.PANELS, so a
+-- future WallText change cannot silently move this wall off its floor. The per-glyph advances
+-- (0.62 em for caps of the signage sans, 0.60 for the mono figures) are conservative ends: a font
+-- that runs narrower draws LARGER glyphs, never smaller, so the floor holds.
+local PLAZA_WALL = {
+	-- The row well's share of the wall face, mirrored from WallText.PANELS.rows.h.
+	rowWellFraction = 0.7,
+	-- WallText.MAX_ROWS: the board's own row budget; the wall may show fewer, never more.
+	maxRows = 6,
+	-- TextScaled cap height / label height (WallText.CAP_RATIO).
+	capRatio = 0.72,
+	-- The round-12 row floor: 0.86 studs was not transcribable from the plaza pad.
+	minRowCapStuds = 1.0,
+	-- The board panel's width as a fraction of the wall face (PlazaSystem makePanel "Panel2").
+	panelWidthFraction = 0.92,
+	-- Row columns, as fractions of the panel width. PlazaSystem.paintWall places the labels from
+	-- these exact numbers; the widths are what the row cap is measured on.
+	rankFraction = 0.1,
+	nameFraction = 0.53,
+	valueFraction = 0.35,
+	-- Worst-case glyph counts each column must carry at 1.0 studs: a rank is at most 2 digits on a
+	-- top-25 wall, a name is truncated to LeaderboardLogic.WALL_NAME_CHARS (13) and a money label
+	-- like "$1,234.56" is 9.
+	rankChars = 2,
+	nameChars = 13,
+	valueChars = 9,
+	-- Average glyph advance, in em, of the two board faces.
+	letterEm = 0.62,
+	monoEm = 0.6,
+	-- The wall-base plaque (PlazaSystem.buildLeaderboardWall hangs it on the base, proud of the legs).
+	plaqueText = "BOARDS ON THE MAP",
+	plaqueWidthStuds = 18,
+	plaqueHeightStuds = 1.9,
+	-- Plaque face layout: brass frame inset (fraction of the plate on each edge), then the label
+	-- inside the well. The ink box is plate x (1 - 2*inset) x fill.
+	frameInset = 0.05,
+	labelFillX = 0.96,
+	labelFillY = 0.92,
+	-- Plaque caps must clear the same 1.0-stud floor the rows do.
+	minPlaqueCapStuds = 1.0,
+}
+
+CityLogic.PLAZA_WALL = PLAZA_WALL
+
+export type WallRowBudget = {
+	-- rows the wall may show (>= 1, <= the requested maximum)
+	rows: number,
+	-- how tall each row's band is on the wall face, in studs
+	bandStuds: number,
+	-- cap height the band alone allows a TextScaled row, in studs
+	capStuds: number,
+}
+
+--- The row budget a plaza leaderboard wall may show: the largest row count whose BAND still gives
+--- minRowCapStuds of cap height, given the wall's face height and the row well's share of it. This is
+--- the vertical half of the contract (WallText's own rowsFor with a 1.0-stud floor instead of 0.8);
+--- `wallRowMetrics` adds the horizontal half, which is what actually binds on a narrow wall. A wall
+--- too short for even one legible row still gets one (a blank board is not a legible one).
+function CityLogic.wallRowBudget(
+	faceStuds: number,
+	wellFraction: number?,
+	maxRows: number?,
+	minCapStuds: number?
+): WallRowBudget
+	local face = if faceStuds == faceStuds then math.max(0, faceStuds) else 0
+	local well =
+		math.clamp(if wellFraction ~= nil then wellFraction else PLAZA_WALL.rowWellFraction, 0, 1)
+	local ceiling = math.max(1, math.floor(if maxRows ~= nil then maxRows else PLAZA_WALL.maxRows))
+	local floorCap = if minCapStuds ~= nil and minCapStuds > 0
+		then minCapStuds
+		else PLAZA_WALL.minRowCapStuds
+	for rows = ceiling, 1, -1 do
+		local band = face * well / rows
+		local cap = band * PLAZA_WALL.capRatio
+		if cap + 1e-9 >= floorCap then
+			return { rows = rows, bandStuds = band, capStuds = cap }
+		end
+	end
+	local band = face * well
+	return { rows = 1, bandStuds = band, capStuds = band * PLAZA_WALL.capRatio }
+end
+
+export type WallRowMetrics = {
+	-- rows the wall shows
+	rows: number,
+	-- row band height on the face, in studs
+	bandStuds: number,
+	-- cap the band alone allows
+	bandCapStuds: number,
+	-- cap the rank / name / value columns allow (the horizontal bound)
+	rankCapStuds: number,
+	nameCapStuds: number,
+	valueCapStuds: number,
+	-- the row's real cap: the smallest of the four bounds, i.e. what a critic's glyphs measure
+	capStuds: number,
+}
+
+--- Average advance of `text` in em — the width a row of that text needs, at 1 em per glyph height.
+--- Letters (and digits/punctuation) advance by `letterEm`; spaces by a third of that. Deterministic
+--- and engine-free, so the width bound is a number the spec can pin.
+function CityLogic.lineEm(text: string, letterEm: number?): number
+	local advance = if letterEm ~= nil and letterEm > 0 then letterEm else PLAZA_WALL.letterEm
+	local letters = 0
+	local spaces = 0
+	for index = 1, #text do
+		if string.sub(text, index, index) == " " then
+			spaces += 1
+		else
+			letters += 1
+		end
+	end
+	return letters * advance + spaces * advance * 0.5
+end
+
+--- Cap height a column of `chars` glyphs can draw in a `columnStuds`-wide box: the box divided by the
+--- line's em width, scaled by the cap ratio. A zero-width column draws nothing (0), never an error.
+function CityLogic.columnCap(columnStuds: number, chars: number, advanceEm: number?): number
+	if chars <= 0 or columnStuds ~= columnStuds or columnStuds <= 0 then
+		return 0
+	end
+	local advance = if advanceEm ~= nil and advanceEm > 0 then advanceEm else PLAZA_WALL.letterEm
+	return columnStuds / (chars * advance) * PLAZA_WALL.capRatio
+end
+
+--- EVERY bound on a wall row at once: the band height AND each column's width, with the cap being
+--- the smallest. This is the number a critic's glyphs actually measure, and the reason a 16-stud
+--- wall could never carry 1.0-stud rows however tall its row well was.
+function CityLogic.wallRowMetrics(faceStuds: number, wallWidthStuds: number): WallRowMetrics
+	local budget = CityLogic.wallRowBudget(faceStuds)
+	local width = if wallWidthStuds == wallWidthStuds and wallWidthStuds > 0
+		then wallWidthStuds
+		else 0
+	local panel = width * PLAZA_WALL.panelWidthFraction
+	local rankCap = CityLogic.columnCap(
+		panel * PLAZA_WALL.rankFraction,
+		PLAZA_WALL.rankChars,
+		PLAZA_WALL.letterEm
+	)
+	local nameCap = CityLogic.columnCap(
+		panel * PLAZA_WALL.nameFraction,
+		PLAZA_WALL.nameChars,
+		PLAZA_WALL.letterEm
+	)
+	local valueCap = CityLogic.columnCap(
+		panel * PLAZA_WALL.valueFraction,
+		PLAZA_WALL.valueChars,
+		PLAZA_WALL.monoEm
+	)
+	local cap = math.min(budget.capStuds, rankCap, nameCap, valueCap)
+	return {
+		rows = budget.rows,
+		bandStuds = budget.bandStuds,
+		bandCapStuds = budget.capStuds,
+		rankCapStuds = rankCap,
+		nameCapStuds = nameCap,
+		valueCapStuds = valueCap,
+		capStuds = cap,
+	}
+end
+
+--- The ink box of the wall-base plaque, as fractions of the plate: the brass frame inset, then the
+--- label's fill of the well. Returned so the painter and the cap arithmetic cannot disagree.
+function CityLogic.plaqueInkFractions(): (number, number)
+	local inset = math.clamp(PLAZA_WALL.frameInset, 0, 0.45)
+	return (1 - inset * 2) * PLAZA_WALL.labelFillX, (1 - inset * 2) * PLAZA_WALL.labelFillY
+end
+
+--- Cap height (studs) of the wall-base plaque's TextScaled line: the same two bounds as a row — the
+--- plate's ink height and the line's width. `text` defaults to PLAZA_WALL.plaqueText, width/height to
+--- the standard plate, so a caller that has not measured one still gets the shipped number.
+function CityLogic.wallPlaqueCap(widthStuds: number?, heightStuds: number?, text: string?): number
+	local width = if widthStuds ~= nil and widthStuds == widthStuds
+		then math.max(0, widthStuds)
+		else PLAZA_WALL.plaqueWidthStuds
+	local height = if heightStuds ~= nil and heightStuds == heightStuds
+		then math.max(0, heightStuds)
+		else PLAZA_WALL.plaqueHeightStuds
+	local line = if text ~= nil and #text > 0 then text else PLAZA_WALL.plaqueText
+	local inkX, inkY = CityLogic.plaqueInkFractions()
+	local heightCap = height * inkY * PLAZA_WALL.capRatio
+	local em = CityLogic.lineEm(line)
+	if em <= 0 then
+		return heightCap
+	end
+	local widthCap = (width * inkX) / em * PLAZA_WALL.capRatio
+	return math.min(heightCap, widthCap)
+end
+
+--- The one-line boot evidence for the plaza walls: face and width, the rows the band buys, the
+--- per-column width bounds, the row cap that results, and the plaque's cap. A critic reads this
+--- instead of measuring glyphs off a plaza screenshot.
+function CityLogic.describePlazaWall(faceStuds: number, wallWidthStuds: number): string
+	local metrics = CityLogic.wallRowMetrics(faceStuds, wallWidthStuds)
+	local plaqueCap = CityLogic.wallPlaqueCap()
+	local verdict = if metrics.capStuds + 1e-9 >= PLAZA_WALL.minRowCapStuds
+		then "rows legible"
+		else "ROWS BELOW FLOOR"
+	local plaqueVerdict = if plaqueCap + 1e-9 >= PLAZA_WALL.minPlaqueCapStuds
+		then "plaque legible"
+		else "PLAQUE BELOW FLOOR"
+	return (
+		`plaza wall text: {wallWidthStuds}x{faceStuds} studs, {metrics.rows} rows of `
+		.. `{string.format("%.3f", metrics.bandStuds)} studs = band {string.format(
+			"%.2f",
+			metrics.bandCapStuds
+		)} `
+		.. `/ rank {string.format("%.2f", metrics.rankCapStuds)} / name {string.format(
+			"%.2f",
+			metrics.nameCapStuds
+		)} `
+		.. `/ value {string.format("%.2f", metrics.valueCapStuds)} -> `
+		.. `{string.format("%.2f", metrics.capStuds)} stud cap (floor `
+		.. `{string.format("%.1f", PLAZA_WALL.minRowCapStuds)}, x{PLAZA_WALL.capRatio} em box; the map panel carries the `
+		.. `full top 25) - {verdict}; base plaque "{PLAZA_WALL.plaqueText}" `
+		.. `{string.format("%.2f", plaqueCap)} stud cap - {plaqueVerdict}`
+	)
+end
 
 --- Block count per district id, derived from districtForBlock (never hand-maintained).
 function CityLogic.districtCounts(): { [string]: number }

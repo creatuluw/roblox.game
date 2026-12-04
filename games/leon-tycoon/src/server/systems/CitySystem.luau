@@ -49,10 +49,15 @@
 --   * OWNED TINTS ARE HARMONISED IN THE WORLD, NEVER ON THE MAP. The owned carpet strips were the
 --     "garish magenta" that blinded two of four blind colour pairs, so the WORLD surface now wears
 --     CityLogic.ownerWorldTint (ROUND-10: the owner colour pulled towards the value-matched §7
---     terracotta by its own hue distance, then capped at 0.55 saturation — every slot measures
---     0.427..0.500 on the composite, down from the 0.69..0.90 raw palette) while the MAP keeps the
---     untouched CityLogic.ownerMapTint — the `ownerBlockColors` payload a legend paints has to stay
---     identifiable at a glance.
+--     terracotta by its own hue distance, then hard-capped; ROUND-12 tuned it to a 0.45 pull / 0.50
+--     ceiling, so every slot measures 0.370..0.500 raw and 0.328..0.439 on the composite, down from
+--     the 0.69..0.90 raw palette) while the MAP keeps the untouched CityLogic.ownerMapTint — the
+--     `ownerBlockColors` payload a legend paints has to stay identifiable at a glance.
+--   * ROUND-12 (round-11 critic gap 4): the FLOATING OUTLINE PLATES are world surfaces too, so an
+--     owned plate now wears the same world tint. Round-11 measured `BlockOutline_B23` at 0.76
+--     saturation ("one hot block visible from altitude") because paintOutline painted the raw
+--     owner colour; the plate is the owned twin of the district tint and must sit in the palette's
+--     own saturation range. The minimap cell keeps the saturated owner colour on purpose (`ownerBlockColors`).
 --   * ROAD PAINT IS NEVER A TINT SURFACE. Every paint write in this file is gated on
 --     CityLogic.tintSurface (tag-scoped: `owner-carpet` and `kerb` only, `road-paint` never), and
 --     every part tagged RoadMarking is re-applied to its §7 colour (`enforceRoadPaint`): crosswalk
@@ -445,6 +450,14 @@ end
 --- Paint one block outline: the owner's colour while the block has owned slabs, its district tint
 --- (park green inside the park) while it has none. `owner` also lands as an `owner` attribute, so
 --- the ownership of a block is readable in Studio without the sync payload.
+---
+--- ROUND-12 (round-11 critic gap 4): an owned plate is a WORLD surface, so it wears
+--- CityLogic.ownerWorldTint — the same harmony blend as the carpets (0.45 pull, 0.50 ceiling).
+--- Round-11 measured the raw palette on these plates at 0.76 saturation, "one hot block visible from
+--- altitude"; the district tints the un-owned plates wear measure 0.46..0.74, so an owned plate now
+--- sits inside that family instead of shouting over the city (it also keeps the OWNED_TRANSPARENCY
+--- 0.55 bump, which is the aerial read that ownership is not a district). The 2D map cell keeps the
+--- raw owner colour on purpose (`ownerBlockColors` below, via ownerMapTint).
 local function paintOutline(part: BasePart, owner: number?): ()
 	local block = outlineBlock(part)
 	if block == nil then
@@ -456,7 +469,7 @@ local function paintOutline(part: BasePart, owner: number?): ()
 	end
 	local tint: CityLogic.Rgb
 	if owner ~= nil then
-		tint = CityLogic.ownerColor(owner)
+		tint = CityLogic.ownerWorldTint(CityLogic.ownerColor(owner))
 	else
 		tint = CityLogic.blockOutlineColor(row, col)
 	end
@@ -575,10 +588,10 @@ end
 ---
 --- Round-06: it now recedes one step FURTHER, into the asphalt (CityLogic.unownedCarpetTint): a
 --- muted Uptown plum strip still read as a violet band across the avenue. And the OWNED tint is
---- CityLogic.ownerWorldTint — ROUND-10's harmony blend: the owner colour pulled towards the
---- value-matched §7 terracotta by its own hue distance, then capped at 0.55 saturation (the round-09
---- critic: "magenta is neon-saturated against the muted palette and dominates street frames"). All
---- eight slots are pinned in tests/city_logic.spec.luau.
+--- CityLogic.ownerWorldTint — the harmony blend: the owner colour pulled towards the
+--- value-matched §7 terracotta by its own hue distance, then capped (round-12: 0.45 pull / 0.50
+--- ceiling, i.e. 0.370..0.500 saturation, the round-11 critic: owned surfaces still read harsh in
+--- some frames). All eight slots are pinned in tests/city_logic.spec.luau.
 --- The MAP keeps the untouched owner colour (ownerBlockColors below), on purpose.
 local function paintCarpet(part: BasePart, owner: number?): ()
 	-- Tag-scoped (round-06): ownership paint is for ownership carpets. Road paint is never a carpet,
@@ -887,8 +900,8 @@ end
 ---
 --- ROUND-06: this is the MAP half of the ownership tint, so it goes through CityLogic.ownerMapTint
 --- and keeps the palette's FULL saturation — the harmony blend (ownerWorldTint) belongs to the world
---- surfaces only, because a legend swatch has to stay identifiable at a glance while a 2.5-stud road
---- strip does not.
+--- surfaces only (carpet strips AND, since round-12, the floating outline plates), because a legend
+--- swatch has to stay identifiable at a glance while a 2.5-stud road strip does not.
 local function ownerBlockColors(byBlock: { [string]: number }): { [string]: CityLogic.Rgb }
 	local colors: { [string]: CityLogic.Rgb } = {}
 	for block, owner in byBlock do

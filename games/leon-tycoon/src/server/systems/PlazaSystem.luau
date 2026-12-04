@@ -9,7 +9,7 @@
 --                       a brass (#D9A441) rim band, replacing the flat 1-stud WorldGen pad as the
 --                       thing players stand on. The apron/pad split keeps every step at <= 1.5 studs
 --                       so R15 characters AND the CityLife pedestrians can walk up without jumping.
---   * leaderboard walls two 16x6 brick walls with brass trim on 2-stud legs, angled in a V on the
+--   * leaderboard walls two 16x8.5 brick walls with brass trim on 2.2-stud legs, angled in a V on the
 --                       park grass north of the pad, both faces turned at the spawn. Each carries a
 --                       3-panel SurfaceGui (header / list / footer) that the board reader fills from
 --                       LeaderboardSystem's snapshot (LTY-20): BUSINESS COUNT on the west wall,
@@ -57,8 +57,17 @@ local LeaderboardLogic = require(Game:WaitForChild("LeaderboardLogic"))
 local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
 -- ROUND-10 #5 (round-09 wart 6): the wall rows' legibility is ARITHMETIC, not a taste call.
 -- src/shared/WallText.luau owns the panel bands and the rows-for-this-height rule; this file applies
--- them, and prints the derivation once at boot (`[plaza] wall text: 8.5 studs face, 5 rows of 1.224
--- studs = 0.88 stud cap ...`). tests/wall_text.spec.luau asserts the 0.8-stud floor.
+-- them, and prints the derivation once at boot.
+--
+-- ROUND-12 (round-11 critic gap 5, "wall row text still illegible at plaza distance"): the DECISION
+-- is taken in src/shared/CityLogic.luau (PLAZA_WALL / wallRowBudget / wallRowMetrics / wallPlaqueCap)
+-- and applied here. A row's cap is the SMALLEST of four bounds — band height and the rank/name/value
+-- column widths — and on the old 16-stud wall the columns capped it at 0.82 (13-char name) / 0.51
+-- (money label) however tall the band was, which is why raising the band alone never moved a pixel.
+-- So the wall is now 24 studs wide with rebalanced columns (0.10 / 0.53 / 0.35) and 4 rows: band
+-- 1.07, rank 1.28, name 1.05, value 1.03 -> a 1.03-stud row cap. AND the wall base carries a
+-- brass-framed "BOARDS ON THE MAP" plaque (18 x 1.9 studs -> 1.13-stud cap) that names the surface
+-- which IS readable at plaza distance: the map panel's boards view (round-11 verified it in pixels).
 local WallText = require(Game:WaitForChild("WallText"))
 
 -- ---------------------------------------------------------------------------------------------
@@ -123,7 +132,14 @@ local WALL_SPOT = 25 -- (±25, ∓25): the V of leaderboard walls on the north p
 -- row from the street; at 6 studs the six-row list got 0.58 studs per row (a ~0.35-stud cap), which
 -- is texture, not text. 8.5 studs gives 0.82 per row (~0.49-stud cap) and the extra height costs two
 -- trim parts, not a bigger footprint, so the wall still stands clear of the park furniture.
-local WALL_WIDTH = 16
+-- ROUND-12 (round-11 critic gap 5): 24 studs, not 16. A TextScaled row is capped by BOTH its band
+-- height and its column widths. On the round-11 wall (16 studs, columns 0.62 name / 0.26 value) the
+-- width bounds were 0.82 studs for a 13-character name and 0.51 for a 9-character money label, so
+-- NO amount of row height could reach the 1.0-stud floor — which is why the cap never seemed to
+-- move. 24 studs (panel 22.08) with rebalanced columns (0.10 / 0.53 / 0.35) puts every bound above
+-- the floor: band 1.071, rank 1.28, name 1.045, value 1.030 -> row cap 1.03. CityLogic.wallRowMetrics
+-- is the authority and the boot line prints all four.
+local WALL_WIDTH = 24
 local WALL_HEIGHT = 8.5
 local WALL_DEPTH = 0.8
 local WALL_LIFT = 2.2 -- legs this tall; the body floats as a billboard
@@ -166,6 +182,10 @@ local GLOBE_LIGHT_RANGE = 26
 local BOARD_PIXELS_PER_STUD = 72
 local BOARD_INK = SLATE
 local BOARD_WELL_ALPHA = 0.08 -- empty wells read as panels, not as holes
+-- ROUND-12: the wall-base plaque's depth (proud of the legs' front plane by half of it, never
+-- enough to catch a walking character) and its ink/backing, both §7 role colours.
+local PLAQUE_DEPTH = 0.3
+local PLAQUE_WELL_ALPHA = 0.02
 
 local PlazaSystem = {}
 
@@ -344,6 +364,57 @@ local function makeBoardSurface(part: BasePart): SurfaceGui
 	return surface
 end
 
+-- ROUND-12 (round-11 critic gap 5): the wall-base plaque's readable face. Same mechanics as a board
+-- surface — 72 px/stud, Front face, LightInfluence 0 — but its text is STATIC (the plaque names where
+-- the readable boards live; it never changes with a snapshot), so it is built once with the wall and
+-- the board reader never touches it. The label fills a slate well inset inside a brass frame (the
+-- part itself is brass), which keeps a cream line of caps high-contrast at 30+ studs.
+local function buildPlaqueSurface(
+	part: BasePart,
+	text: string,
+	plateWidthStuds: number,
+	plateHeightStuds: number
+): ()
+	local surface = makeBoardSurface(part)
+	surface.Name = "PlaqueSurface"
+	-- The ink box comes from CityLogic (frameInset / labelFill), the same fractions the plaque's cap
+	-- is computed from, so the logged 1.13-stud cap is the box the glyphs are actually drawn in.
+	local spec = CityLogic.PLAZA_WALL
+	local inset = spec.frameInset
+
+	local well = Instance.new("Frame")
+	well.Name = "Well"
+	well.Position = UDim2.fromScale(inset, inset)
+	well.Size = UDim2.fromScale(1 - inset * 2, 1 - inset * 2)
+	well.BackgroundColor3 = BOARD_INK
+	well.BackgroundTransparency = PLAQUE_WELL_ALPHA
+	well.BorderSizePixel = 0
+	well.ZIndex = 1
+	well.Parent = surface
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Name"
+	label.AnchorPoint = Vector2.new(0.5, 0.5)
+	label.Position = UDim2.fromScale(0.5, 0.5)
+	label.Size = UDim2.fromScale(spec.labelFillX, spec.labelFillY)
+	label.BackgroundTransparency = 1
+	label.BorderSizePixel = 0
+	label.FontFace = BOARD_HEADER_FONT
+	-- Caps: the plaque is a sign, and its cap height is CityLogic.wallPlaqueCap(plateHeightStuds).
+	label.Text = string.upper(text)
+	label.TextColor3 = CREAM
+	label.TextScaled = true
+	label.TextWrapped = false
+	label.TextTruncate = Enum.TextTruncate.None
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.ZIndex = 2
+	label.Parent = well
+
+	part:SetAttribute("plaqueText", text)
+	part:SetAttribute("capStuds", CityLogic.wallPlaqueCap(plateWidthStuds, plateHeightStuds, text))
+end
+
 local function makePanel(parent: Instance, name: string, position: UDim2, size: UDim2): Frame
 	local frame = Instance.new("Frame")
 	frame.Name = name
@@ -510,6 +581,36 @@ local function buildLeaderboardWall(
 			parent = model,
 		})
 	end
+
+	-- ROUND-12 (round-11 critic gap 5): the wall-base plaque. The decision is CityLogic's
+	-- PLAZA_WALL — the text, the plate size and the cap floor all live there — and this is only the
+	-- geometry: a brass-framed slate plate standing on the grass between the legs, facing the same way
+	-- as the board, with the text rasterised at the board's own 72 px/stud so its glyphs never
+	-- resample. It points at the surface that IS readable from the plaza (the map's boards view).
+	local plaqueWidth = CityLogic.PLAZA_WALL.plaqueWidthStuds
+	local plaqueHeight = CityLogic.PLAZA_WALL.plaqueHeightStuds
+	local plaque = makePart({
+		name = "Plaque",
+		size = Vector3.new(plaqueWidth, plaqueHeight, PLAQUE_DEPTH),
+		-- Standing on the ground at the wall's base, PROUD of the legs' front plane (-0.4) by the
+		-- plaque depth, so the plate reads as a nameplate and never intersects a leg.
+		cf = base * CFrame.new(0, plaqueHeight / 2, -(WALL_DEPTH / 2 + PLAQUE_DEPTH)),
+		color = BRASS,
+		material = Enum.Material.Metal,
+		parent = model,
+	})
+	buildPlaqueSurface(plaque, CityLogic.PLAZA_WALL.plaqueText, plaqueWidth, plaqueHeight)
+
+	-- The wall's legibility numbers as attributes, so the playtest probe reads the same arithmetic
+	-- the painter drew instead of measuring glyphs off a capture.
+	local budget = CityLogic.wallRowBudget(WALL_HEIGHT)
+	model:SetAttribute("wallRows", budget.rows)
+	model:SetAttribute("wallRowCapStuds", budget.capStuds)
+	model:SetAttribute(
+		"plaqueCapStuds",
+		CityLogic.wallPlaqueCap(plaqueWidth, plaqueHeight, CityLogic.PLAZA_WALL.plaqueText)
+	)
+	model:SetAttribute("rowCapStuds", CityLogic.wallRowMetrics(WALL_HEIGHT, WALL_WIDTH).capStuds)
 
 	local surface = makeBoardSurface(body)
 	-- ROUND-10 #5: the three bands come from WallText (header / rows / footer), so the row budget and
@@ -1170,11 +1271,16 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		return
 	end
 	local content = boardContent(list)
-	-- ROUND-10 #5: the wall's row budget is DERIVED from its own height, not copied from the board's.
-	-- 8.5 studs buys 5 rows at 0.88 studs of cap height (floor 0.80); the 6th row lives in the map
-	-- panel, which is the readable surface this file's header already declares. A board with fewer
-	-- entries keeps empty bands instead of stretching two rows into giant text.
-	local rowCount = WallText.rowsFor(WALL_HEIGHT, LeaderboardLogic.WALL_ROWS)
+	-- ROUND-10 #5 / ROUND-12: the wall's row budget is DERIVED from its own face height and the
+	-- 1.0-stud cap floor (CityLogic.PLAZA_WALL / wallRowBudget), not copied from the board's row
+	-- count. 8.5 studs buys 4 rows of 1.4875 studs = a 1.071-stud band; rows 5-6 live in the map
+	-- panel, which is the surface the base plaque points at. A board with fewer entries keeps empty
+	-- bands instead of stretching two rows into giant text.
+	local rowCount = CityLogic.wallRowBudget(WALL_HEIGHT).rows
+	-- The COLUMN fractions come from CityLogic too: they are the horizontal half of the row-cap
+	-- contract (a 13-char name in a 0.53-wide column is what caps the glyphs at ~1.03 studs), so the
+	-- painter must not invent its own widths or the logged cap would be a fiction.
+	local columns = CityLogic.PLAZA_WALL
 	for index, row in view.rows do
 		if index > rowCount then
 			break
@@ -1194,7 +1300,7 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			band,
 			"Rank",
 			row.rankText,
-			UDim2.fromScale(0.1, 1),
+			UDim2.fromScale(columns.rankFraction, 1),
 			UDim2.fromScale(0, 0),
 			if row.isLocal then SLATE else BRASS,
 			BOARD_NUMBER_FONT_MEDIUM
@@ -1203,8 +1309,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			band,
 			"Name",
 			row.name,
-			UDim2.fromScale(0.62, 1),
-			UDim2.fromScale(0.11, 0),
+			UDim2.fromScale(columns.nameFraction, 1),
+			UDim2.fromScale(columns.rankFraction + 0.01, 0),
 			ink,
 			BOARD_ROW_FONT
 		)
@@ -1212,8 +1318,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			band,
 			"Value",
 			row.value,
-			UDim2.fromScale(0.26, 1),
-			UDim2.fromScale(0.74, 0),
+			UDim2.fromScale(columns.valueFraction, 1),
+			UDim2.fromScale(1 - columns.valueFraction, 0),
 			ink,
 			BOARD_NUMBER_FONT
 		)
@@ -1588,10 +1694,12 @@ function PlazaSystem.init(): ()
 		`[PlazaSystem] leaderboard walls wired ({#wallTargets} walls, `
 			.. `{if boards ~= nil then "LeaderboardSystem live boards" else "sample boards"})`
 	)
-	-- ROUND-10 #5 (round-09 wart 6): the wall's text scale, printed once with its derivation. Round-09's
-	-- finding was that the walls are illegible at plaza distance; the number that answers it is a cap
-	-- height in STUDS, so the log carries the arithmetic instead of asking a critic to trust a screenshot.
-	print(`[plaza] {WallText.describe(WALL_HEIGHT, LeaderboardLogic.WALL_ROWS)}`)
+	-- ROUND-10 #5 / ROUND-12 (round-09 wart 6, round-11 gap 5): the wall's text scale, printed once
+	-- with its derivation. The finding was that the walls are illegible at plaza distance; the number
+	-- that answers it is a cap height in STUDS, so the log carries the arithmetic instead of asking a
+	-- critic to trust a screenshot. Round-12 raises the floor 0.80 -> 1.0 studs (4 rows of 1.071-cap)
+	-- and adds the base plaque that names the map boards, whose cap is logged on the same line.
+	print(`[plaza] {CityLogic.describePlazaWall(WALL_HEIGHT, WALL_WIDTH)}`)
 end
 
 return PlazaSystem

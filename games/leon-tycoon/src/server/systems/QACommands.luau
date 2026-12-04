@@ -44,9 +44,13 @@
 --   Asset.scan {}                       scan the DataModel for the asset-error id's consumer
 --   Map.counts {}                       live registry tallies vs the counts the map header was
 --                                       rendered from, plus the header line those counts produce
---   Map.open {blockId?}                 open + select the city map through the client's Map.select
+--   Map.open {blockId?}                 open + select the city map through the client's own paint
+--                                       (round-12: {} RESETS to the grid view, boards closed)
 --   Manage.open {slabId?}               open the manage panel through the ManageOpen remote a
---                                       building ProximityPrompt uses
+--                                       building ProximityPrompt uses (round-12: refuses with the
+--                                       next command when there is no business; never falls through)
+--   Ftue.complete {starter?}            complete the §9 FTUE session: wait the pacing floors, place
+--                                       the starter, fire the three levers, ack the ledger (round-12)
 --   Offline.rejoin {hours}              full rejoin: catch-up replay + every digest line, printed
 --   Campaign.drive {slabId?}            start a campaign, print the market's demand multiplier
 --   Upgrade.drive {slabId?,tier?}       buy the supplier ladder, then prove the tier-3 cap refuses
@@ -58,8 +62,9 @@
 --   Perf.trim {}                        the client reduction pass (duplicate name tags, buried sign
 --                                       faces, surplus GUIs, blank plates) + instances saved
 --
--- CLIENT RELAY (round-04): Input.fire, Map.select, Asset.scan, Auction.start and Auction.bid run on
--- the CLIENT (this file creates the Studio-only RemoteEvent `QAClientCommand`; init.client.luau
+-- CLIENT RELAY (round-04): Input.fire, Map.open, Map.select, Panel.state, Ftue.complete, Asset.scan,
+-- Auction.start and Auction.bid run on the CLIENT (this file creates the Studio-only RemoteEvent
+-- `QAClientCommand`; init.client.luau
 -- listens). Two hard reasons: InputMap/CityMap live client-side, and a server may not call
 -- `FireServer` on its own remotes - the auction flow must be a real client request or it is not the
 -- real flow. The command returns immediately; the CLIENT prints `[QA] ...` with what it saw, and the
@@ -102,6 +107,9 @@ local BusinessLogic = require(Game:WaitForChild("BusinessLogic"))
 local Catalog = require(Game:WaitForChild("Catalog"))
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local ClockLogic = require(Game:WaitForChild("ClockLogic"))
+-- ROUND-12 #5: `Ftue.complete` reports the profile's `flags.tutorialDone` before the dance, so the
+-- caller can tell "first session" from "already finished" without a second probe. Pure module.
+local FtueModel = require(Game:WaitForChild("FtueModel"))
 -- ROUND-06: the market state a campaign is priced and multiplied by (MarketLogic), and the digest shape
 -- a rejoin prints (SettlementLogic). Both are engine-free shared modules, so this file only borrows
 -- their TYPES and their pure rules - the mutations still go through BusinessSystem / SettlementSystem.
@@ -1655,32 +1663,45 @@ local function mapCounts(player: Player, _parsed: ParsedArgs): Response
 	})
 end
 
---- Map.open {blockId?}: put the city map on screen (and a block in its detail card) with no mouse. It
---- drives the client's own Map.select path, which opens the screen when it is closed - so this is
---- idempotent and cannot toggle the map shut by accident.
+--- Map.open {blockId?}: put the city map on screen with no mouse. ROUND-12 #5: with NO blockId it now
+--- RESETS the screen to the grid view (boards view closed, selection cleared) instead of re-opening the
+--- sticky state a previous drive left; with a blockId it selects that block (the round-06 behaviour).
+--- Either way the client's own paint runs it, so this cannot toggle the map shut by accident.
 local function mapOpen(player: Player, parsed: ParsedArgs): Response
-	local data = requireData(player)
-	if data == nil then
+	if requireData(player) == nil then
 		return fail("profile not loaded")
 	end
 	local explicit = parsed.blockId
-	local blockId = if type(explicit) == "string" then explicit :: string else defaultMapBlock(data)
-	if CityLogic.parseBlockId(blockId) == nil then
-		return fail(`"{blockId}" is not a block on the city map`)
+	local blockId: string? = nil
+	if type(explicit) == "string" then
+		if CityLogic.parseBlockId(explicit :: string) == nil then
+			return fail(`"{explicit :: string}" is not a block on the city map`)
+		end
+		blockId = explicit :: string
 	end
-	if not dispatchToClient(player, "Map.select", { blockId = blockId }) then
+	local args: Args = if blockId ~= nil then { blockId = blockId } else {}
+	if not dispatchToClient(player, "Map.open", args) then
 		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
 	end
+	local target = if blockId ~= nil
+		then `block {blockId}`
+		else "the GRID view (no selection, boards closed)"
 	print(
-		`[QA] Map.open {blockId} - the client opens the map and paints that block `
-			.. `(its own Map.select path; the client prints the header and the card)`
+		`[QA] Map.open - the client opens the map onto {target} (its own paint; the client prints the `
+			.. `stack and the capture-ready line)`
 	)
-	return ok({ blockId = blockId, dispatched = true })
+	return ok({ blockId = blockId, reset = blockId == nil, dispatched = true })
 end
 
 --- Manage.open {slabId?}: the manage panel on screen. A server cannot fire its own remotes and cannot
 --- press P, so this fires the remote a building's ProximityPrompt fires (`ManageOpen`), with the slab id
 --- the SERVER resolves - the same path a player walking up to their shop takes.
+--- ROUND-12 #5 (round-11 wart): "`Manage.open {}` without a slabId opened the map panel". Two causes,
+--- both closed here: (a) a refusal used to be a bare fail() while whatever was already on screen stayed
+--- there, so the map looked like the command's doing - the refusal now prints what is NOT open and names
+--- the next command; (b) `ManageOpen` is fired through the client, and the client now closes the
+--- full-screen screens that render ABOVE the manage card (map scrim ZIndex 22 vs manage 20/21) instead
+--- of leaving the panel hidden behind them.
 local function manageOpen(player: Player, parsed: ParsedArgs): Response
 	local data = requireData(player)
 	if data == nil then
@@ -1690,8 +1711,15 @@ local function manageOpen(player: Player, parsed: ParsedArgs): Response
 	local target, reason =
 		resolveBusiness(data, if type(explicit) == "string" then explicit :: string else nil)
 	if target == nil then
-		print(`[QA] Manage.open refused - {reason}`)
-		return fail(reason or "no business to manage")
+		local why = reason or "no business to manage"
+		print(
+			`[QA] Manage.open REFUSED - {why}. Nothing was opened by this command (no map, no panel); `
+				.. `run Business.place with archetypeId "Bakery" first (or Slab.grant then Business.place)`
+		)
+		-- The client prints the live panel stack, so a screen that was ALREADY open cannot be mistaken
+		-- for this command's doing (that is exactly how the round-11 shot was misread).
+		dispatchToClient(player, "Panel.state", {})
+		return fail(why)
 	end
 	local record = findBusiness(data, target)
 	if record == nil then
@@ -1700,9 +1728,34 @@ local function manageOpen(player: Player, parsed: ParsedArgs): Response
 	Net.remote("ManageOpen"):FireClient(player, target, record.archetype)
 	print(
 		`[QA] Manage.open {target} ({record.archetype}) - ManageOpen fired (the ProximityPrompt's own `
-			.. `open path); the panel is on screen now and the client prints its capture line`
+			.. `open path); the client closes any full-screen screen above it and prints the capture line`
 	)
 	return ok({ slabId = target, archetype = record.archetype, dispatched = true })
+end
+
+--- Ftue.complete {starter?}: the §9 FTUE session, completed deterministically. Every step is a CLIENT
+--- remote (FtueRequest place, StaffRequest hire, BusinessConfigRequest price/stock, FtueRequest step
+--- done), and a server may not FireServer on its own remotes - so this resolves the starter id (the
+--- canonical one, whatever casing the caller used) and relays; the client waits for the §9 pacing
+--- floors and prints every fire + the resulting step.
+local function ftueComplete(player: Player, parsed: ParsedArgs): Response
+	local data = requireData(player)
+	if data == nil then
+		return fail("profile not loaded")
+	end
+	local requested = parsed.starter
+	local starter = if type(requested) == "string" then requested :: string else "Bakery"
+	if not dispatchToClient(player, "Ftue.complete", { starter = starter }) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
+	local done = FtueModel.tutorialDone(data.flags)
+	print(
+		`[QA] Ftue.complete {starter} - dispatched to {player.Name}'s client. It fires the five real `
+			.. `remotes in §9 order (place -> hire 2 -> price 1.0 -> auto stock -> ledger ack), waiting `
+			.. `out the pacing floors; flags.tutorialDone is {tostring(done)} before it runs. `
+			.. `Accepted starter ids (any casing): {table.concat(QACommandSet.STARTER_IDS, ", ")}`
+	)
+	return ok({ starter = starter, tutorialDoneBefore = done, dispatched = true })
 end
 
 --- Cosmetics.open {}: the §10 cosmetics screen on screen. A server cannot press the settings panel's
@@ -2004,6 +2057,8 @@ local handlers: { [string]: Handler } = {
 	["Map.counts"] = mapCounts,
 	["Map.open"] = mapOpen,
 	["Manage.open"] = manageOpen,
+	-- Round-12 #5: the §9 FTUE session, one call (the five hand-fired client remotes).
+	["Ftue.complete"] = ftueComplete,
 	["Offline.rejoin"] = offlineRejoin,
 	["Campaign.drive"] = campaignDrive,
 	["Upgrade.drive"] = upgradeDrive,
@@ -2105,8 +2160,8 @@ local function init()
 			.. `{#QACommandSet.names()} commands; invoke "help")`
 	)
 	print(
-		`[QA] client relay ready (QAClientCommand: Input.fire, Map.select, Asset.scan, `
-			.. `Auction.start, Auction.bid run through the client's REAL remotes)`
+		`[QA] client relay ready (QAClientCommand: Input.fire, Map.open, Map.select, Panel.state, `
+			.. `Ftue.complete, Asset.scan, Auction.start, Auction.bid run through the client's REAL remotes)`
 	)
 	-- LTY-22: the exploit audit is a call AND a command (round-04), and either prints the same report.
 	print("[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report")

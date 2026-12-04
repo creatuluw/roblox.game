@@ -1,0 +1,58 @@
+{
+  "round": 11,
+  "studio": { "placeId": 130801253090344, "studioId": "c863953b-2d36-42d9-af43-673021ad0825", "mode": "Play", "playtest": "pre-running fresh boot, verified by this session via console" },
+  "canary": "[sync] round-10 #5 (code state label round-10-2026-12-03 - NOT bumped to round-11, wart)",
+  "boot": {
+    "citizens": "33 citizens, 54 cars, 3 buses -> grows to 120 cars in Life.Cars during play",
+    "citizenParts": "226/2800 (R6 rigs, <= 7 each; sidewalks 32, citizens 226, cars 324, buses 27)",
+    "poseBeats": "5/5 PASS (avenue-a 14.8p/5.4c, business-row 10.8p/7.8c, bakery-corner 8.7p/4.4c, old-town 17.8p/12.0c, night-street 14.8p/5.4c) with occlusion-true density lines",
+    "lamps": "44 posts / 88 parts, 16 in canonical street pose, ON at night",
+    "handlerCoverage": "38/38 commands (0 missing, 0 orphaned)",
+    "auctionWiring": "ok x4 after 0.00s (bounded watch)",
+    "cosmeticsSelfTest": "PASS",
+    "rail": "consist 2 cars / 10 parts, 44-stud track, 30Hz"
+  },
+  "hygiene": {
+    "window": "keeper: ShowWindow 9 + SetForegroundWindow; then MoveWindow to 1706x1119 outer (attempted 1690x1080 client; landed 1399x864 client - docked panels)",
+    "viewport": "1399x864 live-as-canonical (Camera.session re-anchored; Camera.spec stamps match, drift line honest)",
+    "scrimBaseline": "all four scrims Visible=false before world shots; back-fire used between phases",
+    "ftue": "starter card WAS armed on the fresh profile - completed through the real remotes (FtueRequest place Bakery [capitalized id!] -> walk lever 119 studs -> StaffRequest B23:S77 hire 2 -> step done); tutorialDone persisted; one contaminated frame kept as evidence",
+    "contaminationsDiscarded": 7,
+    "md5": "18 shipped shots, 0 duplicate hashes"
+  },
+  "drives": {
+    "Map.counts": { "header": "48 blocks . 43 for sale . 1 yours . 1 business", "parity": "match=true drift=[]" },
+    "State.dump": "permits 1, cash trajectory 500 -> 700 (signing bonus) -> 788.49 (offline +88.49) -> 20000/14000/30000 (QA grants)",
+    "QA.hardening": "limiter 4/120 in 60s window; guards (PermitClaim/BusinessPlace/BusinessConfig/UpgradeBuy/CityBuySlab) failures=0 suppressed=0",
+    "Offline.simulate": "3h -> seed 21637579, 1 settlement, net +88.49, charm -4.2%",
+    "Campaign.drive": "stars 2, cost 200, multiplier 1.25, 86400s",
+    "Upgrade.drive": "tier1 1000 (x0.90) -> tier2 5000 (x0.80) -> tier3 20000 (x0.70) -> refused (cap) capRefused=true",
+    "Settlement.run": "alreadySettled=true (day 2), 0 warnings",
+    "Auction": "start A1 list 3000/min 3000 -> bid 3100 (escrow held, cash 14000->10900) -> settle resolved lease 3100 landlord=me",
+    "chainRefusal": "permits=1 + owned slab B23:S71 -> 'placement refused: chain' (ADR-006 live)",
+    "Perf.bound": "ceil5000(20177x4.24=85550) bound=90000; world instances 84495 -> surplus -5505 (inside)",
+    "OnClientEventWatch": "60s window: 0 suspect lines (no OnClientEvent/FireClient/script errors)",
+    "fps": "39-60 across session, perf guard level=0 (never degraded)"
+  },
+  "motion": {
+    "method": "position sampling (parts are ANCHORED, server CFrame-driven - AssemblyLinearVelocity is always 0)",
+    "peds": "6/6 moved 7.5-9.3 studs over 4.5s (~1.7-2.1 studs/s walking)",
+    "cars": "6/6 moved 33.7-45.9 studs over 4.5s (~7.5-10.2 studs/s driving)",
+    "gait": "RightArm/LeftArm/LeftLeg relative-to-torso pitch samples on a walking ped: -13/12/-13, -17/16/-17, 0/0/0, 8/-9/8, -35/34/-35 (full +/-35deg swing, arms counter-phase legs); idle ped sampled -0 across 4 samples (swing correctly applied to walkers only)"
+  },
+  "fleet": {
+    "census": "compact 17, pickup 17, sedan 17, sports 17, unionjack 18, van 17, wagon 17 (=120 models)",
+    "partsHistogram": "11p x17 (van), 12p x34 (compact+sports), 14p x69 (sedan/pickup/wagon/unionjack)",
+    "adjacencyWart": "closest same-type pair: Car_396+Car_410 (sports) d=3 studs; two unionjacks nose-to-tail visible in shots/05"
+  },
+  "knownWarts": [
+    "sync canary still labels round-10 (not bumped for round-11)",
+    "DataStore flush 403 spam every ~2s (Studio API access disabled; city kept dirty gracefully)",
+    "perf streaming verdict=unknown (StreamingTargetRadius/MinRadius property read failed)",
+    "panel stack not LIFO: back with map+cosmetics open left CosmeticsScrim true; needed 4 backs to clear everything",
+    "Map.open re-uses the sticky boards view; Manage.open {} without slabId opens the map panel",
+    "BlockOutline_B23 paints the RAW map pink (sat 0.76) - visible as one hot block from altitude",
+    "FTUE card ids are capitalized ('Bakery'); lowercase refused (caught by validation, but the QA surface has no Ftue.complete - the five-remote dance is still manual)",
+    "boot mem 2480MB over the 600MB target line; idle fps 39-41 under the 55 desktop target (guard never degraded)"
+  ]
+}

@@ -242,7 +242,7 @@ local hud = Hud.build({
 -- speaks through the Hud card this file just built. A returning player's sync says "done" and it
 -- stays asleep, so nothing here changes the M2 return flow.
 local FtueController = require(script:WaitForChild("ftue"):WaitForChild("FtueController"))
-FtueController.start({ parent = screenGui, hud = hud })
+local ftue = FtueController.start({ parent = screenGui, hud = hud })
 
 -- Adapter: only the catalog surface the panel needs (its Deps type is deliberately narrow).
 local catalogAdapter: ManagePanel.CatalogModule = {
@@ -324,7 +324,9 @@ local settingsPanel = SettingsPanel.build({
 })
 
 -- §8 input map: keyboard + gamepad panel actions, one Back route, and the touch-target audit.
--- `back` is routed inside InputMap, so the panels are listed in close order (topmost first).
+-- ROUND-12 #5: `panels` is the panel UNIVERSE now, not a close order — InputMap keeps a LIFO stack
+-- (src/shared/PanelStack.luau) and `back` closes whichever panel the player opened MOST RECENTLY, so a
+-- cosmetics screen opened on top of the map is the first thing Back closes.
 
 --- ROUND-09: the ONE accessor every cosmetics caller goes through. SettingsPanel builds the screen
 --- and claims it in the module registry (`CosmeticsPanel.claim`), so the registry IS the instance the
@@ -562,6 +564,181 @@ local function auctionRemote(name: string): RemoteEvent?
 	return remote :: RemoteEvent
 end
 
+-- ── round-12 #5: `Ftue.complete` - the §9 dance in ONE command ─────────────────────────────────────
+-- ROUND-11 CRITIC: "`Ftue.complete {}` QA command (the five-remote dance is still manual and the
+-- lowercase-id trap cost two refused drives)". The order below is the order the CARDS fire
+-- (ftue/FtueController.luau: starter card -> the three lever rows -> the ledger's "Got it"), and every
+-- wait reads the server's OWN FtueSync step: the §9 pacing floors (place 20 s, ledger 70 s) are waited
+-- out, never bypassed. Five remote fires: FtueRequest(place), StaffRequest(hire), BusinessConfigRequest
+-- (priceMult), BusinessConfigRequest(stockAuto), FtueRequest(step done).
+local FTUE_POLL_SECONDS = 0.25
+local FTUE_PLACE_BUDGET = 30
+local FTUE_LEVER_BUDGET = 20
+local FTUE_LEDGER_BUDGET = 120
+local FTUE_ACK_ATTEMPTS = 10
+local FTUE_ACK_SECONDS = 2
+
+--- Wait until the FTUE's own step satisfies `accept`, or the budget runs out. The wait is announced
+--- once per phase (a QA log should say WHY a command is quiet for 20 s).
+local function waitFtueStep(
+	label: string,
+	accept: (step: string) -> boolean,
+	budget: number
+): boolean
+	local startedAt = os.clock()
+	local announced = false
+	while os.clock() - startedAt <= budget do
+		local current = ftue.state()
+		if current ~= nil and accept(current.step) then
+			return true
+		end
+		if not announced then
+			announced = true
+			print(
+				`[QA] Ftue.complete waiting for {label} (up to {string.format("%.0f", budget)}s - the §9 `
+					.. `pacing floor is the server's, not skipped)`
+			)
+		end
+		task.wait(FTUE_POLL_SECONDS)
+	end
+	return false
+end
+
+local function leversAllDone(): boolean
+	local current = ftue.state()
+	if current == nil then
+		return false
+	end
+	local levers = current.levers
+	return levers.price and levers.staff and levers.stock
+end
+
+local function fireLevers(slabId: string, staffTarget: number): ()
+	-- The two remotes the Manage panel's own controls fire (resolved once at boot above), so the QA
+	-- dance cannot drift onto a different remote than a player's tap.
+	staffRequest:FireServer(slabId, "hire", staffTarget)
+	configRequest:FireServer(slabId, "priceMult", 1)
+	configRequest:FireServer(slabId, "stockAuto", true)
+	print(
+		`[QA] Ftue.complete levers -> StaffRequest(hire {staffTarget}), BusinessConfigRequest(priceMult `
+			.. `1), BusinessConfigRequest(stockAuto true) on {slabId}`
+	)
+end
+
+local function ftueComplete(body: Payload): boolean
+	local initial = ftue.state()
+	if initial == nil then
+		warn("[QA] Ftue.complete - no FtueSync yet; the FTUE controller has not received a step")
+		return false
+	end
+	local starter = payloadString(body, "starter") or "Bakery"
+	local accepted = table.concat(QACommandSet.STARTER_IDS, ", ")
+	print(
+		`[QA] Ftue.complete starter={starter} step={initial.step} `
+			.. `slab={tostring(initial.slabId)} (accepted starter ids, any casing: {accepted})`
+	)
+	if initial.step == "done" or initial.tutorialDone then
+		print(
+			`[QA] Ftue.complete - already done (flags.tutorialDone={tostring(initial.tutorialDone)}); nothing fired`
+		)
+		return true
+	end
+
+	-- 1/5 the starter card: FtueRequest("place", starter). The server admits it only from its own
+	-- "place" step, so a fresh session waits out the 20 s floor instead of burning a refused drive.
+	if
+		not waitFtueStep(`step "place"`, function(step: string): boolean
+			return step == "place" or step == "levers" or step == "ledger" or step == "done"
+		end, FTUE_PLACE_BUDGET)
+	then
+		warn("[QA] Ftue.complete - the FTUE never reached the starter card (no reserved slab?)")
+		return false
+	end
+	local request = Net.remote("FtueRequest")
+	local beforePlace = ftue.state()
+	if beforePlace ~= nil and beforePlace.step == "place" then
+		request:FireServer("place", starter)
+		print(`[QA] Ftue.complete place -> FtueRequest("place", "{starter}")`)
+		if
+			not waitFtueStep(`step "levers" (starter placed)`, function(step: string): boolean
+				return step == "levers" or step == "ledger" or step == "done"
+			end, FTUE_LEVER_BUDGET)
+		then
+			warn(
+				`[QA] Ftue.complete - the starter card did not land (FTUESystem printed its own refusal; `
+					.. `starter ids are {accepted})`
+			)
+			return false
+		end
+	end
+
+	local placed = ftue.state()
+	local slabId = if placed ~= nil then placed.slabId else nil
+	if slabId == nil then
+		warn("[QA] Ftue.complete - the starter slab is unknown after the place beat")
+		return false
+	end
+	local staffTarget = if placed ~= nil then math.max(1, placed.staffTarget) else 2
+
+	-- 2-4/5 the three levers, exactly what the lever rows fire.
+	fireLevers(slabId, staffTarget)
+	if
+		not waitFtueStep("the three levers", function(): boolean
+			return leversAllDone()
+		end, FTUE_LEVER_BUDGET)
+	then
+		-- One retry: the per-remote limiters are real, so a lever response can be dropped.
+		print("[QA] Ftue.complete - a lever did not land; re-firing once")
+		fireLevers(slabId, staffTarget)
+		if
+			not waitFtueStep("the three levers (retry)", function(): boolean
+				return leversAllDone()
+			end, FTUE_LEVER_BUDGET)
+		then
+			warn(
+				"[QA] Ftue.complete - the levers never all reached the server (see StaffSystem/BusinessSystem)"
+			)
+			return false
+		end
+	end
+
+	-- 5/5 the ledger card's "Got it": the one event that persists flags.tutorialDone. The server
+	-- admits it only from "ledger" (which needs the 70 s floor), so wait, then retry like the card.
+	if
+		not waitFtueStep(`step "ledger"`, function(step: string): boolean
+			return step == "ledger" or step == "done"
+		end, FTUE_LEDGER_BUDGET)
+	then
+		warn("[QA] Ftue.complete - the FTUE never reached the ledger card")
+		return false
+	end
+	for attempt = 1, FTUE_ACK_ATTEMPTS do
+		local now = ftue.state()
+		if now ~= nil and now.step == "done" then
+			break
+		end
+		request:FireServer("step", "done")
+		print(`[QA] Ftue.complete ledger ack -> FtueRequest("step", "done") attempt {attempt}`)
+		task.wait(FTUE_ACK_SECONDS)
+	end
+
+	local final = ftue.state()
+	local done = final ~= nil and final.step == "done"
+	-- FtueController.describe is the ONE line the controller prints for the same payload, so the QA
+	-- completion line and the card's own evidence cannot disagree.
+	local line = ftue.describe()
+	print(
+		`[QA] Ftue.complete {if done then "DONE" else "INCOMPLETE"} step=`
+			.. `{if final ~= nil then final.step else "unknown"} `
+			.. `tutorialDone={tostring(if final ~= nil then final.tutorialDone else false)} `
+			.. `slab={slabId} cash={if final ~= nil then final.cash else 0} - {line}`
+	)
+	if not done then
+		warn(`[QA] Ftue.complete - the session did not reach done; the client state reads: {line}`)
+	end
+	return done
+end
+
 --- One QA action from the server. Prints a line for EVERY branch (including a bad argument), so a
 --- silent no-op can never be mistaken for "nothing to check".
 local function onQACommand(action: unknown, args: unknown): ()
@@ -581,7 +758,7 @@ local function onQACommand(action: unknown, args: unknown): ()
 		local handled = inputMap.fire(inputName, "qa")
 		print(
 			`[QA] Input.fire {inputName} -> handled={handled}, open panel=`
-				.. `{tostring(inputMap.openPanel())}, map={cityMapApi.isOpen()}, `
+				.. `{tostring(inputMap.openPanel())} {inputMap.stackLine()}, map={cityMapApi.isOpen()}, `
 				.. `manage={managePanel.isOpen()}, settings={settingsPanel.isOpen()}`
 		)
 		return
@@ -713,6 +890,60 @@ local function onQACommand(action: unknown, args: unknown): ()
 		return
 	end
 
+	if name == "Panel.state" then
+		-- ROUND-12 #5: the live panel stack, printed on demand. `Manage.open`'s refusal calls this, so "the
+		-- map was still on screen" can never again be read as "the command opened the map".
+		local cosmetics = cosmeticsPanel()
+		print(
+			`[QA] Panel.state {inputMap.stackLine()} map={tostring(cityMapApi.isOpen())} `
+				.. `manage={tostring(managePanel.isOpen())} settings={tostring(
+					settingsPanel.isOpen()
+				)} `
+				.. `cosmetics={tostring(cosmetics ~= nil and cosmetics.isOpen())}`
+		)
+		return
+	end
+
+	if name == "Map.open" then
+		-- ROUND-12 #5: `Map.open {}` RESETS to the grid view. The round-11 drive re-opened into whatever
+		-- was up last (the sticky boards view over the previous block's detail card), which is not a
+		-- reset; with a blockId the block is selected on the grid, exactly as a cell tap would.
+		local blockId = payloadString(body, "blockId")
+		local boards = LeaderboardPanel.current
+		local hadBoards = boards ~= nil and boards.isOpen()
+		if boards ~= nil and hadBoards then
+			boards.close()
+		end
+		if not cityMapApi.isOpen() then
+			cityMapApi.open()
+		end
+		-- nil clears the selection (and the teaching auto-pick openMap makes on a first open), so the
+		-- card reads "Tap a block" instead of a stale block.
+		cityMapApi.select(blockId)
+		print(
+			`[QA] Map.open -> view=grid boardsClosed={tostring(hadBoards)} `
+				.. `selection={tostring(blockId)} open={tostring(cityMapApi.isOpen())} `
+				.. inputMap.stackLine()
+		)
+		return
+	end
+
+	if name == "Ftue.complete" then
+		-- The dance yields for up to ~3 minutes (the §9 pacing floors), so it gets its own thread: the
+		-- relay stays free for a `Panel.state` / `Input.fire` check while it waits.
+		task.spawn(function(): ()
+			-- pcall wraps a BOOLEAN-returning helper, so the (ok, value) pair is well typed in strict
+			-- mode: a relay that yields for minutes must never take the whole handler down with it.
+			local ok, err = pcall(function(): boolean
+				return ftueComplete(body)
+			end)
+			if not ok then
+				warn(`[QA] Ftue.complete threw: {err}`)
+			end
+		end)
+		return
+	end
+
 	if name == "Map.select" then
 		local blockId = payloadString(body, "blockId")
 		if blockId == nil then
@@ -787,7 +1018,8 @@ task.spawn(function()
 	local event = relay :: RemoteEvent
 	event.OnClientEvent:Connect(onQACommand)
 	print(
-		"[QA] client relay ready (Input.fire, Map.select, Asset.scan, Auction.start, Auction.bid)"
+		"[QA] client relay ready (Input.fire, Map.open, Map.select, Panel.state, Ftue.complete, "
+			.. "Asset.scan, Auction.start, Auction.bid)"
 	)
 end)
 
@@ -1234,6 +1466,36 @@ local function onStaffReply(payload: unknown): ()
 	refreshChips()
 end
 
+-- ── round-12 #5: one VISIBLE panel at a time ─────────────────────────────────────────────────────
+-- ROUND-11 WART: "`Manage.open {}` without a slabId opened the map panel". The command fires the real
+-- ManageOpen path, but the manage card is ZIndex 20/21 while the city map's scrim is 22 and the
+-- settings/cosmetics scrims are 30 - so a manage panel opened while one of those was up was INVISIBLE
+-- and the screenshot still showed the map. A panel that renders BELOW a screen already on screen now
+-- closes that screen first and says which one (the LIFO `back` order is InputMap/PanelStack's job;
+-- this is only about what is visible).
+local PANEL_ZINDEX: { [string]: number } = { map = 22, settings = 30, cosmetics = 30 }
+
+local function raisePanel(id: string): ()
+	local mine = PANEL_ZINDEX[id] or 0
+	local closed: { string } = {}
+	local cosmetics = cosmeticsPanel()
+	if mine < PANEL_ZINDEX.map and cityMapApi.isOpen() then
+		cityMapApi.close()
+		table.insert(closed, "map")
+	end
+	if mine < PANEL_ZINDEX.settings and settingsPanel.isOpen() then
+		settingsPanel.close()
+		table.insert(closed, "settings")
+	end
+	if mine < PANEL_ZINDEX.cosmetics and cosmetics ~= nil and cosmetics.isOpen() then
+		cosmetics.close()
+		table.insert(closed, "cosmetics")
+	end
+	if #closed > 0 then
+		print(`[panel] {id} raised - closed {table.concat(closed, ", ")} (they render above it)`)
+	end
+end
+
 --- ManageOpen: (slabId, archetypeName?) fired by a building's ProximityPrompt. Opens the panel
 --- for that slab — the record this client already tracks, or, when it has never seen one (fresh
 --- join: v1 has no business-list payload, gap 2), a §5 default record built from the catalog row
@@ -1241,21 +1503,30 @@ end
 --- remotes and is re-validated against the caller's own profile server-side.
 local function onManageOpen(slabId: unknown, archetypeName: unknown): ()
 	if type(slabId) ~= "string" or not Net.check.slabId(slabId) then
+		warn(`[ManageOpen] refused - {tostring(slabId)} is not a slab id; nothing opened`)
 		return
 	end
 	local known = businesses[slabId]
 	if known ~= nil then
 		selectedSlab = slabId
+		raisePanel("manage")
 		managePanel.open(known)
 		return
 	end
 	local archetypeId = if type(archetypeName) == "string" then archetypeName else nil
 	local archetype = if archetypeId ~= nil then Catalog.get(archetypeId) else nil
 	if archetypeId == nil or archetype == nil then
+		-- Nothing is opened on this path: say so, because the screen the critic was ALREADY looking
+		-- at would otherwise be blamed on the ManageOpen (round-11 wart).
+		warn(
+			`[manage] ManageOpen refused - no record for {slabId} and no catalog archetype `
+				.. `({tostring(archetypeName)}); nothing opened, the current screen is untouched`
+		)
 		hud.showAdvisor("That business is not yours to manage.", 4)
 		return
 	end
 	selectedSlab = slabId
+	raisePanel("manage")
 	managePanel.open(defaultRecord(slabId, archetypeId))
 end
 
@@ -1312,6 +1583,9 @@ function openManage(): ()
 		hud.showAdvisor("No business yet \u{2014} buy a slab, then place your first shop.", 5)
 		return
 	end
+	-- ROUND-12 #5: never open the card UNDER a full-screen scrim (the map's is ZIndex 22, the card's
+	-- 20/21). Same rule the server's ManageOpen prompt goes through.
+	raisePanel("manage")
 	managePanel.open(record)
 end
 
@@ -1428,4 +1702,70 @@ if game:GetService("RunService"):IsStudio() then
 	-- 4 s: after the panel's own boot sync has landed and before the pose-beat audit line, so it
 	-- reads next to the other boot evidence.
 	task.delay(4, cosmeticsSelfTest)
+end
+
+-- ── round-12 #5: the LIFO back-order SELF-TEST ──────────────────────────────────────────────
+-- ROUND-11 WART, quoted: "panel stack not LIFO: with map open, `Cosmetics.open` + one `back` left
+-- the cosmetics scrim true; four backs cleared everything". The round-09 test above proves ONE panel
+-- closes; this proves the ORDER with two, which is the only way a log can distinguish LIFO from a
+-- priority list: open the MAP first, the COSMETICS screen on top, then press Back once. One back must
+-- close cosmetics and leave the map up; the second must close the map. Both opens and both closes run
+-- in one frame, so no scrim is ever rendered and the selection is cleared afterwards (the `Map.open`
+-- reset contract, which this also exercises).
+local function panelStackSelfTest(): ()
+	local cosmetics = cosmeticsPanel()
+	if cosmetics == nil then
+		warn("[panels] LIFO self-test - no cosmetics panel built (SettingsPanel did not run)")
+		return
+	end
+	local busy = inputMap.openPanel()
+	if busy ~= nil then
+		print(`[panels] LIFO self-test skipped - "{busy}" is already open`)
+		return
+	end
+	if cityMapApi.isOpen() then
+		print("[panels] LIFO self-test skipped - the map is already open")
+		return
+	end
+
+	cityMapApi.open()
+	cosmetics.open()
+	local opened = inputMap.stackLine()
+	local topBefore = inputMap.openPanel()
+	local backOne = inputMap.fire("back", "selftest")
+	local cosmeticsClosed = not cosmetics.isOpen()
+	local mapStillOpen = cityMapApi.isOpen()
+	local topAfter = inputMap.openPanel()
+	local backTwo = inputMap.fire("back", "selftest")
+	local mapClosed = not cityMapApi.isOpen()
+	local empty = inputMap.openPanel() == nil
+	-- Cleanup on BOTH paths: the next capture must not inherit this test's evidence.
+	if cosmetics.isOpen() then
+		cosmetics.close()
+	end
+	if cityMapApi.isOpen() then
+		cityMapApi.close()
+	end
+	cityMapApi.select(nil)
+
+	local pass = topBefore == "cosmetics"
+		and backOne
+		and cosmeticsClosed
+		and mapStillOpen
+		and topAfter == "map"
+		and backTwo
+		and mapClosed
+		and empty
+	print(
+		`[panels] LIFO self-test open {opened} -> back1 top="cosmetics" handled={tostring(backOne)} `
+			.. `closed={tostring(cosmeticsClosed)} mapStillOpen={tostring(mapStillOpen)} `
+			.. `nextTop="{tostring(topAfter)}" -> back2 handled={tostring(backTwo)} `
+			.. `mapClosed={tostring(mapClosed)} empty={tostring(empty)} -> `
+			.. (if pass then "PASS" else "FAIL")
+	)
+end
+
+if game:GetService("RunService"):IsStudio() then
+	-- 4.4 s: right after the round-09 cosmetics proof, so both order the same way in the boot log.
+	task.delay(4.4, panelStackSelfTest)
 end

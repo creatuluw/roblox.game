@@ -3081,11 +3081,32 @@ return function(t, m)
 			assert(wheels >= 4, `{carType.name}: {wheels} wheels, need >= 4`)
 			assert(glass >= 1, `{carType.name}: no glass`)
 			assert(lights >= 2, `{carType.name}: no lights`)
+			-- Round-12 raised the ceiling from 14 to LifePlan.CAR_PARTS_CEILING: the hubcaps (4) and the
+			-- two bumpers (2) are new detail, and the union-jack flag car carries an 11-part decal.
 			assert(
-				#carType.parts <= 14,
-				`{carType.name}: {#carType.parts} parts over the 14 ceiling`
+				#carType.parts <= LifePlan.CAR_PARTS_CEILING,
+				`{carType.name}: {#carType.parts} parts over the {LifePlan.CAR_PARTS_CEILING} ceiling`
 			)
 		end
+		-- The fleet budget, not just the per-car one. The per-car ceiling (26) is the union-jack flag
+		-- car; what a critic pays for is the AVERAGE, so both ends are pinned: round-11's fleet averaged
+		-- 14 parts/car, round-12's detail pass is ~20, and 21 is the creep guard.
+		local fleet = 0
+		for index = 1, LifePlan.LIMITS.cars do
+			fleet += LifePlan.carPartsFor(LifePlan.carTypeFor(index))
+		end
+		assert(
+			fleet <= LifePlan.LIMITS.cars * LifePlan.CAR_PARTS_CEILING,
+			`the {LifePlan.LIMITS.cars}-car fleet costs {fleet} parts, over its hard bound`
+		)
+		assert(
+			fleet >= LifePlan.LIMITS.cars * 18,
+			`the fleet only builds {fleet} parts — the detail pass (hubcaps, bumpers) is missing`
+		)
+		assert(
+			fleet <= LifePlan.LIMITS.cars * 21,
+			`the fleet costs {fleet} parts — detail creep, the average bound is 21/car`
+		)
 
 		-- Deterministic spread over 120 cars: every type appears, >= 8 paint hues, no adjacent
 		-- cars share type+paint.
@@ -3112,5 +3133,270 @@ return function(t, m)
 			typeCounts["unionjack"] ~= nil and typeCounts["unionjack"] >= 10,
 			`novelty car missing from the spread: {typeCounts["unionjack"]}`
 		)
+	end)
+
+	-- ROUND-12 (E3 was judged 8/10 against a 9 bar twice): the round-11 roster had the silhouettes
+	-- right and the DETAIL wrong. This test is the detail contract — hubcaps and bumpers on every
+	-- type, lights on the correct end of every type, wheels that are actually round and actually on
+	-- the road, and a union-jack flag made of four thin ROTATED stripes instead of two stacked slabs.
+	t:test(
+		"round-12 car detail: hubcaps + bumpers on all 7, crisp flag, tires on the road",
+		function()
+			local types: { LifePlan.CarType } = LifePlan.CAR_TYPES
+			local function isWhite(color: Rgb): boolean
+				return color.r >= 225 and color.g >= 225 and color.b >= 225
+			end
+
+			for typeIndex, carType in types do
+				local wheels, hubcaps, bumpers = 0, 0, 0
+				local frontMost, rearMost = math.huge, -math.huge
+				local lowest, lowestRole = math.huge, ""
+				local headlightsAtFront, taillightsAtRear = 0, 0
+				local frontBumperFace, rearBumperFace = math.huge, -math.huge
+				local gear: { LifePlan.CarPartSpec } = {}
+				for _, part in carType.parts do
+					frontMost = math.min(frontMost, part.offset.z - part.size.z / 2)
+					rearMost = math.max(rearMost, part.offset.z + part.size.z / 2)
+					local bottom = part.offset.y - part.size.y / 2
+					if bottom < lowest then
+						lowest = bottom
+						lowestRole = part.role
+					end
+					if part.role == "wheel" then
+						wheels += 1
+						-- Roblox runs a PartType.Cylinder along X, so a wheel's cross-section is Y x Z: those
+						-- two must match or the "wheel" is an oval (round-11 shipped 0.7 x 1.4 ellipses).
+						assert(
+							math.abs(part.size.y - part.size.z) < 0.001,
+							`{carType.name}.{part.name} is {part.size.y}x{part.size.z} — an oval, not a tire`
+						)
+						assert(
+							part.shape == "cylinder",
+							`{carType.name}.{part.name} is not a cylinder`
+						)
+						table.insert(gear, part)
+					elseif part.role == "hubcap" then
+						hubcaps += 1
+						assert(part.shape == "cylinder", `{carType.name}.{part.name} is not a disc`)
+						table.insert(gear, part)
+					elseif part.role == "bumper" then
+						bumpers += 1
+						if part.offset.z < 0 then
+							frontBumperFace =
+								math.min(frontBumperFace, part.offset.z - part.size.z / 2)
+						else
+							rearBumperFace =
+								math.max(rearBumperFace, part.offset.z + part.size.z / 2)
+						end
+					elseif part.role == "headlight" and part.offset.z < 0 then
+						headlightsAtFront += 1
+					elseif part.role == "taillight" and part.offset.z > 0 then
+						taillightsAtRear += 1
+					end
+				end
+
+				assert(wheels == 4, `{carType.name}: {wheels} wheels, expected 4`)
+				-- Hubcaps: one disc per tire, on the OUTBOARD face (an inboard disc is invisible detail).
+				assert(hubcaps == 4, `{carType.name}: {hubcaps} hubcaps, expected 4`)
+				for _, hubcap in gear do
+					if hubcap.role ~= "hubcap" then
+						continue
+					end
+					local mounted = false
+					for _, wheel in gear do
+						if
+							wheel.role == "wheel"
+							and math.abs(wheel.offset.y - hubcap.offset.y) < 0.001
+							and math.abs(wheel.offset.z - hubcap.offset.z) < 0.001
+						then
+							mounted = true
+							assert(
+								math.abs(hubcap.offset.x) > math.abs(wheel.offset.x) + 0.05,
+								`{carType.name}.{hubcap.name} is buried inside its tire`
+							)
+						end
+					end
+					assert(mounted, `{carType.name}.{hubcap.name} is not on a wheel`)
+				end
+
+				-- Bumpers on ALL types, at both ends, and at the end of the car rather than floating in it.
+				assert(
+					bumpers >= 2,
+					`{carType.name}: {bumpers} bumpers — round-11 only the compact had any`
+				)
+				assert(frontBumperFace < math.huge, `{carType.name}: no front bumper`)
+				assert(rearBumperFace > -math.huge, `{carType.name}: no rear bumper`)
+				assert(
+					frontBumperFace <= frontMost + 0.25,
+					`{carType.name}: the front bumper sits {frontMost - frontBumperFace} studs inside the nose`
+				)
+				assert(
+					rearBumperFace >= rearMost - 0.25,
+					`{carType.name}: the rear bumper sits {rearMost - rearBumperFace} studs inside the tail`
+				)
+
+				-- "Reads finished from all four sides": a headlight at the front AND a taillight at the back
+				-- on every silhouette (the round-11 critic could only confirm the front on some types).
+				assert(headlightsAtFront >= 1, `{carType.name}: nothing lights the front`)
+				assert(
+					taillightsAtRear >= 1,
+					`{carType.name}: no taillight at the rear — the back reads unfinished`
+				)
+
+				-- Ground contact comes from the TIRES, and the ride height is derived from the recipe: the
+				-- pivot is the PrimaryPart, so baseY = roadTopY + rideHeight puts the lowest part on the road.
+				assert(
+					lowestRole == "wheel",
+					`{carType.name}: the lowest part is a {lowestRole}, not a tire`
+				)
+				local ride = LifePlan.carRideHeight(typeIndex)
+				assert(
+					ride > 0.5,
+					`{carType.name}: ride height {ride} parks the body on the asphalt`
+				)
+				assert(
+					math.abs((carType.parts[1].offset.y - ride) - lowest) < 0.001,
+					`{carType.name}: ride height {ride} does not put the tires on the road`
+				)
+			end
+
+			-- The union-jack novelty: a HOOD flag (offset z < 0, below the cockpit canopy) built from four
+			-- thin white diagonals rotated a real ±45, two red diagonals inside them, and the cross. Two
+			-- 0.55-wide axis-aligned white slabs 0.08 apart are what round-11 shipped; they read as one.
+			local flagCar: LifePlan.CarType? = nil
+			for _, carType in types do
+				if carType.name == "unionjack" then
+					flagCar = carType
+				end
+			end
+			assert(flagCar ~= nil, "the union-jack novelty is missing")
+			local flag = flagCar :: LifePlan.CarType
+			local whiteStripes, redStripes, up, down = 0, 0, 0, 0
+			local fieldZ, fieldTop = 0, 0
+			for _, part in flag.parts do
+				if part.name == "FlagField" then
+					fieldZ = part.offset.z
+					fieldTop = part.offset.y + part.size.y / 2
+					assert(part.fixedColor ~= nil, "the flag field has no colour")
+					local field = part.fixedColor :: Rgb
+					assert(field.b > field.r + 30, "the flag field is not blue")
+				elseif part.name:sub(1, 8) == "FlagDiag" then
+					local yaw = part.yaw
+					assert(yaw ~= nil, `{part.name} is not rotated — a box cannot be a diagonal`)
+					local degrees = yaw :: number
+					assert(
+						math.abs(math.abs(degrees) - 45) < 0.001,
+						`{part.name} is rotated {degrees}°, not ±45°`
+					)
+					assert(
+						part.size.z <= 0.2,
+						`{part.name} is {part.size.z} wide — that is the slab problem again`
+					)
+					assert(part.offset.z < 0, `{part.name} is not on the hood`)
+					assert(
+						part.offset.y - part.size.y / 2 >= fieldTop - 0.02,
+						`{part.name} floats above the flag field`
+					)
+					if degrees > 0 then
+						up += 1
+					else
+						down += 1
+					end
+					local fixed = part.fixedColor
+					if fixed ~= nil and isWhite(fixed :: Rgb) then
+						whiteStripes += 1
+					else
+						redStripes += 1
+					end
+				end
+			end
+			assert(fieldZ < 0, "the flag is on the canopy, not the hood")
+			assert(whiteStripes == 4, `the flag has {whiteStripes} white diagonal stripes, need 4`)
+			assert(redStripes == 2, `the flag has {redStripes} red diagonal stripes, need 2`)
+			assert(
+				up == 3 and down == 3,
+				`the flag's diagonals are {up} up / {down} down, need 3/3`
+			)
+		end
+	)
+
+	-- ROUND-12: the parked-queue fix. Stride 3 over 7 makes MOVING neighbours differ, but a car that
+	-- stops at a curb ends up beside a car from ANOTHER rank, where that stride says nothing — this is
+	-- the "two unionjacks nose to tail" the critic photographed. carTypeForRow mixes the rank in.
+	t:test("round-12 parked ranks: no twins in a rank or on the curb it shares", function()
+		local types = LifePlan.CAR_TYPES
+
+		-- Row 1 reduces to the plain moving stride, so the two rules cannot drift apart.
+		for index = 1, 140 do
+			assert(
+				LifePlan.carTypeForRow(index, 1) == LifePlan.carTypeFor(index),
+				`row 1 drifted from the stride at car {index}`
+			)
+		end
+
+		-- A queue, modelled the way the city builds it: cars two places apart in one rank, and cars in
+		-- the rank whose curb it shares (Car_r_c and Car_(r+1)_c). None may show the same silhouette.
+		for row = 1, 12 do
+			for index = 1, 120 do
+				local mine = LifePlan.carTypeForRow(index, row)
+				for delta = -2, 2 do
+					if delta ~= 0 then
+						assert(
+							LifePlan.carTypeForRow(index + delta, row) ~= mine,
+							`cars {index} and {index + delta} in rank {row} are twins`
+						)
+					end
+				end
+				assert(
+					LifePlan.carTypeForRow(index, row + 1) ~= mine,
+					`car {index} twins with the car {index} on the rank {row + 1} sharing its curb`
+				)
+			end
+		end
+
+		-- Same silhouette seven places apart in one rank (the first repeat of a stride-3 cycle) must
+		-- still differ in PAINT: that is the "two cars, same colour" pixel defect. The union-jack
+		-- novelty is exempt — its livery IS the flag, so its body is navy by definition; what the rank
+		-- mix guarantees is that it never parks next to itself.
+		for row = 1, 12 do
+			for index = 1, 120 do
+				local mine = LifePlan.carTypeForRow(index, row)
+				local other = LifePlan.carTypeForRow(index + 7, row)
+				assert(mine == other, `the stride changed: {index} and {index + 7} in rank {row}`)
+				if types[mine].name ~= "unionjack" then
+					local a = LifePlan.carPaintForRow(index, row, mine)
+					local b = LifePlan.carPaintForRow(index + 7, row, other)
+					assert(
+						not (a.r == b.r and a.g == b.g and a.b == b.b),
+						`cars {index} and {index + 7} in rank {row} are the same car twice`
+					)
+				end
+			end
+		end
+
+		-- A live-shaped fleet (120 cars, ids 1..120, round-robin ranks 1..10) keeps every silhouette
+		-- represented and the candy palette varied: the rank term must not collapse the spread.
+		local hues: { [string]: boolean } = {}
+		local counts: { [string]: number } = {}
+		local hueCount = 0
+		for index = 1, LifePlan.LIMITS.cars do
+			local row = (index - 1) % 10 + 1
+			local typeIndex = LifePlan.carTypeForRow(index, row)
+			local paint = LifePlan.carPaintForRow(index, row, typeIndex)
+			local key = `{paint.r},{paint.g},{paint.b}`
+			if hues[key] == nil then
+				hues[key] = true
+				hueCount += 1
+			end
+			local name = types[typeIndex].name
+			counts[name] = (counts[name] or 0) + 1
+		end
+		for _, carType in types do
+			assert(
+				(counts[carType.name] or 0) >= 10,
+				`{carType.name} appears {(counts[carType.name] or 0)} times in a 120-car fleet`
+			)
+		end
+		assert(hueCount >= 8, `the rank-mixed fleet only paints {hueCount} hues, need >= 8`)
 	end)
 end

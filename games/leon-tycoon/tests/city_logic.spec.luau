@@ -5,11 +5,15 @@
 -- "violet crosswalk" band) and the road-paint invariant (tag-scoped tinting: owner carpets and kerbs
 -- only, crosswalk cream / dash brass for ever).
 -- ROUND-10 additions (round-09 critic): the WORLD owner tint is now a HARMONY blend — pulled towards
--- the value-matched §7 terracotta by each slot's own hue distance, then hard-capped at 0.55
--- saturation (raw palette: 0.69..0.90) with the luminance held to +-2 — while the MAP keeps the
--- untouched colour. And the TWO-WAY STREET PAINT contract (STREET_PAINT / oppositeCurb / glyphUp /
--- streetLabelLook / streetLabelRotation): every named road names both curbs and every plate turns
--- for the canonical camera that reads it, so `street` and `avenue-a` both read names.
+-- the value-matched §7 terracotta by each slot's own hue distance, then hard-capped at
+-- OWNER_WORLD_MAX_SATURATION (raw palette: 0.69..0.90) with the luminance held to +-2 — while the
+-- MAP keeps the untouched colour. And the TWO-WAY STREET PAINT contract (STREET_PAINT / oppositeCurb /
+-- glyphUp / streetLabelLook / streetLabelRotation): every named road names both curbs and every plate
+-- turns for the canonical camera that reads it, so `street` and `avenue-a` both read names.
+-- ROUND-12 additions (round-11 critic gaps 4 and 7): the harmony pull goes 0.30 -> 0.45 against a
+-- 0.50 world ceiling (owned plates stop painting the raw 0.76 map colour), and the plaza wall
+-- decision is arithmetic (PLAZA_WALL: >= 1.0-stud row caps + a wall-base plaque that names the map
+-- boards), pinned against WallText's own bands so the two modules cannot drift apart.
 -- Layout contract for src/shared/CityLogic.luau: 8x6 blocks of 7x7 slabs (2,352 slabs), the
 -- district map from design/GAME_SPEC.md §3 (Docks 8 / Old Town 12 / Midtown 12 / Uptown 10 /
 -- Parkside 6), id parsing and world placement. Runs headless via
@@ -883,22 +887,24 @@ return function(t, m)
 	t:test("owned tints are harmonised in the world and stay saturated on the map", function()
 		-- round-09 critic: magenta read as "neon-saturated against the muted palette and dominates
 		-- street frames" even after the round-06 pastel blend (relative, so it never reached a
-		-- target: world saturation was still up to ~0.8). Round-10 replaces it with two ABSOLUTE
-		-- stages — a terracotta harmony pull scaled by hue distance, then a hard 0.55 cap — so the
-		-- contract is a measured ceiling on every one of the 8 slots, and the map half is untouched.
+		-- target: world saturation was still up to ~0.8). Round-10 replaced it with two ABSOLUTE
+		-- stages — a terracotta harmony pull scaled by hue distance, then a hard saturation cap — so
+		-- the contract is a measured ceiling on every one of the 8 slots, and the map half is
+		-- untouched. ROUND-12 (round-11 gap 4) turned both knobs one notch further: 0.45 pull, 0.50
+		-- ceiling, because owned plates were still reading harsh from altitude.
 		local cap = CityLogic.OWNER_WORLD_MAX_SATURATION
-		assert(cap == 0.55, `owner world saturation cap is {cap}, expected 0.55`)
+		assert(cap == 0.5, `owner world saturation cap is {cap}, expected 0.50`)
 		local anchor = CityLogic.OWNER_HARMONY_ANCHOR
 		assert(
 			sameRgb(anchor, CityLogic.PALETTE.brick),
 			"the harmony anchor is not the §7 terracotta (#B5482F)"
 		)
 		assert(
-			CityLogic.OWNER_HARMONY_MAX_PULL == 0.3,
-			`harmony max pull is {CityLogic.OWNER_HARMONY_MAX_PULL}, expected 0.30`
+			CityLogic.OWNER_HARMONY_MAX_PULL == 0.45,
+			`harmony max pull is {CityLogic.OWNER_HARMONY_MAX_PULL}, expected 0.45`
 		)
 
-		-- The pull itself: nothing in the terracotta family, the whole 0.30 for the hue 180 degrees
+		-- The pull itself: nothing in the terracotta family, the whole 0.45 for the hue 180 degrees
 		-- away, monotonic in between. This is what "desaturate towards the terracotta/rose family
 		-- per hue distance" MEANS in numbers.
 		local anchorHue = CityLogic.hueDegrees(anchor)
@@ -908,12 +914,12 @@ return function(t, m)
 		)
 		local cold = CityLogic.hueDegrees({ r = 30, g = 143, b = 224 }) -- the blue slot
 		local pullCold = CityLogic.harmonyPull({ r = 30, g = 143, b = 224 })
-		local expectedPull = 0.3 * CityLogic.hueDistance(cold, anchorHue) / 180
+		local expectedPull = 0.45 * CityLogic.hueDistance(cold, anchorHue) / 180
 		assert(
 			math.abs(pullCold - expectedPull) < 1e-9,
 			`blue pull is {pullCold}, expected {expectedPull} (hue distance / 180)`
 		)
-		assert(pullCold > 0.25, `blue pull is only {pullCold} — the cool hues are not harmonised`)
+		assert(pullCold > 0.4, `blue pull is only {pullCold} — the cool hues are not harmonised`)
 		local warm = { r = 227, g = 61, b = 40 } -- the red slot, already in the family
 		assert(
 			CityLogic.harmonyPull(warm) < 0.02,
@@ -933,16 +939,17 @@ return function(t, m)
 			local shift = math.abs(CityLogic.luminance(tint) - CityLogic.luminance(raw))
 			assert(shift <= 2, `{case.label} world tint moved luminance by {shift} (expected <= 2)`)
 
-			-- The ceiling: no slot may sit above 0.55 any more (raw palette is 0.69..0.90).
+			-- The ceiling: no slot may sit above the 0.50 world cap any more (raw palette is
+			-- 0.69..0.90; round-10's tighter cap was 0.55).
 			local worldSat = CityLogic.saturation(tint)
 			assert(
 				worldSat <= cap,
 				`{case.label} world tint is {worldSat} saturation, above the {cap} cap`
 			)
-			-- ...and ownership still reads: every slot stays well clear of the 0.35 un-owned
-			-- ceiling, so a bought block can never be mistaken for an empty one.
+			-- ...and ownership still reads: every slot stays clear of the 0.35 un-owned ceiling (measured
+			-- floor 0.370, canal teal), so a bought block can never be mistaken for an empty one.
 			assert(
-				worldSat >= 0.45,
+				worldSat >= 0.36,
 				`{case.label} world tint is only {worldSat} saturation — ownership faded`
 			)
 			-- Harmonised means WARMER, not just calmer: every slot's hue moves towards the
@@ -955,7 +962,8 @@ return function(t, m)
 					.. `({rawDistance} -> {tintDistance} degrees)`
 			)
 
-			-- The MAP path is the untouched palette colour (the legend / the outline plates).
+			-- The MAP path is the untouched palette colour (the legend; the outline plates stopped
+			-- reading it in round-12 — they are world surfaces and wear the tint above).
 			local legend = CityLogic.ownerMapTint(raw)
 			checkRgb(legend, `ownerMapTint({case.label})`)
 			assert(sameRgb(legend, raw), `{case.label} map tint was blended`)
@@ -977,7 +985,7 @@ return function(t, m)
 				`{case.label} owned carpet composites to {seenSat}, below the ownership floor`
 			)
 			assert(
-				seenSat <= 0.60,
+				seenSat <= 0.48,
 				`{case.label} owned carpet composites to {seenSat} — still neon`
 			)
 
@@ -987,15 +995,16 @@ return function(t, m)
 		end
 
 		-- Distinctness survives the blend: every pair of the 8 slots still separates by a wide
-		-- margin (world tints >= 60 in L1, composites >= 45), so two neighbours can never be
-		-- confused for each other just because their neon was toned down.
+		-- margin (world tints >= 50 in L1, composites >= 38 — measured floors 51 and 39 after the
+		-- round-12 pull), so two neighbours can never be confused for each other just because their
+		-- neon was toned down.
 		for a = 1, #world do
 			for b = a + 1, #world do
-				assert(l1(world[a], world[b]) >= 60, `world tints {a} and {b} are too close`)
+				assert(l1(world[a], world[b]) >= 50, `world tints {a} and {b} are too close`)
 				assert(l1(map[a], map[b]) >= 60, `map tints {a} and {b} are too close`)
 				local seenA = CityLogic.carpetComposite(world[a])
 				local seenB = CityLogic.carpetComposite(world[b])
-				assert(l1(seenA, seenB) >= 45, `owned carpets {a} and {b} are too close`)
+				assert(l1(seenA, seenB) >= 38, `owned carpets {a} and {b} are too close`)
 			end
 		end
 
@@ -1019,7 +1028,7 @@ return function(t, m)
 			"ownerWorldTint is not deterministic"
 		)
 		-- The blend is a one-shot grade, not a filter: a second pass is bounded (it re-pulls by
-		-- the already-tiny distance to the family and re-caps at 0.55), but it is not identity —
+		-- the already-tiny distance to the family and re-caps at 0.50), but it is not identity —
 		-- so the contract is "call it once per paint", stated here so nobody relies on a fixed
 		-- point that does not exist.
 		local twice = CityLogic.ownerWorldTint(tinted)
@@ -1327,4 +1336,369 @@ return function(t, m)
 			)
 		end
 	)
+
+	-- ── round-12: owned world tints calm down, plaza walls get legible ───────────────────────
+
+	t:test(
+		"the round-12 world tint is calmer than round-10 and still separates ownership",
+		function()
+			-- round-11 critic gap 4: `BlockOutline_*` painted the RAW map colour (sat 0.76) and read as
+			-- "one hot block" from altitude, and owned surfaces generally still read harsh in some frames.
+			-- The knobs are explicit: the harmony pull 0.30 -> 0.45, the world ceiling 0.55 -> 0.50.
+			assert(
+				CityLogic.OWNER_WORLD_MAX_SATURATION == 0.5,
+				`world ceiling is {CityLogic.OWNER_WORLD_MAX_SATURATION}, expected 0.50`
+			)
+			assert(
+				CityLogic.OWNER_HARMONY_MAX_PULL == 0.45,
+				`harmony pull is {CityLogic.OWNER_HARMONY_MAX_PULL}, expected 0.45`
+			)
+
+			-- Re-derive the round-10 blend inline (0.30 pull, 0.55 ceiling) so "calmer" is a measurement,
+			-- not a claim: every one of the 8 slots must come out strictly less saturated than before,
+			-- without moving further from the terracotta family and without losing luminance.
+			local anchorHue = CityLogic.hueDegrees(CityLogic.OWNER_HARMONY_ANCHOR)
+			local calmest = 1
+			local palest = 1
+			for _, case in ownerTints() do
+				local raw = case.rgb
+				local round10 = CityLogic.desaturateTo(
+					CityLogic.blend(
+						raw,
+						CityLogic.valueMatched(raw, CityLogic.OWNER_HARMONY_ANCHOR),
+						0.3 * CityLogic.hueDistance(CityLogic.hueDegrees(raw), anchorHue) / 180
+					),
+					0.55
+				)
+				local round12 = CityLogic.ownerWorldTint(raw)
+				local before = CityLogic.saturation(round10)
+				local after = CityLogic.saturation(round12)
+				assert(
+					after < before,
+					`{case.label} is {after} saturation, not calmer than round-10's {before}`
+				)
+				assert(after <= 0.5, `{case.label} world tint is {after}, above the 0.50 ceiling`)
+
+				-- The plate a CitySystem paintOutline write puts on the map is this tint, and the raw
+				-- palette colour the critic measured (0.69..0.90) must never be written again.
+				assert(
+					CityLogic.saturation(raw) >= 0.68,
+					`{case.label} raw palette colour is only {CityLogic.saturation(raw)}`
+				)
+				assert(
+					CityLogic.saturation(CityLogic.ownerWorldTint(raw)) < CityLogic.saturation(raw),
+					`{case.label} world tint is not calmer than the raw colour`
+				)
+
+				-- Ownership still reads against un-owned land: the composite (25% transparent carpet over
+				-- asphalt) must beat the un-owned carpet ceiling of 0.30 saturation, and the opaque plate
+				-- keeps the full world tint on top of that.
+				local seen = CityLogic.carpetComposite(round12)
+				local seenSat = CityLogic.saturation(seen)
+				assert(
+					seenSat > 0.3,
+					`{case.label} owned carpet composites to {seenSat}, at/below the un-owned ceiling`
+				)
+				assert(
+					seenSat >= CityLogic.OWNED_CARPET_MIN_SATURATION,
+					`{case.label} owned carpet composites to {seenSat}, below the round-12 floor`
+				)
+				if seenSat < palest then
+					palest = seenSat
+				end
+				if after < calmest then
+					calmest = after
+				end
+			end
+			-- The measured window the comments and the log quote: 0.370..0.500 raw, 0.328..0.439 seen.
+			assert(
+				calmest >= 0.36 and calmest <= 0.38,
+				`calmest world tint is {calmest} (expected ~0.37)`
+			)
+			assert(
+				palest >= 0.32 and palest <= 0.34,
+				`palest owned composite is {palest} (expected ~0.33)`
+			)
+
+			-- The map half of the same contract survives untouched: the payload a legend paints is the
+			-- raw palette colour, at full saturation, for every slot.
+			for _, case in ownerTints() do
+				local legend = CityLogic.ownerMapTint(case.rgb)
+				assert(sameRgb(legend, case.rgb), `{case.label} map tint was blended by round-12`)
+				assert(
+					CityLogic.saturation(legend)
+						> CityLogic.saturation(CityLogic.ownerWorldTint(case.rgb)) + 0.15,
+					`{case.label} map tint is not clearly hotter than its world tint`
+				)
+			end
+		end
+	)
+
+	t:test("plaza wall rows clear a 1.0-stud cap on BOTH bounds (band and column width)", function()
+		-- round-11 critic gap 5: "the 0.86-stud caps didn't make wall rows transcribable from the
+		-- plaza pose". DECISION (CityLogic.PLAZA_WALL): a 1.0-stud row floor, measured on both bounds
+		-- a TextScaled row really has — the band height AND the column widths. The second bound is
+		-- what the earlier rounds missed: raising the band on a 16-stud wall moves no pixels, because
+		-- a 13-character name is width-bound at ~0.85 studs there.
+		local spec = CityLogic.PLAZA_WALL
+		assert(spec.minRowCapStuds == 1.0, `row floor is {spec.minRowCapStuds}, expected 1.0`)
+		assert(
+			spec.capRatio > 0 and spec.capRatio < 1,
+			`cap ratio {spec.capRatio} is not a fraction`
+		)
+		-- The columns must fill the panel: rank + name + value, with a 1% gutter either side of the
+		-- name (PlazaSystem places them from these same fractions).
+		local gutter = 0.01
+		local used = spec.rankFraction + gutter + spec.nameFraction + gutter + spec.valueFraction
+		assert(
+			math.abs(used - 1) < 1e-9,
+			`the row columns cover {used} of the panel, expected 1.00`
+		)
+		assert(
+			spec.nameFraction > spec.valueFraction and spec.valueFraction > spec.rankFraction,
+			"the name column is not the widest, so the width bound would be the value's"
+		)
+
+		-- The 8.5-stud face PlazaSystem builds: 4 rows at 1.4875 studs of band = a 1.071 band cap.
+		local face = 8.5
+		local budget = CityLogic.wallRowBudget(face)
+		assert(budget.rows == 4, `the 8.5-stud wall shows {budget.rows} rows, expected 4`)
+		assert(
+			math.abs(budget.bandStuds - face * spec.rowWellFraction / 4) < 1e-9,
+			`row band is {budget.bandStuds}, expected face x well / rows`
+		)
+		assert(budget.capStuds >= spec.minRowCapStuds, `band cap is {budget.capStuds}, below 1.0`)
+		assert(
+			budget.rows * budget.bandStuds <= face * spec.rowWellFraction + 1e-9,
+			"the rows do not fit the row well"
+		)
+		-- The decision is doing work: the board's own 6-row budget cannot clear the floor.
+		local sixRows = face * spec.rowWellFraction / 6 * spec.capRatio
+		assert(
+			sixRows < spec.minRowCapStuds,
+			`six rows would give {sixRows} studs of cap, which should be under the floor`
+		)
+
+		-- The WIDE wall PlazaSystem builds (24 studs): every column clears the floor, and the row's
+		-- cap (the smallest bound) is 1.03 studs, not 0.85.
+		local wallWidth = 24
+		local metrics = CityLogic.wallRowMetrics(face, wallWidth)
+		assert(metrics.rows == 4, `the wall shows {metrics.rows} rows, expected 4`)
+		assert(
+			math.abs(metrics.bandCapStuds - budget.capStuds) < 1e-9,
+			"wallRowMetrics disagrees with wallRowBudget about the band"
+		)
+		assert(
+			metrics.capStuds
+				== math.min(
+					metrics.bandCapStuds,
+					metrics.rankCapStuds,
+					metrics.nameCapStuds,
+					metrics.valueCapStuds
+				),
+			"the row cap is not the smallest of its four bounds"
+		)
+		assert(
+			metrics.capStuds >= spec.minRowCapStuds,
+			`the 24-stud wall's row cap is {metrics.capStuds}, below the 1.0-stud floor`
+		)
+		assert(
+			math.abs(metrics.capStuds - 1.03) < 0.02,
+			`the row cap is {metrics.capStuds}, expected ~1.03 studs`
+		)
+		-- Every column is checked against the character budget the board really carries: a 13-char
+		-- name (LeaderboardLogic.WALL_NAME_CHARS) and a 9-char money label.
+		local panel = wallWidth * spec.panelWidthFraction
+		assert(
+			math.abs(
+				metrics.nameCapStuds
+					- panel
+						* spec.nameFraction
+						/ (spec.nameChars * spec.letterEm)
+						* spec.capRatio
+			) < 1e-9,
+			"the name cap is not width / worst-case line"
+		)
+		assert(
+			math.abs(
+				metrics.valueCapStuds
+					- panel
+						* spec.valueFraction
+						/ (spec.valueChars * spec.monoEm)
+						* spec.capRatio
+			) < 1e-9,
+			"the value cap is not width / worst-case line"
+		)
+
+		-- THE POINT OF THE WIDENING, as arithmetic: the old 16-stud wall is width-bound below the
+		-- floor whatever its row band does, so growing the wall (not the band) is what moves pixels.
+		local narrow = CityLogic.wallRowMetrics(face, 16)
+		assert(
+			narrow.capStuds < spec.minRowCapStuds,
+			`a 16-stud wall already clears {narrow.capStuds} studs, so the widening changed nothing`
+		)
+		assert(
+			narrow.capStuds < metrics.capStuds,
+			"the wide wall does not read better than the narrow one"
+		)
+		assert(
+			math.abs(narrow.capStuds - 0.69) < 0.02,
+			`the 16-stud row cap is {narrow.capStuds}, expected ~0.69 (value-column bound)`
+		)
+
+		-- Monotone in width and total everywhere: a wider wall never reads smaller, a zero-width
+		-- wall reports 0 (it draws nothing), and no input throws.
+		local previousCap = 0
+		for width = 8, 40, 2 do
+			local cap = CityLogic.wallRowMetrics(face, width).capStuds
+			assert(cap >= previousCap - 1e-9, `a wider wall reads smaller at {width} studs`)
+			assert(cap >= 0 and cap < 100, `a {width}-stud wall reports a cap of {cap}`)
+			previousCap = cap
+		end
+		assert(CityLogic.wallRowMetrics(face, 0).capStuds == 0, "a zero-width wall drew text")
+		assert(CityLogic.wallRowMetrics(0, wallWidth).rows == 1, "a zero-height wall shows no row")
+
+		-- Monotone and total on the vertical side too: a taller wall never shows fewer rows, a
+		-- degenerate face still gets one row (a blank board is worse than a small one).
+		local previousRows = 0
+		for height = 1, 20, 0.5 do
+			local rows = CityLogic.wallRowBudget(height).rows
+			assert(rows >= 1, `a {height}-stud wall shows {rows} rows`)
+			assert(rows >= previousRows, `a taller wall shows fewer rows at {height} studs`)
+			previousRows = rows
+		end
+		assert(
+			CityLogic.wallRowBudget(0).rows == 1,
+			"a zero-height wall did not fall back to 1 row"
+		)
+		assert(
+			CityLogic.wallRowBudget(0 / 0).rows == 1,
+			"a NaN face height did not fall back to 1 row"
+		)
+
+		-- The two modules cannot drift: WallText owns the bands and the renderer, CityLogic owns the
+		-- plaza floor. Same cap ratio, same row well, same rows as asking WallText with our floor.
+		local WallText = m["game/WallText"]
+		assert(
+			math.abs(WallText.CAP_RATIO - spec.capRatio) < 1e-9,
+			`WallText cap ratio {WallText.CAP_RATIO} != CityLogic {spec.capRatio}`
+		)
+		assert(
+			math.abs(WallText.PANELS.rows.h - spec.rowWellFraction) < 1e-9,
+			`WallText row well {WallText.PANELS.rows.h} != CityLogic {spec.rowWellFraction}`
+		)
+		assert(
+			WallText.rowsFor(face, WallText.MAX_ROWS, spec.minRowCapStuds) == budget.rows,
+			"CityLogic's row budget disagrees with WallText's own arithmetic"
+		)
+		-- ...and it is STRICTER than WallText's general 0.8-stud floor, which is why the wall now
+		-- shows four bigger rows instead of five smaller ones.
+		local general = WallText.rowsFor(face, WallText.MAX_ROWS)
+		assert(general > budget.rows, `the general floor shows {general} rows, not fewer than ours`)
+		assert(
+			WallText.rowCap(face, general) < spec.minRowCapStuds,
+			"the general floor would already clear 1.0 studs, so the decision changed nothing"
+		)
+
+		-- The boot line reports the numbers it actually drew, both bounds and the verdict.
+		local line = CityLogic.describePlazaWall(face, wallWidth)
+		assert(string.find(line, "4 rows", 1, true) ~= nil, `boot line omits the row count: {line}`)
+		assert(string.find(line, "band 1.07", 1, true) ~= nil, `boot line omits the band: {line}`)
+		assert(
+			string.find(line, "name 1.0", 1, true) ~= nil,
+			`boot line omits the name bound: {line}`
+		)
+		assert(string.find(line, "1.03 stud cap", 1, true) ~= nil, `boot line: {line}`)
+		assert(string.find(line, "rows legible", 1, true) ~= nil, `boot line: {line}`)
+		assert(
+			string.find(line, spec.plaqueText, 1, true) ~= nil,
+			`boot line omits the plaque text: {line}`
+		)
+		assert(string.find(line, "plaque legible", 1, true) ~= nil, `boot line: {line}`)
+	end)
+
+	t:test("the wall-base plaque is sized to read and names the map boards", function()
+		-- The second half of the A7 decision: a player who cannot read a row is told where the
+		-- readable copy lives. Geometry is PlazaSystem's (24 x 8.5-stud walls, 2.2-stud legs, the
+		-- plate standing proud of the legs so it never intersects one); the contract is CityLogic's.
+		local spec = CityLogic.PLAZA_WALL
+		assert(type(spec.plaqueText) == "string" and #spec.plaqueText > 0, "the plaque has no text")
+		assert(
+			string.upper(spec.plaqueText) == spec.plaqueText,
+			`the plaque text "{spec.plaqueText}" is not caps`
+		)
+		assert(
+			string.find(spec.plaqueText, "MAP", 1, true) ~= nil,
+			`the plaque does not point at the map: {spec.plaqueText}`
+		)
+		assert(
+			#spec.plaqueText <= 24,
+			`the plaque line is {#spec.plaqueText} chars, too long to read`
+		)
+		-- The text is short ON PURPOSE: its cap is width-bound, so every extra character costs
+		-- legibility. That is the same physics that forced the wall to 24 studs.
+		assert(
+			CityLogic.lineEm(spec.plaqueText) <= 10,
+			`the plaque line is {CityLogic.lineEm(spec.plaqueText)} em wide, too wide for 1.0 studs`
+		)
+
+		-- Cap height on both bounds: the plate's ink height AND the line's width, same as a row.
+		local inkX, inkY = CityLogic.plaqueInkFractions()
+		assert(inkX > 0 and inkX <= 1 and inkY > 0 and inkY <= 1, "plaque ink is not a fraction")
+		local cap = CityLogic.wallPlaqueCap()
+		assert(cap >= spec.minPlaqueCapStuds, `plaque cap is {cap}, below the 1.0-stud floor`)
+		local heightCap = spec.plaqueHeightStuds * inkY * spec.capRatio
+		local widthCap = (spec.plaqueWidthStuds * inkX)
+			/ CityLogic.lineEm(spec.plaqueText)
+			* spec.capRatio
+		assert(
+			math.abs(cap - math.min(heightCap, widthCap)) < 1e-9,
+			"plaque cap is not both bounds"
+		)
+		-- Bigger than a row's cap: the plaque is the fallback, so it may not be the smaller text.
+		assert(
+			cap > CityLogic.wallRowMetrics(8.5, 24).capStuds,
+			"the plaque reads smaller than the rows it points past"
+		)
+		-- Degenerate inputs stay total. A zero plate draws nothing; a NaN falls back to the shipped
+		-- plate, so a caller that has not measured one still gets a number.
+		assert(CityLogic.wallPlaqueCap(0, 0) == 0, "a zero-size plate reported a cap")
+		assert(CityLogic.wallPlaqueCap(0 / 0, 0 / 0) == CityLogic.wallPlaqueCap(), "NaN plate")
+		-- A longer line on the same plate reads SMALLER (the width bound is live, not decorative).
+		assert(
+			CityLogic.wallPlaqueCap(nil, nil, "BOARDS ON THE MAP AND THE FULL TOP 25 OF THE CITY")
+				< cap,
+			"a longer plaque line did not shrink the glyphs"
+		)
+
+		-- It fits the wall base: narrower than the wall, shorter than the 2.2-stud lift it hangs
+		-- under (so it stands on the grass below the board and never covers a row).
+		assert(
+			spec.plaqueWidthStuds <= 24,
+			`the plaque ({spec.plaqueWidthStuds}) is wider than the 24-stud wall`
+		)
+		assert(
+			spec.plaqueHeightStuds <= 2.2,
+			`the plaque ({spec.plaqueHeightStuds}) does not fit under the 2.2-stud body`
+		)
+		assert(
+			spec.plaqueWidthStuds > spec.plaqueHeightStuds,
+			"the plaque is not a wide line of caps"
+		)
+		-- The plate is framed by the legs: on the 24-stud wall they stand at +/-9.5 with 0.8 of
+		-- width, an 18.2-stud inner span, so an 18-stud plaque fits between them. PlazaSystem still
+		-- mounts it PROUD of their front plane (-(depth/2 + plaqueDepth)), which is what keeps the
+		-- plate's own face out of the leg faces at grazing angles.
+		local legCentre = 24 / 2 - 2.5
+		local legHalf = 0.4
+		local innerSpan = 2 * (legCentre - legHalf)
+		assert(
+			spec.plaqueWidthStuds <= innerSpan,
+			`the plaque ({spec.plaqueWidthStuds}) does not fit between the legs ({innerSpan})`
+		)
+		assert(
+			spec.plaqueWidthStuds >= innerSpan - 1,
+			`the plaque ({spec.plaqueWidthStuds}) is lost inside the leg span ({innerSpan})`
+		)
+	end)
 end

@@ -3,7 +3,7 @@ type: Learning
 title: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes"
 description: Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 tags: [rojo, studio-mcp, sync, codemode, leon-tycoon, execute_luau]
-timestamp: "2026-12-03T04:57:45.283Z"
+timestamp: "2026-12-04T00:02:22.061Z"
 ---
 
 # Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes
@@ -48,3 +48,14 @@ timestamp: "2026-12-03T04:57:45.283Z"
 - **After** = 59/59 byte-identical by an independent full re-probe; marker probes `streamingUnknownLine` (PerfGuard), `single instance` (init.client), `businessRecords` (QACommandSet) all present, with grep counts on disk matching. Studio stayed in Edit mode; no playtest was started.
 - **Manifest is now built by `build/leon-tycoon/_build_manifest.py`** (gitignored) from the regenerated `sourcemap.json`: it keeps only nodes whose `filePaths` contain `/games/leon-tycoon/src/` (which excludes Wally `Packages/_Index/*/src/`), records `len` + `h32` per entry, and asserts manifest == on-disk `.luau` set in both directions (59 == 59) before writing `sync-manifest.json`. Run order: `rojo sourcemap ... --absolute` → `_build_manifest.py` → `_build_probe.py` → Lune-check → probe Studio → write `_plan.json` → `_build_push.py <idx>` per entry.
 - `_plan.json` entries use `segs` WITHOUT the place root (the push builder resolves from `game`), `action` `update|create`, `className`, `len`, `hash`.
+
+## 2026-12-04 fourth run (round-11 diff, 18 files)
+
+- Studio located via `list_roblox_studios` matched by placeId 130801253090344 (id `c863953b-…`), already in Edit mode — no playtest to stop.
+- **MCP tools were present in the session** (`mcp__roblox_studio__execute_luau` / `list_roblox_studios` / `get_studio_state` / `start_stop_play`), so the direct codemode channel worked: `tools.bash` (python `json.dumps` of file text) → `JSON.parse(rd.output)` → `execute_luau({studio_id, datamodel_type:"Edit", code})`. The Python stdio fallback (`_mcp_client.py`) from the round-10 run was not needed. Always check `ALL_TOOLS` for `execute_luau` first.
+- **The script count is now 62, not 59.** Three new shared modules exist on disk and were MISSING in Studio: `src/shared/FtueLatch.luau` (3,252 B), `src/shared/MapKeyLayout.luau` (8,661 B), `src/shared/WallText.luau` (7,239 B) — all under `ReplicatedStorage.Game`, created as ModuleScripts. `_build_manifest.py` asserts manifest == on-disk set in both directions, so it reported 62 == 62 cleanly. Any brief that says "59/59" is stale — always take the count from the regenerated manifest.
+- **Before** = 44 SAME / 15 STALE / 3 MISSING (total 62). Stale set was the full round-11 batch (Studio was one round behind): client/init.client 52,510→55,608 B, CameraRig 22,690→23,965, LifeView 23,170→36,906, PerfGuard 34,272→49,401, CityMap 54,428→60,223, LifePlan 107,664→131,587 (largest pushed this run), PerfBudget 14,276→27,982, QACommandSet 59,290→68,444, server/init.server 1,140→5,894, AuctionSystem 17,319→20,239, CityLife 46,955→51,346, FTUESystem 32,799→36,827, LeaderboardSystem 25,589→26,105, PlazaSystem 56,547→57,998, QACommands 81,902→89,001.
+- **After** = **62/62 byte-identical** by an independent full re-probe; every one of the 18 pushes returned `VERIFY=SAME` on the first attempt (no transient parse-error retries). Studio left in Edit mode (confirmed by `get_studio_state`). Working tree was clean (git) and `.luau` mtimes quiet >150 s before the push.
+- RunContext probe on the 4 run-context scripts confirmed `init.client`/`JuiceClient.client`/`PerfGuardBoot.client` = Client, `init.server` = Server (updates never touch RunContext).
+- **Marker-verification pattern that worked:** instead of `string.find(s, m, 1, true) ~= nil`, count occurrences with a `while true … string.find(s, m, from, true) … from = b + 1` loop and compare with Python `content.count(m)` on disk — exact match both sides: LifePlan `CAR_TYPES`=5, CityLife `buildCarModel`=2 / `recipe.parts`=1, LifeView `swingAngle`=2. (Note `grep -c` counts LINES — it reported CAR_TYPES on 4 lines vs 5 occurrences — so use Python `.count` for occurrence comparisons.)
+- Minor gotcha: a Python helper using `path.split("/games/leon-tycoon/")[1]` on a path that is ALREADY relative (`games/leon-tycoon/...`, no leading slash) raises IndexError — strip with `removeprefix("games/leon-tycoon/")` or split on `"games/leon-tycoon/"` without the leading slash.

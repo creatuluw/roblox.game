@@ -569,8 +569,8 @@ return function(t, m)
 		-- 26 through round-05 + the six round-06 commands (Map.counts, Map.open, Manage.open,
 		-- Offline.rejoin, Campaign.drive, Upgrade.drive) + round-07's Camera.spec + round-08's two
 		-- panel relays (Cosmetics.open, Leaderboards.open) + round-10's three commands
-		-- (Camera.session, Perf.bound, Perf.trim).
-		assert(#names == 38, `the surface advertises {#names} commands, expected 38`)
+		-- (Camera.session, Perf.bound, Perf.trim) + round-12's Ftue.complete.
+		assert(#names == 39, `the surface advertises {#names} commands, expected 39`)
 
 		-- The engine shell registers one handler per canonical name, so a full registry covers all.
 		local full = QACommandSet.handlerCoverage(names)
@@ -1316,11 +1316,11 @@ return function(t, m)
 			"the detail carries the invocation example"
 		)
 
-		-- The full registry covers the whole surface including Camera.spec (38 since round-10).
+		-- The full registry covers the whole surface including Camera.spec (39 since round-12).
 		local names = QACommandSet.names()
 		local coverage = QACommandSet.handlerCoverage(names)
-		assert(coverage.total == 38, `the surface advertises {coverage.total} commands`)
-		assert(coverage.covered == 38, `covered {coverage.covered} of {coverage.total}`)
+		assert(coverage.total == 39, `the surface advertises {coverage.total} commands`)
+		assert(coverage.covered == 39, `covered {coverage.covered} of {coverage.total}`)
 		assert(
 			#coverage.missing == 0 and #coverage.unknown == 0,
 			"the round-07 surface is fully covered"
@@ -1637,5 +1637,122 @@ return function(t, m)
 		assert(#QACommandSet.ASSET_CONTENT_PROPERTIES >= 20, "the property list survives")
 		assert(#QACommandSet.ASSET_SCAN_BOOT_HINTS == 3, "the three hints survive")
 		assert(QACommandSet.ASSET_SCAN_ID == 203785492, "the id is still the one in the report")
+	end)
+
+	-- ── round-12 #5 ──────────────────────────────────────────────────────────────────────
+	-- ROUND-11 CRITIC: "`Ftue.complete {}` QA command (the five-remote dance is still manual and the
+	-- lowercase-id trap cost two refused drives)". The command itself is a client relay (a server may not
+	-- FireServer on the FTUE's remotes), so what is pure — and what this spec pins — is the CONTRACT: the
+	-- command exists with one optional starter argument, any casing is accepted and CANONICALISED (so the
+	-- value that reaches FTUESystem's validation is always the right one), and the starter list is the
+	-- FTUE's own list, not a second opinion.
+	t:test(
+		"round-12: Ftue.complete takes a starter id in any casing and canonicalises it",
+		function()
+			local spec = QACommandSet.get("Ftue.complete")
+			assert(spec ~= nil, "Ftue.complete must exist")
+			assert(#spec.aliases == 0, "Ftue.complete has no legacy alias")
+			assert(#spec.args == 1, `Ftue.complete takes one argument, has {#spec.args}`)
+
+			-- The empty call is legal: the client defaults to Bakery (the §9 first card).
+			local empty = QACommandSet.parseArgs(spec, {})
+			assert(empty ~= nil, "Ftue.complete {} must parse")
+			assert(empty.starter == nil, "an absent starter stays absent (the client picks Bakery)")
+
+			-- THE ROUND-11 TRAP: `bakery` used to be refused by FTUESystem validation with no hint.
+			for _, spelling in { "Bakery", "bakery", "BAKERY", "BaKeRy" } do
+				local parsed = QACommandSet.parseArgs(spec, { starter = spelling })
+				assert(parsed ~= nil, `starter "{spelling}" must be accepted`)
+				assert(
+					parsed.starter == "Bakery",
+					`"{spelling}" must canonicalise to Bakery, got {tostring(parsed.starter)}`
+				)
+			end
+			local grocer = QACommandSet.parseArgs(spec, { starter = "grocer" })
+			assert(grocer ~= nil and grocer.starter == "Grocer", "grocer canonicalises too")
+
+			-- Anything else is refused, and the refusal NAMES the accepted ids (the missing hint).
+			local _, reason = QACommandSet.parseArgs(spec, { starter = "Boulangerie" })
+			assert(reason ~= nil, "an unknown starter must be refused")
+			assert(
+				string.find(reason, "Bakery", 1, true) ~= nil,
+				`the reason names Bakery: {reason}`
+			)
+			assert(
+				string.find(reason, "Grocer", 1, true) ~= nil,
+				`the reason names Grocer: {reason}`
+			)
+			assert(
+				string.find(reason, "casing", 1, true) ~= nil,
+				`the reason says casing is ignored: {reason}`
+			)
+
+			-- Numbers/booleans are not starter ids (the parser types the argument, not just its text).
+			assert(
+				QACommandSet.parseArgs(spec, { starter = 1 }) == nil,
+				"a number is not a starter id"
+			)
+
+			-- help advertises it, and the invocation example uses the trap spelling on purpose.
+			local help = QACommandSet.help(nil)
+			assert(
+				string.find(help, "  Ftue.complete ", 1, true) ~= nil,
+				"Ftue.complete must be in help"
+			)
+			local detail = QACommandSet.help("Ftue.complete")
+			assert(
+				string.find(detail, "Bakery", 1, true) ~= nil,
+				`the detail names the starters: {detail}`
+			)
+			assert(string.find(detail, "Grocer", 1, true) ~= nil, detail)
+			assert(string.find(detail, "any casing", 1, true) ~= nil, detail)
+		end
+	)
+
+	t:test("round-12: STARTER_IDS is the FTUE's own list, not a second opinion", function()
+		local FtueModel = m["game/FtueModel"]
+		local ids = QACommandSet.STARTER_IDS
+		assert(#ids == 2, `the §9 starter card offers two archetypes, QA knows {#ids}`)
+		assert(
+			#ids == #FtueModel.STARTER_CARDS,
+			"FtueModel and QACommandSet must list the same count"
+		)
+		for index, card in FtueModel.STARTER_CARDS do
+			assert(
+				ids[index] == card.id,
+				`starter {index} is "{tostring(ids[index])}" in QA and "{card.id}" in FtueModel`
+			)
+		end
+	end)
+
+	t:test("round-12: Map.open {} and Manage.open document the round-11 behaviour fixes", function()
+		-- Map.open: the block argument is OPTIONAL now, because {} means "reset to the grid view".
+		local map = QACommandSet.get("Map.open")
+		assert(map ~= nil, "Map.open must exist")
+		assert(#map.args == 1 and map.args[1].optional, "Map.open's blockId is optional")
+		local reset = QACommandSet.parseArgs(map, {})
+		assert(reset ~= nil and reset.blockId == nil, "Map.open {} parses as a reset")
+		assert(
+			string.find(map.summary, "GRID", 1, true) ~= nil,
+			`Map.open must promise the grid reset: {map.summary}`
+		)
+		local selected = QACommandSet.parseArgs(map, { blockId = "B12" })
+		assert(
+			selected ~= nil and selected.blockId == "B12",
+			"Map.open still selects an explicit block"
+		)
+
+		-- Manage.open: the refusal is part of the contract now ("never opens the map as a fallback").
+		local manage = QACommandSet.get("Manage.open")
+		assert(manage ~= nil, "Manage.open must exist")
+		assert(#manage.args == 1 and manage.args[1].optional, "Manage.open's slabId is optional")
+		assert(
+			string.find(manage.summary, "REFUSES", 1, true) ~= nil,
+			`Manage.open must promise the refusal: {manage.summary}`
+		)
+		assert(
+			string.find(manage.summary, "never opens the map", 1, true) ~= nil,
+			`Manage.open must say it never falls through to the map: {manage.summary}`
+		)
 	end)
 end

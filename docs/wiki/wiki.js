@@ -396,7 +396,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 118 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T19:13:07.092Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 119 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T19:42:14.845Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -467,6 +467,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and r
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 - [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the module finishes loading
+- [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions:
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 - [Deep Red post-mortem lessons](learnings/deep-red-post-mortem-lessons.md) — From the RPS 'Making of': ship sandbox mode from day one; deliver sim feedback by letting players watch citizens rather than graphs; the developers' admitted fa
 - [Delegate fan-out failure modes: 429 stream caps, silent no-op runs, trusting builder reports](learnings/delegate-fan-out-failure-modes-429-stream-caps.md) — Four failure modes hit while fan-out-building LeonTycoon round 1→2 (E:\\roblox.game), each with a working recovery:
@@ -610,7 +611,7 @@ type: Learning
 title: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes"
 description: Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 tags: [rojo, studio-mcp, sync, codemode, leon-tycoon, execute_luau]
-timestamp: "2026-12-03T04:57:45.283Z"
+timestamp: "2026-12-04T00:02:22.061Z"
 ---
 
 # Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes
@@ -655,6 +656,17 @@ timestamp: "2026-12-03T04:57:45.283Z"
 - **After** = 59/59 byte-identical by an independent full re-probe; marker probes \`streamingUnknownLine\` (PerfGuard), \`single instance\` (init.client), \`businessRecords\` (QACommandSet) all present, with grep counts on disk matching. Studio stayed in Edit mode; no playtest was started.
 - **Manifest is now built by \`build/leon-tycoon/_build_manifest.py\`** (gitignored) from the regenerated \`sourcemap.json\`: it keeps only nodes whose \`filePaths\` contain \`/games/leon-tycoon/src/\` (which excludes Wally \`Packages/_Index/*/src/\`), records \`len\` + \`h32\` per entry, and asserts manifest == on-disk \`.luau\` set in both directions (59 == 59) before writing \`sync-manifest.json\`. Run order: \`rojo sourcemap ... --absolute\` → \`_build_manifest.py\` → \`_build_probe.py\` → Lune-check → probe Studio → write \`_plan.json\` → \`_build_push.py <idx>\` per entry.
 - \`_plan.json\` entries use \`segs\` WITHOUT the place root (the push builder resolves from \`game\`), \`action\` \`update|create\`, \`className\`, \`len\`, \`hash\`.
+
+## 2026-12-04 fourth run (round-11 diff, 18 files)
+
+- Studio located via \`list_roblox_studios\` matched by placeId 130801253090344 (id \`c863953b-…\`), already in Edit mode — no playtest to stop.
+- **MCP tools were present in the session** (\`mcp__roblox_studio__execute_luau\` / \`list_roblox_studios\` / \`get_studio_state\` / \`start_stop_play\`), so the direct codemode channel worked: \`tools.bash\` (python \`json.dumps\` of file text) → \`JSON.parse(rd.output)\` → \`execute_luau({studio_id, datamodel_type:"Edit", code})\`. The Python stdio fallback (\`_mcp_client.py\`) from the round-10 run was not needed. Always check \`ALL_TOOLS\` for \`execute_luau\` first.
+- **The script count is now 62, not 59.** Three new shared modules exist on disk and were MISSING in Studio: \`src/shared/FtueLatch.luau\` (3,252 B), \`src/shared/MapKeyLayout.luau\` (8,661 B), \`src/shared/WallText.luau\` (7,239 B) — all under \`ReplicatedStorage.Game\`, created as ModuleScripts. \`_build_manifest.py\` asserts manifest == on-disk set in both directions, so it reported 62 == 62 cleanly. Any brief that says "59/59" is stale — always take the count from the regenerated manifest.
+- **Before** = 44 SAME / 15 STALE / 3 MISSING (total 62). Stale set was the full round-11 batch (Studio was one round behind): client/init.client 52,510→55,608 B, CameraRig 22,690→23,965, LifeView 23,170→36,906, PerfGuard 34,272→49,401, CityMap 54,428→60,223, LifePlan 107,664→131,587 (largest pushed this run), PerfBudget 14,276→27,982, QACommandSet 59,290→68,444, server/init.server 1,140→5,894, AuctionSystem 17,319→20,239, CityLife 46,955→51,346, FTUESystem 32,799→36,827, LeaderboardSystem 25,589→26,105, PlazaSystem 56,547→57,998, QACommands 81,902→89,001.
+- **After** = **62/62 byte-identical** by an independent full re-probe; every one of the 18 pushes returned \`VERIFY=SAME\` on the first attempt (no transient parse-error retries). Studio left in Edit mode (confirmed by \`get_studio_state\`). Working tree was clean (git) and \`.luau\` mtimes quiet >150 s before the push.
+- RunContext probe on the 4 run-context scripts confirmed \`init.client\`/\`JuiceClient.client\`/\`PerfGuardBoot.client\` = Client, \`init.server\` = Server (updates never touch RunContext).
+- **Marker-verification pattern that worked:** instead of \`string.find(s, m, 1, true) ~= nil\`, count occurrences with a \`while true … string.find(s, m, from, true) … from = b + 1\` loop and compare with Python \`content.count(m)\` on disk — exact match both sides: LifePlan \`CAR_TYPES\`=5, CityLife \`buildCarModel\`=2 / \`recipe.parts\`=1, LifeView \`swingAngle\`=2. (Note \`grep -c\` counts LINES — it reported CAR_TYPES on 4 lines vs 5 occurrences — so use Python \`.count\` for occurrence comparisons.)
+- Minor gotcha: a Python helper using \`path.split("/games/leon-tycoon/")[1]\` on a path that is ALREADY relative (\`games/leon-tycoon/...\`, no leading slash) raises IndexError — strip with \`removeprefix("games/leon-tycoon/")\` or split on \`"games/leon-tycoon/"\` without the leading slash.
 `,
   "learnings/connect-server-sync-listener-after-handler-exists.md": `---
 type: Learning
@@ -707,7 +719,7 @@ title: Day/night cycle is a gameplay signal, ruling out static lighting bakes
 description: Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 tags: [graphics, design]
 resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
-timestamp: "2026-12-03T14:52:21.225Z"
+timestamp: "2026-12-04T00:02:22.061Z"
 ---
 
 # Day/night cycle is a gameplay signal, ruling out static lighting bakes
@@ -716,7 +728,9 @@ Because the game uses a real-time 24h clock with business hours as literal mecha
 
 **Refresh (2026-12-02, source-verified):** the user then explicitly rejected any custom golden-hour grade — \`GOLDEN_TINT_STRENGTH = 0\` in LightingSystem, normal MT-style neutral daylight + standard Roblox patterns (refs are neutral bright daylight); the \`warmthAt\` plumbing stays for HUD only. Also worth knowing: \`Lighting.Technology\` is RobloxScriptSecurity and is never read (a read raises); LightingSystem builds Atmosphere/Bloom/Sky FIRST so no optional knob can leave the place without a sky, and every clock read adds \`QACommands.state.timeOffset\` so a tester can force any hour.
 
-**Round-08 night pass (2026-12-03, source-verified):** WorldGenPlan now places 44 brass street lamps on the roads (tag \`StreetLamp\`, one \`WorldGenPlan.STREET_LAMP\` contract shared with tests/world_gen_plan.spec.luau); on every night-bucket change the night pass flips every tagged globe to Neon + enables its PointLight (\`[LightingSystem] street lamps ON/OFF (N)\`), and the night palette floor was lifted (ambient RGB(38,48,66), exposure 0.55) so lit windows and lamp pools read against the sky at 500-1,000 studs. The GOLDEN_TINT_STRENGTH = 0, never-read Technology, rig-first boot order and live timeOffset claims above all still hold.
+**Round-08 night pass (2026-12-03, source-verified):** WorldGenPlan now places 44 brass street lamps on the roads (tag \`StreetLamp\`, one \`WorldGenPlan.STREET_LAMP\` contract shared with tests/world_gen_plan.spec.luau); on every night-bucket change the night pass flips every tagged globe to Neon + enables its PointLight (\`[LightingSystem] street lamps ON/OFF (N)\`), and the night palette floor was lifted (ambient RGB(38,48,66), exposure 0.55) so lit windows and lamp pools read against the sky at 500-1,000 studs. The GOLDEN_TINT_STRENGTH = 0, never-read Technology, rig-first boot order and live timeOffset claims above all still hold (as of the round-08 pass; the 38,48,66 floor number itself was later superseded — see below).
+
+**Verified/updated 2026-12-04:** \`GOLDEN_TINT_STRENGTH = 0\`, exposure 0.55, never-read \`Technology\` and the live timeOffset all still hold, but the round-08 ambient floor RGB(38,48,66) was superseded by the round-10 night aerial pass (A3): the night palette now reads its floors from \`WorldGenPlan.NIGHT_GLOW\` — ambient 48,60,82 / outdoor 54,68,92. Read the NIGHT_GLOW contract for current numbers, not the older constant.
 `,
   "learnings/deep-red-post-mortem-lessons.md": `---
 type: Learning
@@ -928,6 +942,7 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [PerfBudget owns the §13 budget numbers](./perfbudget-owns-the-13-budget-numbers.md) - **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the numbers were quoted in fou
 - [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](./luau-long-bracket-trap-execute-luau-probe-gotchas.md) - Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
 - [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](./critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) - Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions:
+- [studio-sync-mcp-stdio-client-play-mode-concurrent-writer](studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Studio sync without session MCP tools; stop Play; concurrent-writer races (2026-12-03)
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
@@ -1727,6 +1742,30 @@ timestamp: "2026-12-01T17:52:31.672Z"
 
 Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritten (commit d90c20d) to resolve the newest \`StudioMCP.exe\` by path search instead.
 `,
+  "learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md": `---
+type: Learning
+title: "Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer"
+description: Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent
+tags: [studio-mcp, sync, codemode, leon-tycoon, mcp-stdio, concurrency]
+timestamp: "2026-12-03T22:44:00.000Z"
+---
+
+# Studio sync without session MCP tools + Play-mode recovery + concurrent-writer races
+
+2026-12-03 run #49 build node. Three new obstacles beyond [[byte-exact-studio-sync-without-rojo-hash-diff]]:
+
+1. **Studio MCP tools absent from the session.** \`ALL_TOOLS\` had no \`execute_luau\`/\`list_roblox_studios\` (project \`.pi/mcp.json\` configures \`roblox-studio\` via \`tools/studio-mcp.cmd\`, but the session never loaded it). Fix: a minimal MCP stdio client \`build/leon-tycoon/_mcp_client.py\` (gitignored): spawns \`tools/studio-mcp.cmd\` with \`shell=True\`, does \`initialize\`/\`notifications/initialized\`/\`tools/call\` JSON-RPC over line-delimited stdin/stdout, prints tool result text to stdout. Modes: \`list\` (tools/list) and \`call <tool> <args-json-file>\`. Wrappers \`_probe_run.py\`, \`_push_one.py\` keep the byte-exact channel file→python→MCP→Studio; only short \`OK|\`/\`RESULT\` lines reach the model. MCP errors print \`{"isError":true,...}\` and exit 2.
+
+2. **Studio was in Play mode** (Client/Server datamodels only, no Edit). \`start_stop_play\` with \`{"is_start": false}\` stops the playtest and returns to Edit (~instant). \`get_studio_state\` confirms \`- Current Studio Mode: Edit\`. A stale-looking list_roblox_studios \`mode:"Play"\` is the tell. Never push to Play datamodels — probe targets \`datamodel_type:"Edit"\`.
+
+3. **Concurrent writer:** another Chief agent was landing round-10 edits to the same src tree DURING the sync (CitySystem.luau changed between manifest hash and push → \`_build_push.py\` length-drift assert fired; LifePlan/CityLife followed). Also its first saves were unformatted → gate stylua step RED mid-round. Procedure that worked: poll newest \`.luau\` mtime every 15–20 s until quiet >150 s → regen sourcemap+manifest+probe → probe Studio → push STALE set → re-probe 59/59 → run \`tools\\check.cmd leon-tycoon\` → one more probe cycle if anything landed after (it did: 4 more files) → final 59/59.
+
+Gotchas:
+- \`stylua --check games/leon-tycoon\` from repo root FAILS on Wally vendor \`ServerPackages/_Index/**\` — irrelevant: the gate (tools/check.cmd line 41) only stylas \`lib\\shared\`, \`games/<g>/src\`, \`games/<g>/tests\`, \`tools/test.luau\`. Match the gate scope when pre-checking.
+- Gate exit codes through git-bash pipes lie (\`cmd //c ... | tail\` reports tail's status). Redirect to a log file inside the cmd invocation and check the \`GATE GREEN/RED\` line instead. Round-10 gate: \`tests: 676 passed, 0 failed, 26 files\`.
+- execute_luau probe/push bodies unchanged from round-09; transient "Failed to parse command code" did not occur this round (retry-once kept in \`_push_one.py\` anyway).
+- Final state verified: 59/59 SAME (4 pushed: CityLogic 56,562 B, LifePlan 107,664 B, CityLife 46,955 B, CitySystem 64,447 B — all VERIFY=SAME), markers \`UNOWNED_CARPET_ASPHALT_PULL\`/\`NIGHT_LAMP_MULTIPLIER\`/\`SIDEWALK_FOLDER_NAME\`/\`LABEL_MAX_TEXT_PIXELS_CEILING\` counts match disk exactly, Studio left in Edit mode.
+`,
   "learnings/supervise-rate-limiter-starved-night-restage.md": `---
 type: Learning
 title: supervise() rate limiter starved night restage
@@ -1847,7 +1886,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19:42:11.026Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19:42:14.892Z.
 
 ## Recent Decisions
 
@@ -2553,6 +2592,7 @@ var WIKI_PAGES = [
   { path: "learnings/studio-open-session-blocks-saved-place.md", label: "Studio open session blocks Saved-place uploads via Open Cloud", group: "Learnings" },
   { path: "learnings/studio-qa-surfaces-settimeoffset-and-play-mode.md", label: "Studio QA surfaces: setTimeOffset and Play-mode camera limits", group: "Learnings" },
   { path: "learnings/studio-screenshot-black-viewport-gotcha.md", label: "Studio screenshot black-viewport gotcha", group: "Learnings" },
+  { path: "learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md", label: "Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer", group: "Learnings" },
   { path: "learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md", label: "Studio's MCP mcp.bat breaks on every Studio update", group: "Learnings" },
   { path: "learnings/supervise-rate-limiter-starved-night-restage.md", label: "supervise() rate limiter starved night restage", group: "Learnings" },
   { path: "learnings/two-rojo-serve-pids-can-be-one-logical-server.md", label: "Two rojo.exe serve PIDs can be one logical server (rokit shim + child)", group: "Learnings" },

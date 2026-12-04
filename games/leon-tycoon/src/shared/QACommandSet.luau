@@ -28,6 +28,11 @@
 --     and `Manage.open` put a panel on screen without an OS keyboard or mouse, and the M2 drives
 --     (`Offline.rejoin`, `Campaign.drive`, `Upgrade.drive`) replay a rejoin and drive the campaign /
 --     upgrade ladders through the systems' own server-side bodies.
+--   * round-12 (#5) closed the round-11 QA warts: `Ftue.complete` runs the whole §9 FTUE dance (the
+--     five client remotes the critic had to hand-fire, with the starter id accepted in any casing and
+--     the canonical spelling printed — the lowercase `bakery` refusal cost two drives), `Map.open {}`
+--     resets the map to the grid view instead of re-opening the last selection/boards view, and
+--     `Manage.open` refuses with the next command to run instead of leaving a map on screen.
 --   * nothing here touches the engine: no game:GetService, no require, no RNG, no clock read.
 --     QACommands.luau is the thin engine shell that maps each canonical name onto a system call.
 --     (`compareCounts` therefore takes a STRUCTURAL counts record: CityLogic.CityTallies is
@@ -39,6 +44,7 @@ export type ArgKind =
 	| "slabId"
 	| "blockId"
 	| "archetypeId"
+	| "starterId"
 	| "soundGroup"
 	| "inputAction"
 	| "auctionId"
@@ -108,6 +114,19 @@ local INPUT_ACTIONS: { string } = { "map", "manage", "settings", "back" }
 local INPUT_ACTION_SET: { [string]: true } = {}
 for _, name in INPUT_ACTIONS do
 	INPUT_ACTION_SET[name] = true
+end
+
+-- ── round-12 #5: the FTUE starter ids, case-insensitively ───────────────────────────────────────
+-- ROUND-11 CRITIC: "FTUE starter ids are capitalized (`Bakery`); the lowercase attempt was refused by
+-- validation — correct behaviour, but the refusal line carries no hint, and two drives were burned on
+-- it". `Ftue.complete` therefore takes the id through THIS contract (it is the NAME contract with
+-- FtueModel.STARTER_CARDS — tests/qa_commands.spec.luau pins the two lists against each other), accepts
+-- any casing, and always prints the canonical id it used. The server still receives the CANONICAL
+-- string, so FTUESystem's own validation is untouched and a lowercase id can no longer cost a drive.
+local STARTER_IDS: { string } = { "Bakery", "Grocer" }
+local STARTER_BY_LOWER: { [string]: string } = {}
+for _, id in STARTER_IDS do
+	STARTER_BY_LOWER[string.lower(id)] = id
 end
 
 -- Capture poses for the `Camera.spec` QA command — the deterministic-capture contract with
@@ -270,6 +289,9 @@ QACommandSet.MAX_ADVANCE_MINUTES = MAX_ADVANCE_MINUTES
 QACommandSet.MAX_SIMULATE_HOURS = MAX_SIMULATE_HOURS
 QACommandSet.SOUND_GROUPS = SOUND_GROUPS
 QACommandSet.INPUT_ACTIONS = INPUT_ACTIONS
+-- Round-12 #5: the FTUE starter contract `Ftue.complete` accepts (canonical spelling + the helper the
+-- engine shell and the client print, so a refusal can always name the accepted ids).
+QACommandSet.STARTER_IDS = STARTER_IDS
 QACommandSet.CAMERA_POSES = CAMERA_POSES
 QACommandSet.CAPTURE_VIEWPORT = CAPTURE_VIEWPORT
 QACommandSet.CAMERA_HOLD_SECONDS = CAMERA_HOLD_SECONDS
@@ -658,13 +680,14 @@ local COMMANDS: { CommandSpec } = {
 	},
 	{
 		name = "Map.open",
-		summary = "Open the city map and select a block through the client's own Map.select paint, so "
-			.. "a capture can show the screen OPEN (the round-05 critic had no such shot).",
+		summary = "Open the city map on the GRID view (boards view closed, no stale selection) or, "
+			.. "with blockId, select that block - through the client's own paint, so a capture can show "
+			.. "the screen OPEN (round-12: {} resets instead of re-opening the last selection).",
 		args = {
 			optionalId(
 				"blockId",
 				"blockId",
-				"block to select (default: the caller's first business, else first owned, else B11)"
+				"block to select (default: RESET to the grid view with no selection)"
 			),
 		},
 		aliases = {},
@@ -673,7 +696,8 @@ local COMMANDS: { CommandSpec } = {
 	{
 		name = "Manage.open",
 		summary = "Open the Manage Business panel through the server-side open path a building's "
-			.. "ProximityPrompt uses (ManageOpen), so a capture can show the panel OPEN.",
+			.. "ProximityPrompt uses (ManageOpen). With no business it REFUSES and names the next "
+			.. "command to run - it never opens the map as a fallback (round-12).",
 		args = {
 			optionalId(
 				"slabId",
@@ -736,6 +760,28 @@ local COMMANDS: { CommandSpec } = {
 		},
 		aliases = {},
 		example = 'Upgrade.drive { slabId = "B12:S34", tier = 3 }',
+	},
+	-- ── round-12 #5: the FTUE session, one call instead of five hand-fired remotes ────────────────
+	-- ROUND-11 CRITIC: "`Ftue.complete {}` QA command (the five-remote dance is still manual and the
+	-- lowercase-id trap cost two refused drives)". The dance is FtueRequest(place) + StaffRequest(hire)
+	-- + BusinessConfigRequest(price) + BusinessConfigRequest(stock) + FtueRequest(step done) - all CLIENT
+	-- remotes a server may not fire, so the command relays and the client runs them in order, waiting
+	-- for the §9 pacing floors (place 20 s, ledger 70 s) instead of tripping them.
+	{
+		name = "Ftue.complete",
+		summary = "Complete the §9 FTUE session deterministically: wait for the paced beats, place the "
+			.. "starter FREE, fire the three levers, acknowledge the ledger - the five remotes the "
+			.. "round-11 critic hand-fired. Starter ids are accepted in ANY casing and the canonical "
+			.. "spelling is printed.",
+		args = {
+			optionalId(
+				"starterId",
+				"starter",
+				`starter archetype ({table.concat(STARTER_IDS, " | ")}), default Bakery, any casing`
+			),
+		},
+		aliases = {},
+		example = 'Ftue.complete { starter = "bakery" }',
 	},
 }
 
@@ -866,6 +912,18 @@ function QACommandSet.checkArg(spec: ArgSpec, value: unknown): (ArgValue?, strin
 			return nil, 'is not an auction id like "A1"'
 		end
 		return value :: string, nil
+	elseif spec.kind == "starterId" then
+		-- Case-insensitive on purpose (round-12 #5): `{ starter = "bakery" }` is accepted and
+		-- CANONICALISED, so the value that reaches the FTUE is always one of FtueModel.STARTER_CARDS.
+		local text = if type(value) == "string" then value :: string else nil
+		local canonical = if text ~= nil
+			then STARTER_BY_LOWER[string.lower(text :: string)]
+			else nil
+		if canonical == nil then
+			return nil,
+				`is not a starter id ({table.concat(STARTER_IDS, ", ")}) - casing is ignored`
+		end
+		return canonical, nil
 	elseif spec.kind == "archetypeId" then
 		local text = if type(value) == "string" then value :: string else nil
 		if
