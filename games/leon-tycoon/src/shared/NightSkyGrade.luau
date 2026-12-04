@@ -2,6 +2,8 @@
 -- src/shared/NightSkyGrade.luau
 -- ROUND-12 A3: the night SKY grade, and the de-banding that fixes the round-11 critic's last
 -- lighting gap ("the night sky shows crude horizontal gradient bands" - 8/10, one step out).
+-- ROUND-13 #2 re-tuned the night endpoint after a critic photographed CONCENTRIC CONTOUR RINGS: the
+-- cause is the radial lobe (Glare) plus a dense medium, not the star count - see NIGHT_GLARE below.
 --
 -- WHY THIS IS ITS OWN MODULE
 -- `WorldGenPlan.NIGHT_GLOW` owns everything the night pass TOUCHES in the world (the glow sheets,
@@ -15,20 +17,21 @@
 -- 40-60 of the 256 levels of an 8-bit buffer, and the stock skybox faces + the atmosphere's
 -- scattering term are both banded there. Three things make those steps READ:
 --   1. GLARE. `Atmosphere.Glare` is a directional lobe around the sun/moon - a radial ramp with the
---      largest luminance delta in the frame, i.e. the strongest visible band set. At night the moon
---      contributes nothing warm the city needs (the §7 warm palette comes from the glow layer, the
---      lamps and the neon windows), so the glare lobe can be halved: 0.25 -> 0.12.
+--      largest luminance delta in the frame, i.e. the strongest band set in the shot, and the
+--      iso-luminance lines of a RADIAL ramp are CIRCLES: that is exactly what "concentric contour
+--      rings" means on camera. At night the moon contributes nothing warm the city needs (the §7
+--      warm palette comes from the glow layer, the lamps and the neon windows), so the lobe is taken
+--      out of the visible range: 0.25 -> 0.03. Round-12 halved it to 0.12 and the rings survived,
+--      because a quarter-strength lobe still quantises - the ladder moved, it did not go away.
 --   2. HAZE. `Atmosphere.Haze` builds the bright horizon band whose lower edge is a hard transition
---      - the "crude horizontal band" the critic photographed. Night air over the estuary is calmer
---      and there is no sun to back-light it, so it drops 2.2 -> 1.7, which flattens the horizon
---      step instead of drawing it.
---   3. NO DITHER. A ramp needs noise on top of it or the quantised steps are clean, continuous
---      horizontal lines. The only noise source this project has for free is the STAR FIELD (no
---      asset id, no part, zero replication cost) - and `StarCount` can only be set as a whole
---      number, so the dither is raised 3000 -> 5400 stars (+80% samples over the same dome,
---      ~1 star per 6.4 square degrees) and spread across the ramp as the sun goes down.
--- Density 0.35 -> 0.30 is the coarse knob behind all three: less participating medium means the
--- scattering term contributes less of the frame, so the banded ramp carries less of the sky.
+--      - the "crude horizontal band" the first critic photographed. Night air over the estuary is
+--      calmer and there is no sun to back-light it, so it drops 2.2 -> 1.2, which flattens the
+--      horizon step instead of drawing it.
+--   3. DENSITY. The coarse knob behind both: less participating medium means the scattering term
+--      contributes less of the frame, so the banded ramp carries less of the sky: 0.35 -> 0.22.
+-- Stars are NOT a dither (round-12 argued they were): a star is a POINT, and a point does not break a
+-- continuous ramp's steps, it only adds texture on top. The night field is therefore SPARSER
+-- (3,000 -> 2,400), which is also cheaper to draw - 5,400 sprites over a flat dome read as speckle.
 --
 -- THE DAY IS UNTOUCHED. Every verified daylight / golden frame was judged with density 0.35,
 -- glare 0.25, haze 2.2 and 3000 stars, and that is exactly what `at(0)` returns - the CORE-07
@@ -47,7 +50,8 @@ export type SkyGrade = {
 	glare: number,
 	-- Atmosphere.Haze: the horizon band and its hard lower edge.
 	haze: number,
-	-- Sky.StarCount: the only free dither this project has over a night ramp.
+	-- Sky.StarCount: the night star FIELD (texture on the dome, not a dither of the ramp - see
+	-- the header). Round-13 #2 made it sparser as the sky went flat.
 	starCount: number,
 }
 
@@ -58,16 +62,17 @@ local DAY_HAZE = 2.2
 local DAY_STAR_COUNT = 3000
 
 -- ── the night grade (round-12 de-band) ───────────────────────────────────────────────────────
--- Density: the round-11 critic's own note asked for "a dithered atmosphere"; 0.30 is the lightest
--- value that still leaves visible air over the plate at the aerial eye (0.25 was tested on paper as
--- "clear" but the §7 haze look is part of the mood, and the glow layer already carries the plate).
-local NIGHT_DENSITY = 0.3
--- Glare: halved. The lobe is the strongest ramp in a night frame and nothing warm is needed from it.
-local NIGHT_GLARE = 0.12
--- Haze: the horizon band is flattened, not deleted - the far ring still reads through it.
-local NIGHT_HAZE = 1.7
--- Stars: +80% dither over the same dome. Even, whole number: `StarCount` is an integer property.
-local NIGHT_STAR_COUNT = 5400
+-- Density: the bright city below is what needs air over it; 0.22 is the lightest value that still
+-- leaves visible atmosphere over the plate at the aerial eye (~230 studs), and it narrows the
+-- quantisation range the scattering term contributes.
+local NIGHT_DENSITY = 0.22
+-- Glare: the concentric-ring generator, moved below the visible range. 0.03 is a whisper of
+-- directional light, not an iso-luminance set.
+local NIGHT_GLARE = 0.03
+-- Haze: the far ring still reads through the horizon, without a bright band of its own.
+local NIGHT_HAZE = 1.2
+-- Stars: a sparse field on a near-flat dome. Even, whole number: `StarCount` is an integer property.
+local NIGHT_STAR_COUNT = 2400
 
 local NightSkyGrade = {}
 
@@ -95,7 +100,7 @@ function NightSkyGrade.at(darkness: number): SkyGrade
 		density = DAY_DENSITY + (NIGHT_DENSITY - DAY_DENSITY) * t,
 		glare = DAY_GLARE + (NIGHT_GLARE - DAY_GLARE) * t,
 		haze = DAY_HAZE + (NIGHT_HAZE - DAY_HAZE) * t,
-		-- Integer property: round rather than truncate so the dither never lags the ramp by a star.
+		-- Integer property: round rather than truncate so the field never lags the ramp by a star.
 		starCount = math.floor(DAY_STAR_COUNT + (NIGHT_STAR_COUNT - DAY_STAR_COUNT) * t + 0.5),
 	}
 end
@@ -108,7 +113,8 @@ function NightSkyGrade.isNightGrade(grade: SkyGrade, epsilon: number?): boolean
 		and math.abs(grade.glare - NIGHT_GLARE) <= tolerance
 end
 
---- How many times more dither samples a grade carries over the day sky (1.0 = no extra dither).
+--- How dense a grade's star field is against the day sky (1.0 = the day field; the night grade is
+--- deliberately BELOW 1 since round-13 #2, because a flat dome wants fewer sprites, not more).
 function NightSkyGrade.ditherRatio(grade: SkyGrade): number
 	return grade.starCount / DAY_STAR_COUNT
 end

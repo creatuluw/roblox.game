@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T00:05:53.937Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04:06:22.720Z.
 
 ## Recent Decisions
 
@@ -49,6 +49,8 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T00
 
 ## Recent Learnings — development patterns
 
+- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-r… (2026-12-04)
+- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by `ANIMATION.radiusStuds=80` around the CAMERA and capped… (2026-12-04)
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-04)
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-04)
 - [Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer](learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent (2026-12-03)
@@ -67,8 +69,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T00
 - [Rojo plugin 'Edit tree is stale' disconnect](learnings/rojo-plugin-edit-tree-is-stale-disconnect.md) — During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-us… (2026-12-02)
 - [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance cri… (2026-12-02)
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named `nul`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
-- [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife `supervise()` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
-- [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing `blockId=B44` to `Business.place` silently fell through to auto-pick because the function never read `blockId`. Now resolves the nam… (2026-12-02)
 
 ## Architecture
 

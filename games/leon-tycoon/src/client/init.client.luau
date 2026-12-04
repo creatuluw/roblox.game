@@ -767,11 +767,24 @@ local function onQACommand(action: unknown, args: unknown): ()
 	if name == "Camera.spec" then
 		-- Deterministic-capture contract (round-07): named poses so every critic session frames
 		-- identically. Poses MUST match QACommandSet.CAMERA_POSES (validated server-side already).
+		--
+		-- ROUND-13 (B11/A1 residual): the AERIAL pose had been stranded two rounds behind the world.
+		-- Round-10 built its rig at (520,300,430) but this table still held round-08's (636,420,508),
+		-- and round-12 moved the rig again to (573,190,393) -> (420,0,208) — the pose that puts the
+		-- island at 69.5% of the 1690 x 1080 capture with the horizon in frame. The numbers below are
+		-- WorldGenPlan.AERIAL_EYE / AERIAL_TARGET verbatim (they are exported and the spec pins their
+		-- fill), so the aerial capture frames the plate instead of the void behind it.
+		--
+		-- GOLDEN gets its OWN composition instead of duplicating `street`: it is the bakery-corner
+		-- cluster at 16:45 — LifePlan's bakery-corner beat camera, eye (60,11,60) looking at
+		-- (76,9,76), a 22-stud look distance that lands the frame on the four-way corner the bakery
+		-- sits on (seven pedestrians and four cars are reserved inside it). With round-13's compressed
+		-- dusk curve that instant is darkness 0, i.e. the plain day palette in late-afternoon light.
 		local poseNames: { [string]: { pos: Vector3, look: Vector3 } } = {
-			aerial = { pos = Vector3.new(636, 420, 508), look = Vector3.new(336, 0, 208) },
+			aerial = { pos = Vector3.new(573, 190, 393), look = Vector3.new(420, 0, 208) },
 			street = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
 			plaza = { pos = Vector3.new(280, 10, 246), look = Vector3.new(280, 6, 208) },
-			golden = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
+			golden = { pos = Vector3.new(60, 11, 60), look = Vector3.new(76, 9, 76) },
 			-- night-street beat uses the avenue camera (the LIT street): same framing, 22:00.
 			-- night = the night-street BEAT camera (the lit avenue — same framing the pose beats
 			-- reserve actors for), evaluated at 22:00.

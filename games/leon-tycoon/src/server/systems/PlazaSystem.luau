@@ -45,6 +45,7 @@
 -- the plaza rim instead of being deleted, so the avenue keeps its name plates.
 
 local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
@@ -179,6 +180,12 @@ local GLOBE_LIGHT_RANGE = 26
 -- Board faces: 40 px per stud keeps a 16x6 wall at 640x240 px, which is enough for a top-25 list.
 -- 72 px/stud on a 16 x 8.5-stud board = 1152 x 612 px: the resolution a six-row board needs before
 -- typography even matters (was 40, i.e. 640 x 240 px for the whole wall).
+--
+-- ROUND-13 (round-12 gap A7): the boards now draw on a FixedSize canvas whose size is
+-- `studs x BOARD_PIXELS_PER_STUD x CityLogic.wallCanvasScale(distance)` (1.5x base, 3x inside 30
+-- studs). PixelsPerStud stays set as the density REFERENCE the scale multiplies — FixedSize ignores
+-- it — so the row glyphs are rasterised at up to 216 px/stud where a player stands close enough to
+-- read them, and at the base 108 px/stud from the plaza pose.
 local BOARD_PIXELS_PER_STUD = 72
 local BOARD_INK = SLATE
 local BOARD_WELL_ALPHA = 0.08 -- empty wells read as panels, not as holes
@@ -355,8 +362,18 @@ local function makeBoardSurface(part: BasePart): SurfaceGui
 	-- Face Front is -Z, and every board part is built with faceTowards(), so Front is the readable
 	-- face without a second rotation to reason about.
 	surface.Face = Enum.NormalId.Front
-	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	-- ROUND-13 / A7: a FixedSize canvas, because the row glyphs are bound in WORLD space
+	-- (CityLogic.wallRowMetrics) and the only lever left is how many texture pixels those studs get.
+	-- The base scale is 1.5x; the proximity watch below doubles it where a player can read it.
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	surface.PixelsPerStud = BOARD_PIXELS_PER_STUD
+	local baseWidth, baseHeight = CityLogic.wallCanvasSize(
+		part.Size.X,
+		part.Size.Y,
+		BOARD_PIXELS_PER_STUD,
+		CityLogic.wallCanvasScale(nil)
+	)
+	surface.CanvasSize = Vector2.new(baseWidth, baseHeight)
 	-- Self-lit: a leaderboard must be readable at night without turning into a neon sign.
 	surface.LightInfluence = 0
 	surface.AlwaysOnTop = false
@@ -1205,6 +1222,87 @@ local function boardSurface(model: Model): SurfaceGui?
 	return surface
 end
 
+--- ROUND-13 / A7: the proximity canvas. `CityLogic.wallCanvasScale` is the contract (1.5x base at
+--- 120 studs and beyond, doubling to 3x inside 30) and this is only the engine half: read the
+--- nearest player's distance to the wall, snap the scale to a step so a walking player does not
+--- write every frame, and set the FixedSize canvas. Idempotent — the same step writes the same
+--- numbers — and it records what it did on the wall so a probe reads it instead of guessing.
+local WALL_CANVAS_QUANTUM = 0.25
+local WALL_CANVAS_POLL_SECONDS = 0.5
+
+local function snappedCanvasScale(distance: number): number
+	local raw = CityLogic.wallCanvasScale(distance)
+	local base = CityLogic.PLAZA_WALL.canvasBaseScale
+	local steps = math.floor((raw - base) / WALL_CANVAS_QUANTUM + 0.5)
+	return base + steps * WALL_CANVAS_QUANTUM
+end
+
+--- Nearest player distance to a point, or math.huge when nobody has a character (an empty server
+--- renders the base canvas; there is nobody to read it).
+local function nearestPlayerDistance(position: Vector3): number
+	local nearest = math.huge
+	for _, player in Players:GetPlayers() do
+		local character = player.Character
+		local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+		if root ~= nil and root:IsA("BasePart") then
+			nearest = math.min(nearest, (root.Position - position).Magnitude)
+		end
+	end
+	return nearest
+end
+
+--- Apply one canvas scale to one wall. Returns the line it set, or nil when the wall is not built as
+--- expected (a missing surface must not throw out of the watch loop).
+local function applyWallCanvas(target: WallTarget, scale: number): string?
+	local surface = boardSurface(target.model)
+	if surface == nil then
+		return nil
+	end
+	local panel = surface.Parent
+	if panel == nil or not panel:IsA("BasePart") then
+		return nil
+	end
+	local width, height =
+		CityLogic.wallCanvasSize(panel.Size.X, panel.Size.Y, BOARD_PIXELS_PER_STUD, scale)
+	local canvas = Vector2.new(width, height)
+	if surface.CanvasSize ~= canvas then
+		surface.CanvasSize = canvas
+	end
+	target.model:SetAttribute("canvasScale", scale)
+	target.model:SetAttribute("canvasPixels", `{width}x{height}`)
+	return `x{string.format("%.2f", scale)} {width}x{height} px`
+end
+
+--- Poll the nearest player's distance to both walls and move each canvas to its scale step. The
+--- two walls sit in a V, so each gets its own distance (a player at one board is 50 studs from the
+--- other). Runs at 2 Hz, writes only on a step change, and prints that change once.
+local function startCanvasWatch(): ()
+	task.spawn(function()
+		local last: { [number]: number } = {}
+		while true do
+			task.wait(WALL_CANVAS_POLL_SECONDS)
+			for index, target in wallTargets do
+				local canvasSurface = boardSurface(target.model)
+				local panel = if canvasSurface ~= nil then canvasSurface.Parent else nil
+				if panel ~= nil and panel:IsA("BasePart") then
+					local distance = nearestPlayerDistance(panel.Position)
+					local scale = snappedCanvasScale(distance)
+					if last[index] ~= scale then
+						last[index] = scale
+						local line = applyWallCanvas(target, scale)
+						if line ~= nil then
+							local nearest = if distance == math.huge
+								then "no player in the city"
+								else `nearest player {math.floor(distance + 0.5)} studs`
+							print(`[plaza] wall canvas {target.model.Name} -> {line} ({nearest})`)
+						end
+					end
+				end
+			end
+		end
+	end)
+end
+
 --- The container inside `parent` that holds one repaint's Instances (cleared on every repaint).
 local function boardContent(parent: Instance): Frame
 	local existing = parent:FindFirstChild(BOARD_CONTENT)
@@ -1690,6 +1788,8 @@ function PlazaSystem.init(): ()
 	-- to the sample boards so they are never dark.
 	local boards = resolveBoards()
 	startBoardWatch(boards)
+	-- ROUND-13 / A7: the row canvases follow the nearest player (1.5x base, up to 3x inside 30 studs).
+	startCanvasWatch()
 	print(
 		`[PlazaSystem] leaderboard walls wired ({#wallTargets} walls, `
 			.. `{if boards ~= nil then "LeaderboardSystem live boards" else "sample boards"})`

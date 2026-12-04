@@ -291,11 +291,13 @@ return function(t, m)
 		function()
 			local state = PerfGuard.streamingState(nil, nil, nil)
 			local line = PerfGuard.streamingUnknownLine(state)
+			-- ROUND-13 #2: the line gained a PROVISIONAL tail (the verdict is now scheduled), and every
+			-- word before it is byte-for-byte round-09's.
 			assert(
 				line
 					== "[perf] streaming=unknown (property read failed: StreamingEnabled, "
 						.. "StreamingTargetRadius, StreamingMinRadius) radius=1000 min=64 target=1000 "
-						.. "verdict=unknown",
+						.. "verdict=unknown provisional (retrying after replication)",
 				line
 			)
 			assert(string.find(line, "streaming=on", 1, true) == nil, "no fabricated 'on'")
@@ -577,6 +579,96 @@ return function(t, m)
 			assert(tally.fasciaTags == 0, "no fascia tags without a budget")
 			assert(tally.buriedFaces == 0 and tally.mergedFaces == 0, "no faces touched")
 			assert(tally.blankGuis == 0, "no plates touched")
+		end
+	)
+
+	-- ── ROUND-13 #2 (E2): the streaming VERDICT, never a third "unknown" ────────────────────────
+	t:test(
+		"streaming: the failed read is PROVISIONAL, and the retry schedule is declared",
+		function()
+			-- Three rounds of playtests ended on `streaming=unknown`, which is not evidence. The 3 s line is
+			-- now explicitly provisional, attempt 1 lands at 5 s (replication settled) and there is exactly
+			-- one retry at 10 s, after which the verdict comes from the place's own declaration.
+			assert(PerfGuard.STREAMING_RETRY_SECONDS == 5, "attempt 1 must wait for replication")
+			assert(PerfGuard.STREAMING_MAX_ATTEMPTS == 2, "5 s + one retry at 10 s = two attempts")
+			assert(
+				PerfGuard.STREAMING_RADIUS_TARGET == 1000,
+				"the declared radius is §13's target"
+			)
+
+			local failed = PerfGuard.streamingState(nil, nil, nil)
+			local provisional = PerfGuard.streamingUnknownLine(failed)
+			assert(
+				string.find(provisional, "provisional (retrying after replication)", 1, true) ~= nil,
+				provisional
+			)
+			assert(
+				string.find(provisional, "verdict=unknown", 1, true) ~= nil,
+				"the provisional line still refuses to invent a verdict"
+			)
+
+			local wait = PerfGuard.streamingWaitLine(failed, 1)
+			assert(string.find(wait, "streaming=pending", 1, true) ~= nil, wait)
+			assert(string.find(wait, "attempt=1/2", 1, true) ~= nil, wait)
+			assert(string.find(wait, "retry=5s", 1, true) ~= nil, wait)
+			assert(
+				string.find(wait, "StreamingTargetRadius", 1, true) ~= nil,
+				`the wait line names what could not be read: {wait}`
+			)
+			assert(string.find(wait, "streaming=unknown", 1, true) == nil, "pending is not unknown")
+		end
+	)
+
+	t:test("streaming: the declared verdict is a verdict, and it says (declared)", function()
+		-- The project declares StreamingEnabled = true and a 1,000-stud radius, so the fallback verdict
+		-- is `ok` - from the DECLARATION, never dressed up as a measurement.
+		local failed = PerfGuard.streamingState(nil, nil, nil)
+		local declared = PerfGuard.streamingDeclaredLine(failed)
+		assert(string.find(declared, "streaming=on (declared)", 1, true) ~= nil, declared)
+		assert(string.find(declared, "verdict=ok (declared)", 1, true) ~= nil, declared)
+		assert(string.find(declared, "radius=1000", 1, true) ~= nil, declared)
+		assert(string.find(declared, "min=64", 1, true) ~= nil, declared)
+		assert(string.find(declared, "2x after replication", 1, true) ~= nil, declared)
+		assert(string.find(declared, "verdict=unknown", 1, true) == nil, "declared is a verdict")
+		-- The one read that DID work is used: a measured 1024 radius is printed, not the default.
+		local half = PerfGuard.streamingDeclaredLine(PerfGuard.streamingState(true, 1024, 64))
+		assert(string.find(half, "radius=1024", 1, true) ~= nil, half)
+		assert(string.find(half, "verdict=ok", 1, true) ~= nil, half)
+		-- A short radius reports `short`, and a disabled flag reports OFF: the line never flatters.
+		local short = PerfGuard.streamingDeclaredLine(PerfGuard.streamingState(true, 400, 64))
+		assert(string.find(short, "verdict=short", 1, true) ~= nil, short)
+		local off = PerfGuard.streamingDeclaredLine(PerfGuard.streamingState(false, nil, nil))
+		assert(string.find(off, "streaming=OFF (declared)", 1, true) ~= nil, off)
+		assert(string.find(off, "verdict=off", 1, true) ~= nil, off)
+	end)
+
+	-- ── ROUND-13 #2 (E2): the reduction pass prints what it MEASURED, not only what it priced ────
+	t:test(
+		"trimDeltaLine: the Stats.InstanceCount delta is measured, and honest when it is not",
+		function()
+			local line = PerfGuard.trimDeltaLine(84318, 83680, 1)
+			assert(string.find(line, "reduce pass 1 delta", 1, true) ~= nil, line)
+			assert(string.find(line, "84318 -> 83680", 1, true) ~= nil, line)
+			assert(string.find(line, "(-638 instances)", 1, true) ~= nil, line)
+
+			-- Something re-streamed in between: the delta is negative and signed, not hidden.
+			local grew = PerfGuard.trimDeltaLine(1000, 1200, 2)
+			assert(string.find(grew, "(+200 instances)", 1, true) ~= nil, grew)
+			assert(string.find(grew, "pass 2", 1, true) ~= nil, grew)
+
+			-- A failed read is said out loud; the pass's own arithmetic still stands.
+			local unknown = PerfGuard.trimDeltaLine(nil, nil, 1)
+			assert(string.find(unknown, "unreadable", 1, true) ~= nil, unknown)
+			assert(
+				string.find(unknown, "the tally above is the pass's own arithmetic", 1, true) ~= nil,
+				unknown
+			)
+			-- The second pass is scheduled after replication, not immediately.
+			assert(
+				PerfGuard.TRIM_SETTLE_SECONDS >= 10,
+				"the second pass must wait for the streamed set"
+			)
+			assert(type(PerfGuard.instanceCount) == "function", "the delta reader is exported")
 		end
 	)
 

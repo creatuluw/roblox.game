@@ -722,7 +722,9 @@ local COMMANDS: { CommandSpec } = {
 	{
 		name = "Leaderboards.open",
 		summary = "Open the city map and swap its board for the LTY-20 leaderboards through the "
-			.. "client's own Boards chip, so a capture can show the boards OPEN.",
+			.. "client's own Boards chip, so a capture can show the boards OPEN. Round-13 (B9): it "
+			.. "first resets the map to the GRID with Map.open {} semantics, so the boards open with "
+			.. "NO selection - never a force-selected block beside them.",
 		args = {},
 		aliases = {},
 		example = "Leaderboards.open {}",

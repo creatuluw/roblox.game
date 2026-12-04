@@ -18,12 +18,18 @@
 --
 -- ROUND-11 #2 — THE WALK CYCLE (the one thing it DOES move, client-side): the server pivots one
 -- model per citizen and never rotates a limb, so an R6 rig would slide along the kerb with its arms
--- and legs straight. Every batch tick this module swings the four limbs of the nearest citizens
--- (within ANIMATION.radiusStuds = 80 studs of the camera, at most ANIMATION.maxNpcs = 24) ±35
--- degrees around their shoulders and hips, arms counter to legs. That is 96 CFrame writes per tick
--- at the cap, client-only, and it never replicates: the parts stay server-owned, the swing lives in
--- each client's own copy. Everyone further out keeps the server's walk bob. stats().animated says
--- how many are being swung right now.
+-- and legs straight. Every batch tick this module swings the four limbs of the citizens that own the
+-- most SCREEN (within ANIMATION.radiusStuds = 80 studs of the camera, at most ANIMATION.maxNpcs =
+-- 48) ±35 degrees around their shoulders and hips, arms counter to legs. That is 192 CFrame writes
+-- per tick at the cap, client-only, and it never replicates: the parts stay server-owned, the swing
+-- lives in each client's own copy. Everyone further out keeps the server's walk bob. stats().animated
+-- says how many are being swung right now.
+--
+-- ROUND-13 #2 (E4): 24 rigs against a 71-ped foreground meant the 47 nearest-looking citizens GLIDED
+-- while rigs behind them swung — the cap picked by plain radius is a ring, and a ring around a street
+-- camera contains more people than the frame does. Two changes, both here: the cap doubles to 48, and
+-- the recruitment order is `coverageScore` (apparent size x how close the citizen's bearing is to the
+-- camera axis) instead of raw distance, so the citizen filling a third of the frame is always posed.
 --
 -- TAKEOVER PATH (serverVisuals = false, Wave UI later): the server stops rendering and only
 -- simulates. This module then hides the local copies of the server's models (client-only
@@ -156,12 +162,15 @@ local PROXY_BUS_HEIGHT = 1.6
 -- CLIENT, and only where the eye can tell:
 --   * within ANIMATION.radiusStuds (80) of the camera: further away a 35-degree swing is a couple of
 --     pixels, and the server's walk bob already carries the motion;
---   * at most ANIMATION.maxNpcs (24) of the NEAREST citizens, so a crowded plaza costs a bounded
---     number of CFrame writes per tick;
+--   * at most ANIMATION.maxNpcs (48) of the citizens with the most SCREEN COVERAGE (nearest and
+--     nearest-to-the-camera-axis at once, see `coverageScore`), so the foreground always animates and
+--     a crowded plaza still costs a bounded number of CFrame writes per tick;
 --   * at the batch rate (10 Hz) with the decoded positions, so the swing never needs its own loop;
 --   * everyone else keeps the server's walk bob untouched — this never moves a model, only rotates
 --     the four limbs around their shoulders/hips.
--- Cost at the cap: 24 citizens x 4 limbs = 96 CFrame writes per tick (960/s), client-side only.
+-- Cost at the cap: 48 citizens x 4 limbs = 192 CFrame writes per tick (1,920/s), client-side only.
+-- That is the ceiling on a crowded kerb, not the norm: a street view recruits ~30-40, and the aerial
+-- pose (looking straight down, no usable horizontal bearing) degenerates to plain nearest-first.
 local CITIZEN_FOLDER_NAME = "Citizens"
 -- Limb name -> (which side, which way it swings). Arms and legs counter-swing, left and right are
 -- opposite, which is what makes it read as a walk instead of a shiver. The names are the rig's own
@@ -182,18 +191,27 @@ local LifeView = {}
 LifeView.ANIMATION = {
 	-- Only citizens this close to the camera get articulated limbs.
 	radiusStuds = 80,
-	-- Hard ceiling on simultaneously animated citizens (24 x 4 limbs = 96 CFrame writes/tick).
-	maxNpcs = 24,
+	-- Hard ceiling on simultaneously animated citizens (48 x 4 limbs = 192 CFrame writes/tick).
+	maxNpcs = 48,
+	-- ROUND-13 #2: the floor under a citizen's bearing weight in `coverageScore`, i.e. how much of a
+	-- rig's screen share survives being seen edge-on (90 degrees off the camera axis). 0.35 means a
+	-- citizen 1.7x further away has to be dead-centre to beat the near one at the edge of the frame —
+	-- near-first still wins ties, but a rig filling the middle of the shot is never dropped, and a rig
+	-- BEHIND the camera decays to zero instead of holding a slot at the cap.
+	cosFloor = 0.35,
 	-- Peak swing of a limb around its shoulder/hip, in degrees (the classic R6 walk is ~30-35).
 	swingDegrees = 35,
 	-- Swing rate in radians/second (~0.95 strides a second, a stroll).
 	radPerSec = 6,
 }
 
-local ANIM_RADIUS_STUDS = 80
-local ANIM_MAX_NPCS = 24
-local ANIM_SWING_RADIANS = math.rad(35)
-local ANIM_RAD_PER_SEC = 6
+-- ROUND-13 #2: read from the exported table instead of being restated, so the budget a critic reads
+-- off `LifeView.ANIMATION` and the budget the loop obeys cannot drift apart.
+local ANIM_RADIUS_STUDS = LifeView.ANIMATION.radiusStuds
+local ANIM_MAX_NPCS = LifeView.ANIMATION.maxNpcs
+local ANIM_COS_FLOOR = LifeView.ANIMATION.cosFloor
+local ANIM_SWING_RADIANS = math.rad(LifeView.ANIMATION.swingDegrees)
+local ANIM_RAD_PER_SEC = LifeView.ANIMATION.radPerSec
 -- Golden-ratio-ish phase offset per citizen id: neighbours never swing in lockstep, and no state is
 -- carried between ticks (the angle is a closed form of clock + id).
 local ANIM_PHASE_STEP = 2.399
@@ -222,6 +240,41 @@ end
 --- animation state and a replay at the same clock looks the same.
 function LifeView.swingAngle(clock: number, id: number): number
 	return math.sin(clock * ANIM_RAD_PER_SEC + id * ANIM_PHASE_STEP) * ANIM_SWING_RADIANS
+end
+
+--- ROUND-13 #2 (E4): how much of the FRAME a citizen standing at (`dx`, `dz`) from the camera owns.
+---
+--- Why not distance: a citizen's apparent area falls as 1/d², but a citizen outside the frustum owns
+--- nothing however close it is, and round-12's radius-ordered cap spent rigs on the crowd BEHIND the
+--- camera while the ped filling the foreground slid. Solid angle is the honest quantity, and for a
+--- billboard-ish rig it is (1/d²) x (bearing weight). Pure, so the ranking is spec-pinned without a
+--- DataModel.
+---
+--- `forwardX`/`forwardZ` is the camera's LookVector flattened to XZ and normalised (0,0 when the
+--- camera looks straight down: an aerial frame has no usable bearing, and the score then degenerates
+--- to plain nearest-first, which is the right answer for a top-down shot).
+---
+--- Returns a LARGER number for a citizen that owns more screen; 0 is impossible, a citizen exactly at
+--- the camera returns math.huge.
+function LifeView.coverageScore(
+	dx: number,
+	dz: number,
+	distSq: number,
+	forwardX: number,
+	forwardZ: number
+): number
+	if distSq <= 1e-6 then
+		return math.huge
+	end
+	local bearing = (dx * forwardX + dz * forwardZ) / math.sqrt(distSq)
+	-- Bearing weight: dead ahead keeps the whole 1/d², edge-on keeps cosFloor of it, and the half of
+	-- the world BEHIND the camera decays from cosFloor to 0 (a rig the player cannot see must never
+	-- outrank one walking through the frame). The two halves join at bearing 0, so a citizen crossing
+	-- the camera plane does not jump its rank.
+	local weight = if bearing >= 0
+		then ANIM_COS_FLOOR + (1 - ANIM_COS_FLOOR) * math.min(bearing, 1)
+		else ANIM_COS_FLOOR * (1 + bearing)
+	return weight / distSq
 end
 
 --- Count a list of kind strings, keeping the three known kinds visible at zero.
@@ -560,6 +613,22 @@ function LifeView.start(deps: StartDeps): Handle
 		return position.X, position.Z
 	end
 
+	--- ROUND-13 #2: the camera's forward bearing, flattened to the ground plane and normalised.
+	--- Returns (0, 0) when there is no camera or it looks straight down (an aerial frame): the yaw of
+	--- a top-down camera is meaningless, and every citizen is then ranked by distance alone.
+	local function cameraForward(): (number, number)
+		local camera = workspace.CurrentCamera
+		if camera == nil then
+			return 0, 0
+		end
+		local look = camera.CFrame.LookVector
+		local length = math.sqrt(look.X * look.X + look.Z * look.Z)
+		if length < 1e-3 then
+			return 0, 0
+		end
+		return look.X / length, look.Z / length
+	end
+
 	-- ── ROUND-11 #2: the walk cycle, on the SERVER's models (serverVisuals = true) ──────────────
 	-- State: id -> model index of the life layer's Citizens folder, id -> that model's four limbs,
 	-- and the set of citizens currently mid-stride. All of it is rebuilt lazily when the pool is
@@ -574,18 +643,21 @@ function LifeView.start(deps: StartDeps): Handle
 	local citizenDirty = true
 	local citizenAdded: RBXScriptConnection? = nil
 	local citizenRemoved: RBXScriptConnection? = nil
-	-- Nearest-citizen selection, reused every tick (no per-tick allocation).
+	-- Screen-coverage selection, reused every tick (no per-tick allocation). Slot 1 is the citizen
+	-- that owns the most screen, slot `nearestCount` the one that owns the least.
 	local nearestIds: { number } = table.create(ANIM_MAX_NPCS)
-	local nearestDist: { number } = table.create(ANIM_MAX_NPCS)
+	local nearestScore: { number } = table.create(ANIM_MAX_NPCS)
 	local nearestCount = 0
 
-	--- Offer one citizen to the "nearest ANIM_MAX_NPCS" list (insertion, worst one falls off).
-	local function offer(id: number, distance: number): ()
-		if nearestCount == ANIM_MAX_NPCS and distance >= nearestDist[ANIM_MAX_NPCS] then
+	--- ROUND-13 #2: offer one citizen to the "most screen coverage" list (insertion, ascending by
+	--- score, worst one falls off the end). Round-11 was the same insertion ordered by distance; the
+	--- only change is WHAT the key is, so the cost per citizen stays a few comparisons.
+	local function offer(id: number, score: number): ()
+		if nearestCount == ANIM_MAX_NPCS and score <= nearestScore[nearestCount] then
 			return
 		end
 		local index = nearestCount
-		while index >= 1 and nearestDist[index] > distance do
+		while index >= 1 and nearestScore[index] < score do
 			index -= 1
 		end
 		local slot = index + 1
@@ -594,10 +666,10 @@ function LifeView.start(deps: StartDeps): Handle
 		end
 		for move = nearestCount, slot + 1, -1 do
 			nearestIds[move] = nearestIds[move - 1]
-			nearestDist[move] = nearestDist[move - 1]
+			nearestScore[move] = nearestScore[move - 1]
 		end
 		nearestIds[slot] = id
-		nearestDist[slot] = distance
+		nearestScore[slot] = score
 	end
 
 	--- Swing one rig's limbs around their joints. angle 0 is the rest pose (limbs hanging straight),
@@ -755,9 +827,9 @@ function LifeView.start(deps: StartDeps): Handle
 		animatedCount -= 1
 	end
 
-	--- One walk-cycle tick, driven by the batch we just decoded: pick the nearest citizens inside
-	--- ANIMATION.radiusStuds (max ANIMATION.maxNpcs), swing the ones that are already animated, and
-	--- give the rest pose back to everybody who left. Never runs while a takeover owns the visuals.
+	--- One walk-cycle tick, driven by the batch we just decoded: score every citizen inside
+	--- ANIMATION.radiusStuds by `coverageScore`, pose the top ANIMATION.maxNpcs, and give the rest
+	--- pose back to everybody who left. Never runs while a takeover owns the visuals.
 	local function animateCitizens(batch: Batch): ()
 		if not cache.serverVisuals then
 			stopAnimating()
@@ -767,6 +839,7 @@ function LifeView.start(deps: StartDeps): Handle
 			return
 		end
 		local originX, originZ = cameraOrigin()
+		local forwardX, forwardZ = cameraForward()
 		local reach = ANIM_RADIUS_STUDS * ANIM_RADIUS_STUDS
 		nearestCount = 0
 		for _, entry in batch.entries do
@@ -775,7 +848,7 @@ function LifeView.start(deps: StartDeps): Handle
 				local dz = entry.z - originZ
 				local distance = dx * dx + dz * dz
 				if distance <= reach then
-					offer(entry.id, distance)
+					offer(entry.id, LifeView.coverageScore(dx, dz, distance, forwardX, forwardZ))
 				end
 			end
 		end
@@ -1015,8 +1088,9 @@ function LifeView.start(deps: StartDeps): Handle
 		if not cache.serverVisuals then
 			updateTargets(batch)
 		else
-			-- ROUND-11 #2: the walk cycle. The server never rotates a limb, so this client does — for
-			-- the nearest ANIMATION.maxNpcs citizens within ANIMATION.radiusStuds, at the batch rate.
+			-- ROUND-11 #2 walk cycle (round-13 #2: recruited by screen coverage, see `coverageScore`).
+			-- The server never rotates a limb, so this client does: for the ANIMATION.maxNpcs citizens
+			-- inside ANIMATION.radiusStuds that own the most screen, at the batch rate.
 			animateCitizens(batch)
 		end
 	end

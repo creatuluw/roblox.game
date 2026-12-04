@@ -401,6 +401,64 @@ return function(t, m)
 		end
 	)
 
+	-- ── ROUND-13 #2 (E4): gait recruitment by SCREEN COVERAGE ────────────────────────────────────
+	-- Round-12 capped the walk cycle at 24 rigs picked by raw radius, so a 71-ped foreground had 47
+	-- gliding citizens while rigs behind the camera swung. The cap doubles and the key becomes
+	-- `coverageScore` (apparent size x bearing weight). These are the properties that claim rests on.
+	t:test("coverageScore: the frame-owning citizen outranks the merely near one", function()
+		-- Camera at the origin looking down -Z (a street camera facing north).
+		local fwdX, fwdZ = 0, -1
+		local function score(x: number, z: number): number
+			local distSq = x * x + z * z
+			return LifeView.coverageScore(x, z, distSq, fwdX, fwdZ)
+		end
+		local deadAheadNear = score(0, -10) -- 10 studs ahead: the ped filling the frame
+		local deadAheadFar = score(0, -20) -- 20 studs ahead: a quarter of the screen area
+		local besideNear = score(10, 0) -- 10 studs to the side, edge of the frame
+		local behind = score(0, 10) -- 10 studs BEHIND the camera: owns no screen
+		assert(deadAheadNear > deadAheadFar, "apparent area must fall with distance")
+		-- The round-12 bug in one assertion: the near ped at the edge of the frame lost to a ped the
+		-- camera could not even see. Now the ahead one wins at the same distance, and a 20-stud
+		-- dead-ahead ped still beats a 10-stud one seen exactly edge-on.
+		assert(deadAheadNear > besideNear, "bearing must count as well as distance")
+		-- cosFloor 0.35 means dead-centre is worth ~1.69x the distance of an edge-on ped: a centred
+		-- citizen 1.4x further out still beats the one at the frame edge.
+		assert(score(0, -14) > besideNear, "a centred ped 1.4x further out is still worth posing")
+		assert(besideNear > behind, "behind the camera is worth less than edge-on")
+		-- Edge-on keeps the declared floor of the near ped's share, not zero: a citizen walking past
+		-- the camera at arm's length animates even at 90 degrees.
+		local floor = LifeView.ANIMATION.cosFloor
+		assert(
+			math.abs(besideNear - floor / 100) < 1e-9,
+			`edge-on score {besideNear} is not cosFloor/d^2`
+		)
+		assert(floor > 0 and floor < 1, `cosFloor {floor} must be a fraction`)
+	end)
+
+	t:test("coverageScore: a straight-down camera falls back to nearest-first", function()
+		-- Looking straight down (the aerial pose) gives no usable bearing: forward is (0,0) and every
+		-- citizen is then ranked by distance alone - the right answer for a top-down frame.
+		local near = LifeView.coverageScore(0, -5, 25, 0, 0)
+		local far = LifeView.coverageScore(0, -50, 2500, 0, 0)
+		assert(near > far, "the aerial fallback is not nearest-first")
+		local a = LifeView.coverageScore(3, 4, 25, 0, 0)
+		local b = LifeView.coverageScore(-3, -4, 25, 0, 0)
+		assert(math.abs(a - b) < 1e-12, "the aerial fallback is direction-dependent")
+		-- A citizen exactly at the camera owns the whole frame (and must never divide by zero).
+		assert(LifeView.coverageScore(0, 0, 0, 0, -1) == math.huge, "zero distance is not infinite")
+	end)
+
+	t:test("the walk-cycle budget is 48 rigs, and the cost is stated in limbs", function()
+		local animation = LifeView.ANIMATION
+		assert(animation.maxNpcs == 48, `the gait cap is {animation.maxNpcs}, not 48`)
+		assert(
+			animation.maxNpcs * 4 == 192,
+			"four limbs per rig is the write budget the header quotes"
+		)
+		assert(animation.radiusStuds == 80, "the radius gate moved")
+		assert(animation.swingDegrees == 35, "the swing peak moved")
+	end)
+
 	t:test("LifeView.clampRange: nil/0/NaN mean everything, a real request is sane", function()
 		assert(LifeView.clampRange(nil) == 0, "no request = no filter")
 		assert(LifeView.clampRange(0) == 0, "0 = no filter")

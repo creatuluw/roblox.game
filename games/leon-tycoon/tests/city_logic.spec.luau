@@ -976,17 +976,23 @@ return function(t, m)
 				`{case.label} map tint is not more saturated than the world tint`
 			)
 
-			-- The composite is what a player sees (25% transparent carpet over asphalt).
+			-- The composite is the harmony tint measured on the carpets' 75%-coverage figure over
+			-- asphalt. ROUND-13 (A4): the street carpet no longer wears THIS tint — it wears the pastel
+			-- wash of the same hue (ownerCarpetTint, pinned in its own test below) — so these bounds
+			-- are the OUTLINE plate family's window (the plate keeps the full harmony blend), not the
+			-- street carrier's. The floor half is the harmony's own chroma, kept so the eight slots
+			-- stay tints; the street contract (calm composite + brightness lift over an empty strip)
+			-- lives in the pastel-wash test.
 			local seen = CityLogic.carpetComposite(tint)
-			checkRgb(seen, `{case.label} carpet composite`)
+			checkRgb(seen, `{case.label} harmony composite`)
 			local seenSat = CityLogic.saturation(seen)
 			assert(
 				seenSat >= CityLogic.OWNED_CARPET_MIN_SATURATION,
-				`{case.label} owned carpet composites to {seenSat}, below the ownership floor`
+				`{case.label} harmony tint composites to {seenSat}, below the tint floor`
 			)
 			assert(
 				seenSat <= 0.48,
-				`{case.label} owned carpet composites to {seenSat} — still neon`
+				`{case.label} harmony tint composites to {seenSat} — still neon`
 			)
 
 			hues[math.floor(CityLogic.hueDegrees(tint) / 30 + 0.5) % 12] = true
@@ -1004,7 +1010,7 @@ return function(t, m)
 				assert(l1(map[a], map[b]) >= 60, `map tints {a} and {b} are too close`)
 				local seenA = CityLogic.carpetComposite(world[a])
 				local seenB = CityLogic.carpetComposite(world[b])
-				assert(l1(seenA, seenB) >= 38, `owned carpets {a} and {b} are too close`)
+				assert(l1(seenA, seenB) >= 38, `harmony composites {a} and {b} are too close`)
 			end
 		end
 
@@ -1083,17 +1089,20 @@ return function(t, m)
 		end
 
 		-- The two ends are separated by construction, on the same asphalt: an empty strip recedes,
-		-- a bought one does not.
+		-- a bought one does not. ROUND-13 (A4): the STREET separation is the pastel wash's brightness
+		-- lift (pinned in the A4 test); these lines keep the harmony tint (the outline plate's colour)
+		-- on the same asphalt figure, so the plate family never collapses into the empty strips it
+		-- hangs above.
 		local emptySeen = CityLogic.carpetComposite(CityLogic.unownedCarpetTint(cream))
 		for _, case in ownerTints() do
 			local ownedSeen = CityLogic.carpetComposite(CityLogic.ownerWorldTint(case.rgb))
 			assert(
 				l1(ownedSeen, asphalt) >= 90,
-				`{case.label} owned carpet is only {l1(ownedSeen, asphalt)} from the asphalt`
+				`{case.label} harmony tint is only {l1(ownedSeen, asphalt)} from the asphalt`
 			)
 			assert(
 				l1(ownedSeen, emptySeen) >= 60,
-				`{case.label} owned and un-owned carpets are {l1(ownedSeen, emptySeen)} apart`
+				`{case.label} harmony tint and un-owned carpet are {l1(ownedSeen, emptySeen)} apart`
 			)
 		end
 	end)
@@ -1390,18 +1399,21 @@ return function(t, m)
 					`{case.label} world tint is not calmer than the raw colour`
 				)
 
-				-- Ownership still reads against un-owned land: the composite (25% transparent carpet over
-				-- asphalt) must beat the un-owned carpet ceiling of 0.30 saturation, and the opaque plate
-				-- keeps the full world tint on top of that.
+				-- Ownership still reads against un-owned land: on the round-12 75%-coverage carpet figure
+				-- the tint must beat the un-owned carpet ceiling of 0.30 saturation. ROUND-13 (A4): the
+				-- street carpet moved to the pastel wash (ownerCarpetTint — the A4 test pins ITS street
+				-- contract: calm composite + a brightness lift over an empty strip); this composite is
+				-- now the outline plate family's window, kept so the round-12 numbers stay comparable.
+				-- The opaque plate keeps the full world tint on top of that.
 				local seen = CityLogic.carpetComposite(round12)
 				local seenSat = CityLogic.saturation(seen)
 				assert(
 					seenSat > 0.3,
-					`{case.label} owned carpet composites to {seenSat}, at/below the un-owned ceiling`
+					`{case.label} harmony composite lands at {seenSat}, at/below the un-owned ceiling`
 				)
 				assert(
 					seenSat >= CityLogic.OWNED_CARPET_MIN_SATURATION,
-					`{case.label} owned carpet composites to {seenSat}, below the round-12 floor`
+					`{case.label} harmony composite lands at {seenSat}, below the round-12 floor`
 				)
 				if seenSat < palest then
 					palest = seenSat
@@ -1700,5 +1712,220 @@ return function(t, m)
 			spec.plaqueWidthStuds >= innerSpan - 1,
 			`the plaque ({spec.plaqueWidthStuds}) is lost inside the leg span ({innerSpan})`
 		)
+	end)
+
+	t:test("owned carpets wear a PASTEL wash of the owner hue (round-13 / A4)", function()
+		-- round-12 critic, gap A4: "owned sidewalk bands at sat 0.50 / value 0.67 read as loud candy
+		-- pink, dominate streets 03/04/19" (it cost two blind A/B pairs). The strip is a 2.5-stud
+		-- kerb band, so the owned tint moved to the PASTEL end of the same hue: saturation capped at
+		-- 0.32 and HSV value pinned at 0.80. The floating outline plate keeps `ownerWorldTint`, and
+		-- every number below is measured on the 75%-coverage composite a player sees.
+		local cap = CityLogic.OWNER_CARPET_MAX_SATURATION
+		local value = CityLogic.OWNER_CARPET_TARGET_VALUE
+		assert(cap == 0.32, `carpet saturation cap is {cap}, expected 0.32`)
+		assert(value == 0.8, `carpet value target is {value}, expected 0.80`)
+		assert(
+			cap < CityLogic.OWNER_WORLD_MAX_SATURATION,
+			"the carpet wash is not calmer than the tint"
+		)
+		assert(value > 0.6, "the carpet wash is not a light wash")
+
+		local function hsvValue(rgb: { r: number, g: number, b: number }): number
+			return math.max(rgb.r, rgb.g, rgb.b) / 255
+		end
+
+		local washes: { { r: number, g: number, b: number } } = {}
+		local bins: { [number]: boolean } = {}
+		for userId = 1000, 1000 + CityLogic.ownerColorCount() - 1 do
+			local raw = CityLogic.ownerColor(userId)
+			local harmony = CityLogic.ownerWorldTint(raw)
+			local wash = CityLogic.ownerCarpetTint(raw)
+			checkRgb(wash, `ownerCarpetTint({userId})`)
+			table.insert(washes, wash)
+
+			-- The ceiling: no slot above 0.32 (the spec's own bound, under the 0.35 un-owned wall).
+			local sat = CityLogic.saturation(wash)
+			assert(
+				sat <= cap + 1e-9,
+				`owner {userId} wash is {sat} saturation, above the {cap} cap`
+			)
+			assert(sat <= 0.35, `owner {userId} wash is {sat} saturation, above 0.35`)
+			-- ...and it is still a TINT, not grey: the hue survived the pastel (the harmony blend's
+			-- hue, within rounding), so eight owners stay eight hues.
+			local hueShift =
+				CityLogic.hueDistance(CityLogic.hueDegrees(wash), CityLogic.hueDegrees(harmony))
+			assert(
+				hueShift <= 1.5,
+				`owner {userId} wash moved {hueShift} degrees off its harmony hue`
+			)
+			bins[math.floor(CityLogic.hueDegrees(wash) / 30 + 0.5) % 12] = true
+			-- The value is the other half of "pastel": light, not a painted lane.
+			assert(
+				math.abs(hsvValue(wash) - value) <= 1 / 255,
+				`owner {userId} wash value is {hsvValue(wash)}, expected {value}`
+			)
+
+			-- The composite: <= 0.35 (the world bound) and still carrying more chroma than asphalt.
+			local seen = CityLogic.carpetComposite(wash)
+			checkRgb(seen, `owner {userId} carpet composite`)
+			local seenSat = CityLogic.saturation(seen)
+			assert(seenSat <= 0.35, `owner {userId} carpet composites to {seenSat}, above 0.35`)
+			assert(
+				seenSat >= 0.15,
+				`owner {userId} carpet composites to {seenSat} - grey, not a tint`
+			)
+
+			-- OWNERSHIP STILL READS, by brightness: every owned strip is at least 10 Rec.601
+			-- luminance above the BRIGHTEST un-owned carpet, so a bought road cannot be mistaken
+			-- for an empty one (this replaces the chroma floor the loud version used).
+			for _, district in CityLogic.districtOrder() do
+				local empty = CityLogic.carpetComposite(
+					CityLogic.unownedCarpetTint(CityLogic.districtOutlineColor(district))
+				)
+				local lift = CityLogic.luminance(seen) - CityLogic.luminance(empty)
+				assert(
+					lift >= 10,
+					`owner {userId} reads only {lift} luminance above the {district} empty carpet`
+				)
+			end
+		end
+
+		assert(
+			#washes == CityLogic.ownerColorCount(),
+			`checked {#washes} owner slots, expected {CityLogic.ownerColorCount()}`
+		)
+		local distinct = 0
+		for _ in bins do
+			distinct += 1
+		end
+		assert(distinct >= 6, `only {distinct} distinct carpet hues, expected >= 6`)
+
+		-- Deterministic, and a second pass is BOUNDED but not identity (the harmony stage re-pulls
+		-- the hue) - so the contract is "call it once per paint", stated so nobody relies on a fixed
+		-- point that does not exist.
+		local raw = CityLogic.ownerColor(1000)
+		local wash = CityLogic.ownerCarpetTint(raw)
+		assert(
+			sameRgb(wash, CityLogic.ownerCarpetTint(raw)),
+			"ownerCarpetTint is not deterministic"
+		)
+		local twice = CityLogic.ownerCarpetTint(wash)
+		assert(
+			CityLogic.saturation(twice) <= cap + 1e-9
+				and math.abs(hsvValue(twice) - value) <= 1 / 255,
+			"a second pastel pass left the wash outside its own bounds"
+		)
+		-- Total: a grey owner colour (impossible in the palette) comes back essentially neutral. It
+		-- is not EXACTLY grey because the harmony stage blends it towards the value-matched
+		-- terracotta first (that is the world-tint contract), but the pastel cap keeps the trace at
+		-- the noise floor rather than inventing a hue from saturation 0.
+		local grey = CityLogic.ownerCarpetTint({ r = 128, g = 128, b = 128 })
+		assert(
+			CityLogic.saturation(grey) <= 0.05,
+			`a grey owner colour washed to {CityLogic.saturation(grey)} saturation`
+		)
+		assert(
+			math.abs(math.max(grey.r, grey.g, grey.b) / 255 - value) <= 1 / 255,
+			"a grey owner colour did not land on the pastel value"
+		)
+	end)
+
+	t:test("plaza wall row canvases scale with proximity (round-13 / A7)", function()
+		-- round-12 critic, gap A7: "leaderboard wall row text still illegible at plaza distance".
+		-- The rows are bound in WORLD space (1.03-stud cap, wallRowMetrics), so the remaining lever
+		-- is raster density: the row SurfaceGui draws on a FixedSize canvas that is 1.5x the
+		-- studs x px/stud reference and DOUBLES on approach. This pins that arithmetic.
+		local spec = CityLogic.PLAZA_WALL
+		assert(spec.canvasBaseScale == 1.5, `canvas base scale is {spec.canvasBaseScale}`)
+		assert(spec.canvasNearScale == 3, `canvas near scale is {spec.canvasNearScale}`)
+		assert(
+			spec.canvasNearScale == spec.canvasBaseScale * 2,
+			"the near canvas is not double the base"
+		)
+		assert(spec.canvasNearStuds == 30, `canvas near studs is {spec.canvasNearStuds}`)
+		assert(spec.canvasFarStuds == 120, `canvas far studs is {spec.canvasFarStuds}`)
+		assert(spec.canvasNearStuds < spec.canvasFarStuds, "the proximity ramp runs the wrong way")
+
+		-- Endpoints and the total cases a live loop can hand it (nil before the first player, NaN
+		-- from a missing character): never a throw, always a scale.
+		assert(
+			math.abs(CityLogic.wallCanvasScale(0) - spec.canvasNearScale) < 1e-9,
+			"a camera inside the wall is not at the near scale"
+		)
+		assert(
+			math.abs(CityLogic.wallCanvasScale(30) - spec.canvasNearScale) < 1e-9,
+			"the near radius is not at the near scale"
+		)
+		assert(
+			math.abs(CityLogic.wallCanvasScale(120) - spec.canvasBaseScale) < 1e-9,
+			"the far radius is not at the base scale"
+		)
+		assert(
+			math.abs(CityLogic.wallCanvasScale(5000) - spec.canvasBaseScale) < 1e-9,
+			"a distant camera is not at the base scale"
+		)
+		assert(
+			math.abs(CityLogic.wallCanvasScale(nil) - spec.canvasBaseScale) < 1e-9,
+			"a nil distance is not the base scale"
+		)
+		assert(
+			math.abs(CityLogic.wallCanvasScale(0 / 0) - spec.canvasBaseScale) < 1e-9,
+			"a NaN distance is not the base scale"
+		)
+		assert(
+			math.abs(CityLogic.wallCanvasScale(75) - 2.25) < 1e-9,
+			`the midpoint scale is {CityLogic.wallCanvasScale(75)}, expected 2.25`
+		)
+		-- Monotone non-increasing in distance: walking away can only ever shrink the canvas.
+		local previous = math.huge
+		for distance = 0, 200, 2.5 do
+			local scale = CityLogic.wallCanvasScale(distance)
+			assert(scale <= previous + 1e-9, `the canvas grows while walking away at {distance}`)
+			assert(
+				scale >= spec.canvasBaseScale - 1e-9 and scale <= spec.canvasNearScale + 1e-9,
+				`scale {scale} at {distance} studs is outside the base..near window`
+			)
+			previous = scale
+		end
+
+		-- The canvas itself: studs x px/stud x scale, rounded, clamped. The base is exactly 1.5x the
+		-- plain PixelsPerStud figure on the shipped 24 x 8.5 wall, and the near end doubles it again.
+		local baseW, baseH = CityLogic.wallCanvasSize(24, 8.5, 72, spec.canvasBaseScale)
+		assert(baseW == 2592 and baseH == 918, `base canvas is {baseW}x{baseH}, expected 2592x918`)
+		assert(
+			baseW == math.floor(24 * 72 * 1.5 + 0.5),
+			"the base canvas is not studs x px/stud x 1.5"
+		)
+		local nearW, nearH = CityLogic.wallCanvasSize(24, 8.5, 72, spec.canvasNearScale)
+		assert(
+			nearW == 5184 and nearH == 1836,
+			`near canvas is {nearW}x{nearH}, expected 5184x1836`
+		)
+		assert(
+			nearW == baseW * 2 and nearH == baseH * 2,
+			"the near canvas does not double the base"
+		)
+		-- ...and it is denser than the old PixelsPerStud-only figure in BOTH modes.
+		assert(baseW > 24 * 72 and nearW > baseW, "the row canvas is not denser than 72 px/stud")
+		-- Degenerate inputs clamp to a drawable canvas instead of erroring.
+		local tinyW, tinyH = CityLogic.wallCanvasSize(0, 0, 0, 0)
+		assert(tinyW == 1 and tinyH == 1, `a degenerate canvas is {tinyW}x{tinyH}, expected 1x1`)
+		local nanW = CityLogic.wallCanvasSize(0 / 0, 8.5, 72, 1.5)
+		assert(nanW == 1, `a NaN canvas width is {nanW}, expected the 1-pixel floor`)
+		local cappedW = CityLogic.wallCanvasSize(1000, 8.5, 72, 3)
+		assert(
+			cappedW == spec.canvasMaxPixels,
+			`a runaway canvas is {cappedW}, expected the {spec.canvasMaxPixels} ceiling`
+		)
+
+		-- The boot line names the canvas decision beside the caps it cannot move.
+		local line = CityLogic.describePlazaWall(8.5, 24)
+		assert(
+			string.find(line, "row canvas", 1, true) ~= nil,
+			`boot line omits the canvas: {line}`
+		)
+		assert(string.find(line, "x1.5 base", 1, true) ~= nil, `boot line: {line}`)
+		assert(string.find(line, "within 30 studs", 1, true) ~= nil, `boot line: {line}`)
+		assert(string.find(line, "1.03 stud cap", 1, true) ~= nil, `boot line: {line}`)
 	end)
 end

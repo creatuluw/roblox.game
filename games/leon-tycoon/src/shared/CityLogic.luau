@@ -30,6 +30,12 @@
 --   * ROUND-10 `STREET_PAINT` — the two-way street-name contract: which curb is the other curb of
 --     the same road, which way a curb's glyphs point, which canonical camera reads a plate, and
 --     the 0/180 degree turn that makes it read. CitySystem applies it; no part yaw changes.
+--   * ROUND-13 — `ownerCarpetTint` moves the owned CARPET off the harmony blend's top end onto a
+--     pastel wash of the same hue (sat <= 0.32, value 0.80) after the round-12 critic read full
+--     strips as candy pink; the outline plate keeps `ownerWorldTint`. `wallCanvasScale` /
+--     `wallCanvasSize` are the plaza wall rows' render-density decision: the rows' WORLD-space cap
+--     (1.03 studs) is a geometry bound no canvas can lift, so what these buy is texture density —
+--     1.5x the studs x px/stud reference at the plaza pose, 3x inside 30 studs.
 
 export type BandMix = {
 	low: number,
@@ -808,11 +814,14 @@ local OWNER_HARMONY_SWEEP_DEGREES = 180
 -- a player sees is the tint: every harmony floor below is measured on that composite, never on the
 -- bare Part.Color.
 local CARPET_COVERAGE = 0.75
--- An OWNED carpet has to clear this on the composite: ownership must read at a glance. After the
--- round-12 blend the eight slots composite at 0.328..0.439, and the lowest (canal teal) is still
--- above the 0.30 ceiling every un-owned carpet is held to — so 0.32 is the guard (the measured floor
--- minus rounding), not the target. Ownership separates by hue AND brightness on the street, and the
--- opaque outline plate plus the map swatch carry the primary read.
+-- An OWNED surface has to clear this on the 75%-coverage composite: ownership must read at a
+-- glance. This is the floor of the HARMONY tint (`ownerWorldTint` — the outline plate and the
+-- historical carpet pass): after the round-12 blend the eight slots composite at 0.328..0.439, and
+-- the lowest (canal teal) still sits above the 0.30 ceiling every un-owned carpet is held to, so
+-- 0.32 is the guard (the measured floor minus rounding), not the target. ROUND-13 / A4 leaves this
+-- constant to the plate on purpose: the CARPET now wears `ownerCarpetTint`, which sits at
+-- 0.219..0.304 on the composite and reads as the owned strip by BRIGHTNESS (>= 10 Rec.601
+-- luminance above the brightest empty carpet) plus hue instead of by chroma.
 local OWNED_CARPET_MIN_SATURATION = 0.32
 -- An UN-OWNED carpet additionally recedes towards the asphalt (round-05: an un-owned Uptown plum
 -- strip still read as a VIOLET band lying across the avenue, which the critic mistook for a violet
@@ -935,6 +944,80 @@ end
 function CityLogic.ownerMapTint(rgb: Rgb): Rgb
 	return { r = rgb.r, g = rgb.g, b = rgb.b }
 end
+
+-- ── ROUND-13 (round-12 gap A4): the pastel carpet wash ────────────────────────────────────
+--
+-- The round-12 critic: owned carpets at sat 0.50 / value 0.67 "read as loud candy pink" and
+-- dominated every street frame (it cost two A/B pairs). The strip is 2.5 studs wide and 56 long —
+-- a kerb stripe, not a surface — so it now wears the PASTEL end of the same owner hue instead of
+-- the harmony blend's top end: the hue is preserved (taken from `ownerWorldTint`, so the family
+-- read survives), saturation is capped at OWNER_CARPET_MAX_SATURATION, and the HSV value is pinned
+-- to OWNER_CARPET_TARGET_VALUE so the wash reads as a light tint rather than a painted lane.
+--
+-- The floating block outline keeps `ownerWorldTint` (0.45 pull / 0.50 ceiling) — ownership still
+-- shouts from altitude. On the street the carpet separates from an empty one by BRIGHTNESS:
+-- every owned wash composites >= 10 Rec.601 luminance above the brightest un-owned carpet
+-- (measured 133..157 vs 71..119 over the five districts), which is the same "hue AND brightness"
+-- contract round-12 wrote down, with the chroma moved off the loud end.
+local OWNER_CARPET_MAX_SATURATION = 0.32
+local OWNER_CARPET_TARGET_VALUE = 0.8
+local GREY_EPSILON = 1e-9
+
+--- HSV -> Rgb (hue in degrees, saturation and value in 0..1), rounded through the shared channel
+--- clamp. The inverse of `hueDegrees`/`saturation`, needed by the pastel wash; pure, deterministic
+--- and total (NaN hue reads as red, out-of-range channels clamp, never throws).
+local function hsvToRgb(hue: number, saturation: number, value: number): Rgb
+	local h = if hue == hue then hue % 360 else 0
+	local sat = math.clamp(if saturation == saturation then saturation else 0, 0, 1)
+	local val = math.clamp(if value == value then value else 0, 0, 1)
+	local chroma = val * sat
+	local x = chroma * (1 - math.abs((h / 60) % 2 - 1))
+	local m = val - chroma
+	local r, g, b = 0, 0, 0
+	if h < 60 then
+		r, g, b = chroma, x, 0
+	elseif h < 120 then
+		r, g, b = x, chroma, 0
+	elseif h < 180 then
+		r, g, b = 0, chroma, x
+	elseif h < 240 then
+		r, g, b = 0, x, chroma
+	elseif h < 300 then
+		r, g, b = x, 0, chroma
+	else
+		r, g, b = chroma, 0, x
+	end
+	return {
+		r = clampChannel((r + m) * 255),
+		g = clampChannel((g + m) * 255),
+		b = clampChannel((b + m) * 255),
+	}
+end
+
+--- The PASTEL WASH an owned carpet strip wears (round-13 / A4): the harmony hue of
+--- `ownerWorldTint(rgb)` at OWNER_CARPET_MAX_SATURATION and OWNER_CARPET_TARGET_VALUE. The hue is
+--- preserved on purpose — eight owned strips still read as eight families — while the chroma drops
+--- below the un-owned ceiling and the value rises, so the strip is a light wash on the road.
+--- Deterministic and total; a second pass is BOUNDED (it re-pulls the already-pastel hue by the
+--- tiny remaining distance to the terracotta family) but not identity, so call it once per paint —
+--- exactly like `ownerWorldTint`. Never use it for the outline plate or the 2D map: those read
+--- `ownerWorldTint` / `ownerMapTint`.
+function CityLogic.ownerCarpetTint(rgb: Rgb): Rgb
+	local harmonised = CityLogic.ownerWorldTint(rgb)
+	local sat = CityLogic.saturation(harmonised)
+	if sat <= GREY_EPSILON then
+		local grey = clampChannel(OWNER_CARPET_TARGET_VALUE * 255)
+		return { r = grey, g = grey, b = grey }
+	end
+	return hsvToRgb(
+		CityLogic.hueDegrees(harmonised),
+		math.min(sat, OWNER_CARPET_MAX_SATURATION),
+		OWNER_CARPET_TARGET_VALUE
+	)
+end
+
+CityLogic.OWNER_CARPET_MAX_SATURATION = OWNER_CARPET_MAX_SATURATION
+CityLogic.OWNER_CARPET_TARGET_VALUE = OWNER_CARPET_TARGET_VALUE
 
 --- The un-owned look of an ownership CARPET: the round-04 muting, then pulled
 --- UNOWNED_CARPET_ASPHALT_PULL of the way towards the asphalt the strip is painted on. The kerb
@@ -1395,6 +1478,20 @@ local PLAZA_WALL = {
 	labelFillY = 0.92,
 	-- Plaque caps must clear the same 1.0-stud floor the rows do.
 	minPlaqueCapStuds = 1.0,
+	-- ROUND-13 (round-12 gap A7): the row SurfaceGui's canvas. The rows are band- and
+	-- column-bound in WORLD space (see wallRowMetrics), so the only thing a renderer can still
+	-- buy them is raster density: the board draws on a FixedSize canvas that is 1.5x the
+	-- studs x px/stud figure, and that canvas DOUBLES (to 3x the base) as the camera walks in to
+	-- canvasNearStuds, decaying linearly back to base by canvasFarStuds. PixelsPerStud is no
+	-- longer the sizing authority (FixedSize ignores it) — it survives as the density REFERENCE
+	-- these two scales multiply.
+	canvasBaseScale = 1.5,
+	canvasNearScale = 3,
+	canvasNearStuds = 30,
+	canvasFarStuds = 120,
+	-- A hard sanity ceiling on the requested canvas, so a caller that hands in a NaN or a
+	-- runaway scale cannot ask the renderer for a texture no GPU should see.
+	canvasMaxPixels = 8192,
 }
 
 CityLogic.PLAZA_WALL = PLAZA_WALL
@@ -1515,6 +1612,59 @@ function CityLogic.wallRowMetrics(faceStuds: number, wallWidthStuds: number): Wa
 	}
 end
 
+--- Proximity canvas scale for a plaza wall's row SurfaceGui (round-13 / A7). The round-12 critic:
+--- "wall ROW text still illegible at plaza distance". The rows are bound in WORLD space (band and
+--- columns — `wallRowMetrics`), so the one lever a renderer still has is how many texture pixels
+--- those studs get: the boards draw on a FixedSize canvas sized by this scale, which is
+--- `canvasBaseScale` (1.5x the studs x px/stud reference) at `canvasFarStuds` and `canvasNearScale`
+--- (3x — double the base) at and inside `canvasNearStuds`, decaying linearly between them. Monotone
+--- non-increasing in distance, total (nil / NaN distance = the far value, never a throw).
+function CityLogic.wallCanvasScale(distanceStuds: number?): number
+	local base = PLAZA_WALL.canvasBaseScale
+	local near = PLAZA_WALL.canvasNearScale
+	local nearStuds = PLAZA_WALL.canvasNearStuds
+	local farStuds = PLAZA_WALL.canvasFarStuds
+	local distance = if distanceStuds ~= nil and distanceStuds == distanceStuds
+		then distanceStuds
+		else farStuds
+	if distance <= nearStuds then
+		return near
+	end
+	if distance >= farStuds then
+		return base
+	end
+	local span = farStuds - nearStuds
+	if span <= 0 then
+		return near
+	end
+	return base + (near - base) * ((farStuds - distance) / span)
+end
+
+--- The FixedSize canvas a wall's row SurfaceGui requests: the face in studs x `pixelsPerStud`,
+--- multiplied by `scale`, clamped to [1, canvasMaxPixels] and rounded to whole pixels. Engine-free
+--- (returns two numbers, not a Vector2) so Lune can pin the arithmetic; a caller with a degenerate
+--- face or pixel density gets a 1-pixel canvas rather than an exception.
+function CityLogic.wallCanvasSize(
+	widthStuds: number,
+	heightStuds: number,
+	pixelsPerStud: number,
+	scale: number
+): (number, number)
+	local function canvas(studs: number): number
+		local stud = if studs == studs and studs > 0 then studs else 0
+		local density = if pixelsPerStud == pixelsPerStud and pixelsPerStud > 0
+			then pixelsPerStud
+			else 0
+		local factor = if scale == scale and scale > 0 then scale else 1
+		local pixels = stud * density * factor
+		if pixels ~= pixels or pixels < 1 then
+			return 1
+		end
+		return math.min(math.floor(pixels + 0.5), PLAZA_WALL.canvasMaxPixels)
+	end
+	return canvas(widthStuds), canvas(heightStuds)
+end
+
 --- The ink box of the wall-base plaque, as fractions of the plate: the brass frame inset, then the
 --- label's fill of the well. Returned so the painter and the cap arithmetic cannot disagree.
 function CityLogic.plaqueInkFractions(): (number, number)
@@ -1569,7 +1719,9 @@ function CityLogic.describePlazaWall(faceStuds: number, wallWidthStuds: number):
 		.. `{string.format("%.2f", metrics.capStuds)} stud cap (floor `
 		.. `{string.format("%.1f", PLAZA_WALL.minRowCapStuds)}, x{PLAZA_WALL.capRatio} em box; the map panel carries the `
 		.. `full top 25) - {verdict}; base plaque "{PLAZA_WALL.plaqueText}" `
-		.. `{string.format("%.2f", plaqueCap)} stud cap - {plaqueVerdict}`
+		.. `{string.format("%.2f", plaqueCap)} stud cap - {plaqueVerdict}; row canvas `
+		.. `x{PLAZA_WALL.canvasBaseScale} base -> x{PLAZA_WALL.canvasNearScale} within `
+		.. `{PLAZA_WALL.canvasNearStuds} studs (FixedSize, PixelsPerStud is the density reference)`
 	)
 end
 

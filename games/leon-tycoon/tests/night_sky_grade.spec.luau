@@ -1,18 +1,22 @@
 --!strict
 -- tests/night_sky_grade.spec.luau
 -- ROUND-12 A3: the night sky de-band grade, pinned headlessly.
+-- ROUND-13 #2 re-pinned it after the critic photographed CONCENTRIC CONTOUR RINGS.
 --
 -- The round-11 critic's one remaining lighting gap was "the night sky shows crude horizontal
--- gradient bands" (8/10). The fix is four numbers walked on `ClockLogic.darknessAt`, applied by
--- src/server/systems/LightingSystem.luau; the numbers live in src/shared/NightSkyGrade.luau, which
--- is engine-free, so this spec can pin exactly what the rig writes at every hour.
+-- gradient bands" (8/10); round-12 halved the radial terms and added stars, and the rings survived.
+-- Round-13 #2 removes the radial terms instead of dimming them. The fix is four numbers walked on
+-- `ClockLogic.darknessAt`, applied by src/server/systems/LightingSystem.luau; the numbers live in
+-- src/shared/NightSkyGrade.luau, which is engine-free, so this spec can pin exactly what the rig
+-- writes at every hour.
 --
 -- What is asserted, in order:
 --   1. `at(0)` IS the §7 / CORE-07 day baseline (0.35 / 0.25 / 2.2 / 3000) - the day poses and the
 --      engine probe that reads them cannot move because of a night fix.
---   2. `at(1)` is the de-band: density 0.30, glare 0.12, haze 1.7, stars 5400.
---   3. The de-band direction is right for EACH cause of the banding (less medium, a halved moon
---      lobe, a flatter haze horizon, +80% star dither), and none of them overshoots into a dead sky.
+--   2. `at(1)` is the de-band: density 0.22, glare 0.03, haze 1.2, stars 2400.
+--   3. The de-band direction is right for EACH cause of the banding (less medium, a lobe taken out of
+--      the visible range, a flatter haze horizon, a sparser star field), and none of them overshoots
+--      into a dead sky.
 --   4. The grade is a clean ramp: monotone, clamped outside 0..1, and no step in the middle that
 --      would itself draw a line across the sky.
 --   5. The ROUND-10 night ambient FLOOR survived (48,60,82 / 54,68,92) - the de-band must not buy
@@ -52,10 +56,10 @@ return function(t, m)
 
 	t:test("night endpoint is the de-band grade", function()
 		local at1 = NightSkyGrade.at(1)
-		assert(close(at1.density, 0.3), `night density {at1.density} is not 0.30`)
-		assert(close(at1.glare, 0.12), `night glare {at1.glare} is not 0.12`)
-		assert(close(at1.haze, 1.7), `night haze {at1.haze} is not 1.7`)
-		assert(at1.starCount == 5400, `night stars {at1.starCount} are not 5400`)
+		assert(close(at1.density, 0.22), `night density {at1.density} is not 0.22`)
+		assert(close(at1.glare, 0.03), `night glare {at1.glare} is not 0.03`)
+		assert(close(at1.haze, 1.2), `night haze {at1.haze} is not 1.2`)
+		assert(at1.starCount == 2400, `night stars {at1.starCount} are not 2400`)
 		assert(
 			close(at1.density, NIGHT.density) and close(at1.glare, NIGHT.glare),
 			"at(1) is not the night density/glare"
@@ -72,27 +76,29 @@ return function(t, m)
 			NIGHT.density < DAY.density,
 			`night density {NIGHT.density} must be below the day {DAY.density}`
 		)
-		-- ...but the §7 haze mood is still there: a clear night is not the fix, a softer one is.
-		assert(NIGHT.density >= 0.28, `night density {NIGHT.density} has thinned the air out`)
-		-- 2. The sun/moon lobe is the largest luminance delta in the frame, so it is at least halved.
+		-- ...but the mood is still there: permanent air is part of the §7 night, a vacuum is not.
+		assert(NIGHT.density >= 0.2, `night density {NIGHT.density} has thinned the air out`)
+		-- 2. ROUND-13 #2: the sun/moon lobe is the RADIAL term - its iso-luminance lines are the
+		-- concentric rings a critic photographed - so it is taken out of the visible range, not halved.
 		assert(
-			NIGHT.glare <= DAY.glare * 0.5,
-			`night glare {NIGHT.glare} is more than half the day lobe {DAY.glare}`
+			NIGHT.glare <= DAY.glare * 0.15,
+			`night glare {NIGHT.glare} still draws a ring set (day lobe {DAY.glare})`
 		)
 		assert(NIGHT.glare > 0, "the moon must still have a lobe, however small")
 		-- 3. The haze horizon band's hard lower edge is flattened, not deleted.
 		assert(NIGHT.haze < DAY.haze, `night haze {NIGHT.haze} must be below the day {DAY.haze}`)
-		assert(NIGHT.haze >= 1.5, `night haze {NIGHT.haze} removes the far-ring read`)
-		-- 4. The star field is the only free dither available: at least +60%, and it is a whole number
-		-- because `Sky.StarCount` is an integer property.
+		assert(NIGHT.haze >= 1.0, `night haze {NIGHT.haze} removes the far-ring read`)
+		-- 4. ROUND-13 #2: stars are POINTS, not a dither of a continuous ramp, so the field gets
+		-- SPARSER on the flatter night dome (round-12's +80% was texture, not de-banding).
 		assert(
-			NIGHT.starCount >= DAY.starCount * 1.6,
-			`night stars {NIGHT.starCount} add too little dither over the {DAY.starCount} day field`
+			NIGHT.starCount <= DAY.starCount,
+			`night stars {NIGHT.starCount} are more speckle than the flat dome wants ({DAY.starCount} day)`
 		)
+		assert(NIGHT.starCount >= DAY.starCount * 0.5, "a night sky still needs a star field")
 		assert(NIGHT.starCount == math.floor(NIGHT.starCount), "StarCount must be an integer")
 		local ratio = NightSkyGrade.ditherRatio(NIGHT)
 		assert(close(ratio, NIGHT.starCount / DAY.starCount), "ditherRatio is not stars/day")
-		assert(ratio >= 1.6, `the night dither ratio {ratio} is below the 1.6 floor`)
+		assert(ratio < 1, `the night field {ratio} is denser than the day field`)
 		assert(close(NightSkyGrade.ditherRatio(DAY), 1), "the day sky must report no extra dither")
 	end)
 
@@ -104,7 +110,8 @@ return function(t, m)
 		for i = 1, samples do
 			local darkness = i / samples
 			local grade = NightSkyGrade.at(darkness)
-			-- Every de-band lever moves one way as the light goes: down, down, down, and the dither up.
+			-- Every lever moves one way as the light goes: density, glare, haze and the star field all
+			-- fall toward the flat night dome (round-13 #2 reversed round-12's rising dither).
 			assert(
 				grade.density <= previous.density + 1e-12,
 				`density re-rose at darkness {darkness}`
@@ -112,8 +119,8 @@ return function(t, m)
 			assert(grade.glare <= previous.glare + 1e-12, `glare re-rose at darkness {darkness}`)
 			assert(grade.haze <= previous.haze + 1e-12, `haze re-rose at darkness {darkness}`)
 			assert(
-				grade.starCount >= previous.starCount,
-				`the star dither fell at darkness {darkness}`
+				grade.starCount <= previous.starCount,
+				`the star field thickened at darkness {darkness}`
 			)
 			-- The property is typed as an integer: a fractional write would be a silent engine re-write.
 			assert(grade.starCount == math.floor(grade.starCount), "star count must stay integral")
@@ -190,8 +197,8 @@ return function(t, m)
 			-- The de-band is a SKY change: it must not have moved a single floor unit.
 			local sky = NightSkyGrade.at(1)
 			assert(
-				close(sky.density, 0.3),
-				"de-band density is not 0.30 over the re-affirmed floor"
+				close(sky.density, 0.22),
+				"de-band density is not 0.22 over the re-affirmed floor"
 			)
 		end
 	)

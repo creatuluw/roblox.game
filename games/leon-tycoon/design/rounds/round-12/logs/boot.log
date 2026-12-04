@@ -1,0 +1,69 @@
+# round-12 boot log — key lines (extracted by the critic at session start; the live console
+# buffer rotates ~20KB so the earliest lines are preserved here verbatim from the first reads;
+# the full rotating tail is in qa-transcript.md)
+
+[QA] handler coverage 39/39 commands (0 missing, 0 orphaned)
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 39 commands; invoke "help")
+[boot] auction wiring ok after 0.00s (AuctionStartRequest / AuctionBidRequest / AuctionReply / AuctionSync; ORDER puts AuctionSystem before QACommands; remotes before the CityStore load)
+[boot] slow inits: WorldGen 0.68s, PlazaSystem 0.65s (the only other way a later system starts late)
+[sync] code state round-12-2026-12-04
+[sync] round-12 #5: LIFO panel stack (back closes the top-most panel) + Map.open resets to the grid + Manage.open refuses instead of falling through + Ftue.complete QA command (five-remote dance, any starter casing) + map open closes the boards view; round-11 code state was round-10-2026-12-03
+[boot] server LeonTycoon boot complete
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[WorldGen] street lamps: 44 brass posts / 88 parts (tag StreetLamp), 16 inside the canonical street pose; night pass = Neon globe + PointLight(range 20, brightness 1.5)
+[WorldGen] night glow: 2 plates / 10 Neon sheets (tag CityGlow, y 72..92, night transparency 0.9791 x 5 = 0.9)
+[WorldGen] aerial pose (573, 190, 393) -> (420, 0, 208): plate 69.6% / city 44.8% / bay 77.6% of the 1690x1080 capture (round-10 pose: 54.4% plate), no sky in frame; 5 coast landmarks 120..150 studs, bay ring 160 studs (field luma 91 / plate 233)
+[rail] consist 2 car(s) / 10 part(s) on a 44-stud track (consist 38 studs): travel +-8.8 studs, leg 12s, dwell 5s, 30 Hz
+[rail] curve cycle=34s dwell=5s leg=12s travel=+-8.8 studs bounded=true ends=(-8.81,8.8) ends_parked=true
+[CityLife] 33 citizens, 54 cars, 3 buses (phase closed, 638 B/tick)
+[CityLife] citizen parts 226/2800 (R6 rigs, <= 7 each; sidewalks 32, citizens 226, cars 1067, buses 27)
+[CityLife] car parts 1067/3120 (7 silhouettes, 7 recipes, <= 26 each; 54 cars, hubcaps + bumpers on every type)
+[CityLife] pose beats avenue-a 15.5p/5.4c lit 15.5 (beat 8/5) PASS, business-row 10.8p/7.8c lit 10.8 (beat 8/5) PASS, bakery-corner 8.7p/4.4c lit 8.7 (beat 7/4) PASS, old-town 17.7p/12.0c lit 17.2 (beat 6/3) PASS, night-street 15.5p/5.4c lit 15.5 (beat 6/2) PASS
+[CityLife] plaza wall crowd 6 (Ped_PlazaWalls, 187 studs, phase closed)
+[LightingSystem] rig ready: Atmosphere.Density=0.3499999940395355, Bloom=0.30000001192092896/24, stars=3000
+[LightingSystem] night floor re-affirmed: ambient 48,60,82, outdoor 54,68,92 (round-10 values, unchanged)
+[LightingSystem] sky grade (night): Atmosphere.Density 0.30 (day 0.35), Glare 0.12, Haze 1.70, stars 5400 (dither x1.80 vs day) - gradient de-banded
+[LightingSystem] street lamps ON (44)
+[LightingSystem] city glow ON (10 plates)
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[PlazaSystem] plaza ready - 153 props
+[perf] guard ready (1 Hz sample, 30 s report, degrade under 25 fps for 10 s, 3 steps)
+[perf] server parts=20542 (City=20450 Horizon=92) -> workspace:ServerPartCount=20542 $parts=ok budget=61152 multiplier=4.24 bound=90000 derivation=ceil5000(20542x4.24=87098)
+[QA] auction wiring: AuctionStartRequest=ok AuctionBidRequest=ok AuctionReply=ok AuctionSync=ok
+[LeaderboardSystem] OrderedDataStore unavailable (502 ...) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW. Writes resume on a live server.
+[LeaderboardSystem] ready (LeaderboardSync, LTY_BusinessCount_v1 / LTY_AvgNet_v1, throttle 6s/key, STUDIO PREVIEW (in-memory boards))
+[PlazaSystem] leaderboard walls wired (2 walls, LeaderboardSystem live boards)
+[plaza] plaza wall text: 24x8.5 studs, 4 rows of 1.487 studs = band 1.07 / rank 1.28 / name 1.05 / value 1.03 -> 1.03 stud cap (floor 1.0, x0.72 em box; the map panel carries the full top 25) - rows legible; base plaque "BOARDS ON THE MAP" 1.13 stud cap - plaque legible
+[FTUESystem] ready (FtueSync / FtueRequest, starter slab reservation + teal beacon, free starter card + 200 signing bonus, three-lever walkthrough, ledger explainer, flags.tutorialDone)
+[CosmeticsSystem] ready - 7 items
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7 (Music/SFX/UI nested under Master, 0 volume corrections)
+[QA] client relay ready (Input.fire, Map.open, Map.select, Panel.state, Ftue.complete, Asset.scan, Auction.start, Auction.bid)
+[auction] sync - 0 live auction(s), 0 leased block(s)
+[LifeView] CityLife consumer draining batches - 90 actors, phase closed, serverVisuals true
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[settings] mix: Master 0.90, Music 0.55, SFX 0.80, UI 0.70
+[cosmetics] single instance (registry == settingsPanel.cosmetics: true)
+[map] cell taps: 44px < 56px floor (...) - ACCEPTED DEVIATION, stated once
+[map] key bands: title y0..56 (tap 56px, nothing drawn under it), rows y56..188 (6x22), kinds y56..122 (3x22), owners y128..160, caption y188..208 "You are #7 of 8 owner colours" ..., height 214px - no overlap
+[map] header "48 blocks · 44 for sale · 0 yours" (caller's cache - no CitySync yet)
+[QA] client relay ready (QAClientCommand: Input.fire, Map.open, Map.select, Panel.state, Ftue.complete, Asset.scan, Auction.start, Auction.bid run through the client's REAL remotes)
+[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report
+[QA] leaderboard evidence - see the client panel footer (row denominator) and the STUDIO PREVIEW banner when OrderedDataStore is unavailable
+[QA] clock offset now = 0s (≈ 00:00 UTC)
+[boot] QACommands ok
+[perf] world instances=84318 serverParts=20542 bound=90000 surplus=-5682 parts=ok instances=ok derivation=ceil5000(20542x4.24=87098) clientParts=18894
+[perf] instances top8: Part=18876 TextLabel=1627 SurfaceGui=1150 BillboardGui=449 UITextSizeConstraint=181 Model=119 Vector3Value=71 Attachment=54
+[perf] instances by kind: part=18894 (82.7%) ui=3435 (15%) logic=379 (1.7%) other=134 (0.6%)
+[perf] streaming=unknown (property read failed: StreamingTargetRadius, StreamingMinRadius) radius=1000 min=64 target=1000 verdict=unknown
+[perf] targets desktop>=55 fps phone>=30 fps mem<=600 MB (boot mem=2669 MB over)
+[perf] reduce: NameTag duplicates 222 (-444), buried sign faces 97 (-194), merged faces 0 (-0), blank plates 0 (-0) -> saved 638 instances (re-runnable: Perf.trim)
+[input] hud touch targets: 3/3 at least 56 px
+[hud] layout 1399x864 phone=false short=false manage=200x64 clock=196x100
+[input] back -> closed "cosmetics" (true) stack=[empty] depth=0 top=nil
+[cosmetics] self-test open=true stack="cosmetics" back=true closed=true single=true -> PASS
+[panels] LIFO self-test open stack=[map > cosmetics] depth=2 top=cosmetics -> back1 top="cosmetics" handled=true closed=true mapStillOpen=true nextTop="map" -> back2 handled=true mapClosed=true empty=true -> PASS
+[CityLife] pose beats avenue-a 14.8p/5.4c lit 14.8 (beat 8/5) PASS, business-row 10.8p/7.8c lit 10.8 (beat 8/5) PASS, bakery-corner 8.7p/4.4c lit 8.7 (beat 7/4) PASS, old-town 17.8p/12.0c lit 17.2 (beat 6/3) PASS, night-street 14.8p/5.4c lit 14.8 (beat 6/2) PASS
+[perf] fps=60 mem=2734 level=0

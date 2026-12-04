@@ -1773,14 +1773,26 @@ end
 
 --- Leaderboards.open {}: the map's LTY-20 boards on screen. The Boards chip is a client control, so the
 --- relay opens the map and swaps the board through the chip's own toggle.
+---
+--- ROUND-13 (round-12 B9 wart): the client branch opens the boards WITHOUT closing a stray grid
+--- view, and the map's own `open()` teaches a FIRST open by auto-picking a business block — which
+--- is why a bare Leaderboards.open capture came back with B22 force-selected. The relay now resets
+--- the map to the GRID first, through the same `Map.open {}` payload path every other command uses
+--- (which closes the boards and clears the selection), and only THEN dispatches the boards open. The
+--- client's Leaderboards branch skips its `open()` when the map is already up, so the teaching pick
+--- cannot fire behind the boards: the capture shows the boards over an unselected grid.
 local function leaderboardsOpen(player: Player, _parsed: ParsedArgs): Response
+	if not dispatchToClient(player, "Map.open", {}) then
+		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
+	end
 	if not dispatchToClient(player, "Leaderboards.open", {}) then
 		return fail("client QA relay unavailable (QAClientCommand is Studio-only)")
 	end
 	print(
-		`[QA] Leaderboards.open - dispatched to {player.Name}'s client (the map Boards chip path)`
+		`[QA] Leaderboards.open - reset {player.Name}'s map to the grid (no selection) `
+			.. `then dispatched the boards chip path`
 	)
-	return ok({ dispatched = true })
+	return ok({ dispatched = true, selection = false })
 end
 
 --- Offline.rejoin {hours}: the rejoin side of LTY-16, printed. Offline.simulate already replayed the

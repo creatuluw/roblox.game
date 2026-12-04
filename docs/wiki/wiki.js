@@ -396,7 +396,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 119 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-03T19:42:14.845Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 120 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T00:05:53.893Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -528,6 +528,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Studio's MCP mcp.bat breaks on every Studio update](learnings/studio-s-mcp-mcp-bat-breaks-on-every-studio-update.md) — The official Roblox Studio MCP server's \`mcp.bat\` launcher breaks every time Studio updates. The fix is a stable wrapper script: register it in pi with \`pi mcp 
 - [Studio screenshot black-viewport gotcha](learnings/studio-screenshot-black-viewport-gotcha.md) — Game state can be fully healthy (camera 5 studs from character, ClockTime 14, health 100, all parts present) yet screenshots show a black 3D world: Studio's vie
 - [Modern Roblox Studio ships StudioMCP.exe, not mcp.bat](learnings/studio-ships-studiomcp-exe-not-mcp-bat.md) — Current Roblox Studio builds bundle MCP support as \`StudioMCP.exe\`; older docs/layouts referencing \`mcp.bat\` no longer apply. The studio-mcp wrapper was rewritt
+- [Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer](learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent
 - [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly (with a console prin
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` flags (use double-sla
 - [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus from Studio during ca
@@ -943,6 +944,7 @@ Windows gotchas that shaped the chosen stack: roblox-dev-kit has Windows stubs o
 - [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](./luau-long-bracket-trap-execute-luau-probe-gotchas.md) - Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
 - [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](./critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) - Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions:
 - [studio-sync-mcp-stdio-client-play-mode-concurrent-writer](studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Studio sync without session MCP tools; stop Play; concurrent-writer races (2026-12-03)
+- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](./leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) - Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNp
 `,
   "learnings/internal-acceleratable-clock-for-testing.md": `---
 type: Learning
@@ -960,6 +962,18 @@ Alongside real-time production behavior, the sim carries an internal acceleratab
 **Mechanism (verified 2026-12-02):** \`QACommands.state.timeOffset\` (seconds, ±30 days) is added by EVERY clock consumer to \`os.time()\` — \`Clock.set\` / \`Clock.advanceMinutes\` / \`Clock.setTimeOffset\` and \`Offline.simulate {hours}\` all move the whole city, not just one reader (offset range ±30 days) — \`SettlementSystem\` (settlement grid + catch-up) and \`LightingSystem\` (sun/day-night) both read it.
 
 **LTY-25 addition:** ClockLogic now also carries the sun mapping the settlement clock shares one source of truth with: sunrise 06:00, noon 12:00, sunset 18:00 (so \`sunClockTimeAt\` is the identity), golden-hour warmth windows (morning 06→10 peaking 08:00, evening 15:30→18:30 peaking 17:00) and dusk from 16:00 — \`LightingSystem\` turns these numbers into Roblox Lighting properties, keeping the day/night cycle headless-testable in \`tests/clock_logic.spec.luau\`.
+`,
+  "learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md": `---
+type: Learning
+title: "LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources"
+description: "Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,"
+tags: [leon-tycoon, round-12, aerial, capture-contract, critic-protocol]
+timestamp: "2026-12-04T04:06:18.360Z"
+---
+
+# LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources
+
+Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,190,393)->(420,0,208) plate 69.6%") while the CAPTURE pose actually served by \`Camera.spec {pose="aerial"}\` comes from the client pose table in \`games/leon-tycoon/src/client/init.client.luau\` (~line 771). In round-12 the builder updated WorldGen's rig and claimed the capture pose moved, but the init.client table still held the round-11 pose (636,420,508)->(336,0,208) — the claim was falsified because only one of the two moved. Rule for critics: verify the capture pose by reading \`Camera.spec\`'s printed cframe (or the init.client source), never the WorldGen boot line; and judge plate-fill % from the actual capture, not WorldGen's self-report.
 `,
   "learnings/leontycoon-architecture-transfers-to-luau-lune.md": `---
 type: Learning
@@ -986,6 +1000,18 @@ timestamp: "2026-12-02T05:30:53.912Z"
 # LeonTycoon campaign baseline
 
 Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primitive blockout: identical beige filler boxes, orange dirt park, no lane markings, no street life, broken clock chip glyph + truncated text. Reference DNA (5 of 14 refs reviewed): blocky city grid, colored ownership outlines, lane-marked roads with tiny cars, pedestrian crowds, canal/docks, clock+cash HUD, block-info panels.
+`,
+  "learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md": `---
+type: Learning
+title: LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio
+description: "Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNp"
+tags: [leon-tycoon, round-12, gait, lifeview, critic-protocol]
+timestamp: "2026-12-04T04:06:18.360Z"
+---
+
+# LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio
+
+Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNpcs=24\` nearest citizens; all other walkers glide with static limbs (rigs are bare R6 parts, no Motor6D/Animator — swing is client-side CFrame.Angles). At day phase (335 people, 120 cars) there are ~70 peds within 80 studs, so ~70% of visible walkers glide; at closed phase (~35 people) most pose-frame peds swing, which is why rounds 9-11 judged the gait as proven. Gait sampling protocol for critics: place the camera within 80 studs of the sampled peds first, sample MANY movers (>=10), and report the swing RATIO, not just "swing exists at 35 deg". A far-camera sample returns all-zero angles and is not evidence of regression.
 `,
   "learnings/leontycoon-scaffold-maps-to-tycoon.md": `---
 type: Learning
@@ -1886,7 +1912,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19:42:14.892Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04:06:18.394Z.
 
 ## Recent Decisions
 
@@ -1927,26 +1953,26 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-03T19
 
 ## Recent Learnings — development patterns
 
+- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-r… (2026-12-04)
+- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped… (2026-12-04)
+- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-04)
+- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-04)
+- [Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer](learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent (2026-12-03)
 - [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions: (2026-12-03)
 - [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
 - [PerfBudget owns the §13 budget numbers](learnings/perfbudget-owns-the-13-budget-numbers.md) — **\`games/leon-tycoon/src/shared/PerfBudget.luau\` is the ONE place the §13 technical budget exists** (new in round-09). Previously the number… (2026-12-03)
 - [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2… (2026-12-03)
 - [Script.Source 200k cap blocks big files](learnings/script-source-200k-cap-blocks-big-files.md) — **Roblox hard engine cap: \`Script.Source\` / \`ModuleScript.Source\` cannot be assigned a string ≥ 200,000 characters.** Error: "Unable to assi… (2026-12-03)
 - [Building placement registers state before visuals](learnings/building-placement-registers-state-before-visuals.md) — Placement flow historically registered state only; the LTY-23 visual layer was pulled forward from M3 and now builds full archetype models w… (2026-12-03)
-- [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-03)
 - [Vision fallback chain for critic captures](learnings/vision-fallback-chain-for-critic-captures.md) — When the vision-agent attachment channel goes down, \`pi -p\` works as a vision fallback. Separately, OS-level clicks can steal window focus f… (2026-12-03)
 - [Studio CLI relaunch command for place sync](learnings/studio-cli-relaunch-command-for-place-sync.md) — The worker channel documented a reliable way to restart/relaunch Studio for place edits: \`--task EditPlace --placeId ...\`. This solves the r… (2026-12-03)
 - [Connect server-sync listener after the handler exists](learnings/connect-server-sync-listener-after-handler-exists.md) — Client UI modules must connect their server-sync OnClientEvent listener last — the server fires the first sync during boot, before the modul… (2026-12-03)
-- [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-03)
 - [execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget](learnings/execute-luau-pluginsecurity-blocks-script-writes.md) — The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses t… (2026-12-02)
 - [Two rojo.exe serve PIDs can be one logical server (rokit shim + child)](learnings/two-rojo-serve-pids-can-be-one-logical-server.md) — Two racing rojo.exe processes on port 34872 turned out to be the rokit shim and its child — one logical server. Also: git-bash eats \`/PID\` f… (2026-12-02)
 - [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
 - [Rojo plugin 'Edit tree is stale' disconnect](learnings/rojo-plugin-edit-tree-is-stale-disconnect.md) — During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-us… (2026-12-02)
 - [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance cri… (2026-12-02)
 - [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
-- [supervise() rate limiter starved night restage](learnings/supervise-rate-limiter-starved-night-restage.md) — The CityLife \`supervise()\` rate limiter throttled even phase changes, so the night restage never fired. Phase changes now restage instantly … (2026-12-02)
-- [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the nam… (2026-12-02)
-- [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00… (2026-12-02)
 
 ## Architecture
 
@@ -2543,8 +2569,10 @@ var WIKI_PAGES = [
   { path: "learnings/glm-5-3-flash-agent-profile-roblox-tooling.md", label: "GLM-5.3-Flash agent profile and its Roblox tooling implications", group: "Learnings" },
   { path: "learnings/internal-acceleratable-clock-for-testing.md", label: "Internal acceleratable clock for testing", group: "Learnings" },
   { path: "learnings/index.md", label: "Learnings", group: "Learnings" },
+  { path: "learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md", label: "LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources", group: "Learnings" },
   { path: "learnings/leontycoon-architecture-transfers-to-luau-lune.md", label: "LeonTycoon architecture transfers to Luau/Lune", group: "Learnings" },
   { path: "learnings/leontycoon-campaign-baseline.md", label: "LeonTycoon campaign baseline", group: "Learnings" },
+  { path: "learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md", label: "LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio", group: "Learnings" },
   { path: "learnings/leontycoon-scaffold-maps-to-tycoon.md", label: "LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides", group: "Learnings" },
   { path: "learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md", label: "Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas", group: "Learnings" },
   { path: "learnings/luau-lsp-joins-rojo-sourcemap-paths.md", label: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute", group: "Learnings" },

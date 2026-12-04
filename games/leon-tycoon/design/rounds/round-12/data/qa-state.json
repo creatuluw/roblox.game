@@ -1,0 +1,63 @@
+{
+  "round": 12,
+  "captured": "2026-12-04",
+  "studio": { "studioId": "c863953b-2d36-42d9-af43-673021ad0825", "placeId": 130801253090344, "mode": "playtest (fresh boot this session)" },
+  "canary": "round-12-2026-12-04",
+  "boot": {
+    "coverage": "39/39 commands (0 missing, 0 orphaned)",
+    "lifoSelfTest": "PASS (open [map > cosmetics] -> back1 closes cosmetics keeps map -> back2 empty)",
+    "cosmeticsSelfTest": "PASS",
+    "poseBeats": "PASS 5/5 at boot + repeated (avenue-a 31.0p/6.7c day, business-row 14.3, bakery-corner 15.0, old-town 29.8, night-street)",
+    "nightFloors": "ambient 48,60,82 / outdoor 54,68,92",
+    "nightGrade": "Atmosphere 0.30 night (day 0.35), Glare 0.12, Haze 1.70, stars 5400",
+    "streetLamps": 44,
+    "cityGlow": "2 plates / 10 Neon sheets",
+    "worldgenAerialReport": "(573,190,393)->(420,0,208) plate 69.6% [WorldGen's own measuring rig]",
+    "captureAerialActual": "(636,420,508)->(336,0,208) [init.client.luau:771, round-11 pose, claim FALSIFIED]",
+    "perf": "fps 48-60 level=0; serverParts 24134 bound 105000; world instances 84318 surplus -5682; streaming=unknown; trim not run (638 savable); mem 2.7-2.8GB over 600 target"
+  },
+  "state": {
+    "permits": 3,
+    "cashFinal": 39234.90,
+    "businesses": 3,
+    "day": 7,
+    "bakeries": [
+      { "slabId": "B23:S77", "archetype": "Bakery", "charm": 0.958, "staff": "2/2", "supplier": "tier 3 (x0.70)" },
+      { "slabId": "B22:S11", "archetype": "Bakery", "charm": 0.995, "staff": "2/2" },
+      { "slabId": "B24:S11", "archetype": "Bakery", "charm": 0.959, "staff": "2/2" }
+    ]
+  },
+  "drives": {
+    "ftue": "Ftue.complete {starter='bakery'} (lowercase ACCEPTED; r11 refused) -> place FREE + 200 bonus, hire 2, price 1.0, auto-stock, ledger ack; tutorialDone=true; cash 700",
+    "mapCounts": "match=true; header '48 blocks · 43 for sale · 1 yours · 1 business' -> later 41/3/3",
+    "offline3h": { "seed": 21637579, "net": 88.49, "note": "byte-identical to round-11" },
+    "offline48h": { "seed": 21637612, "replayed": "2/2 days", "digest": "per-day lines with streak/declining/charmNote/upkeepNote; days 3==4 identical (same inputs -> same outputs; no daily demand variance observed)" },
+    "lossDay": "priceMult 0.5 x3 -> day 6 ALL NEGATIVE (profitable:0, streakOk:false, e.g. B24:S11 net -42.915 rev 143.85 costs 186.765) -> priceMult 1.0 -> day 7 streak RESET TO 1 on all 3 (ADR-007 hard reset)",
+    "permitChain": "ADR-006 fired live: 'unlocked permit slot 4 (business B24:S11 streak 3/3)'",
+    "campaign": { "stars": 2, "cost": 200, "multiplier": 1.25, "remainingSeconds": 86400 },
+    "upgrades": "tier1 1000 (x0.90) -> tier2 5000 (x0.80) [first drive hit cash wall at 15k] -> re-drive at 60k: tier3 20000 (x0.70) bought, next REFUSED capRefused=true capReason=cap",
+    "auction": { "start": "A1 B12 force list 3000", "hostileBid": "numeric id 7 REFUSED ('is not an auction id')", "bid": { "amount": 3100, "cashBefore": 8888.49, "cashAfter": 5788.49, "held": 3100 }, "settle": "resolved; lease 3100; landlord 12098332566" },
+    "hardening": { "validators": "11 checked / 11 refused", "burst": "60 calls -> 6 allowed (sliding 60s, budget 6/min)", "guards": "6x failures 0 suppressed 0", "limiter": "20/120 sliding" },
+    "manageRefusal": "Manage.open {} pre-FTUE -> REFUSED 'you have no business yet... Nothing was opened'; Panel.state stack=[empty]",
+    "fifo": "map -> Cosmetics.open -> back: map STAYS (pixels + console); back: empty",
+    "onClientEventWatch": "60s window: 0 OnClientEvent / FireClient / script error / Failed / exception hits (excluding environmental DataStore 403 flush lines)"
+  },
+  "motion": {
+    "peds": "8 movers 7.5-9.8 studs/4.5s",
+    "cars": "6 movers 24.3-45.0 studs/4.5s (unionjack/sports/wagon/sedan/pickup/compact)",
+    "gait": "swing mechanism 34-35 deg where active (3/10 near movers); maxNpcs=24 cap vs 71 near-camera peds at day density -> most visible walkers glide"
+  },
+  "cars": {
+    "census": { "compact": 15, "pickup": 16, "sedan": 17, "sports": 19, "unionjack": 18, "van": 17, "wagon": 18, "total": 120 },
+    "parts": "every type: BumperF/BumperR + HubcapFL/FR/RL/RR + head/tail lights or light strips",
+    "unionjack": "FlagField + 4 diagonal stripes (AW1/AW2/BW1/BW2) + cross W/R parts; renders on hood",
+    "adjacency": "21 same-lane near pairs (<14 studs), 0 same-type (r11: 2+)"
+  },
+  "tints": {
+    "ownerCarpet": "rgb(0.67,0.33,0.51) sat=0.50 (OwnerCarpet_B22/B23/B24 + owned BlockOutline_B22/B23)",
+    "r11Outline": "sat 0.76 raw -> now 0.50 (fixed numerically)",
+    "mapStillSaturated": true,
+    "perceptual": "full-sidewalk planes at sat 0.50 dominate streets (pink bands in pair2/pair3 A/B)"
+  },
+  "abPlates": "aerial plate fill ~29% by hue classification (viewport 1729x1031), ~40% generous vs >=60% target"
+}

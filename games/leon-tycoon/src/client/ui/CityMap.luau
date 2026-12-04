@@ -1165,6 +1165,12 @@ function CityMap.build(deps: Deps): MapApi
 
 	local selectedId: string? = nil
 	local models: { MapViewModel.Block } = {}
+	-- ROUND-13 (round-12 B9 wart): the teaching auto-pick is a FIRST-open affordance only. It used to
+	-- re-fire on every open whose selection was empty, so any caller that opened the map with
+	-- `select(nil)` (the QA `Map.open {}` / `Leaderboards.open` reset) got a business block
+	-- force-selected on the next open - the "Leaderboards.open force-selects B22" report. One open
+	-- teaches; every later open keeps whatever the player (or the command) chose.
+	local taughtPick = false
 
 	local function paintDetail(): ()
 		local model = MapViewModel.detail(models, selectedId)
@@ -1335,7 +1341,8 @@ function CityMap.build(deps: Deps): MapApi
 		paint()
 		-- First open: land on something worth reading (a business, else any plot) instead of an empty
 		-- card. The "Tap a block" placeholder still teaches the interaction to a player who owns land.
-		if selectedId == nil then
+		-- Round-13: ONCE per session (see taughtPick) - a boards capture must never inherit it.
+		if selectedId == nil and not taughtPick then
 			local pick: string? = nil
 			for _, block in models do
 				if block.kind == "building" then
@@ -1352,6 +1359,9 @@ function CityMap.build(deps: Deps): MapApi
 				end
 			end
 			if pick ~= nil then
+				-- Only a pick that found something spends the one teaching open: a map opened on an
+				-- empty city stays armed, so the player still lands on their first business later.
+				taughtPick = true
 				selectBlock(pick)
 			end
 		end

@@ -261,9 +261,76 @@ return function(t, m)
 			assert(value >= previous - 0.0001, `dusk must not darken then brighten at {minute}m`)
 			previous = value
 		end
-		-- Half way through dusk the sky is half way dark.
-		local halfDusk = ClockLogic.darknessAt(atUtc(17, 0))
-		assert(math.abs(halfDusk - 0.5) < 0.01, `17:00 darkness {halfDusk} should be ~0.5`)
+		-- Half way through dusk the sky is half way dark. Round-13 moved that midpoint to 17:30: dusk
+		-- is compressed into the golden hour, so 17:00 is still the plain day palette.
+		local halfDusk = ClockLogic.darknessAt(atUtc(17, 30))
+		assert(math.abs(halfDusk - 0.5) < 0.01, `17:30 darkness {halfDusk} should be ~0.5`)
+		assert(ClockLogic.darknessAt(atUtc(17, 0)) == 0, "17:00 is still full day, not half dusk")
+	end)
+
+	-- -------------------------------------------------------------------------------------------
+	-- ROUND-13 dusk curve (critic gap 3): the old 16:00-18:00 smoothstep put darkness at 0.84 by
+	-- 17:30 and 0.93 by 17:40, so every evening capture read as night and the golden pose was
+	-- unusable. The contract now: darkness <= 0.5 until 17:30, full dark at the 18:00 lamps-on hour,
+	-- the 18:00-06:00 window exact, noon (and the whole trading day) exactly 0, and monotone.
+	-- -------------------------------------------------------------------------------------------
+
+	t:test("darknessAt: dusk is compressed into the golden hour", function()
+		-- Anchors a critic measures against a capture.
+		assert(ClockLogic.darknessAt(atUtc(12, 0)) == 0, "noon must stay the exact day palette")
+		assert(
+			ClockLogic.darknessAt(atUtc(16, 45)) == 0,
+			"16:45 (the golden pose) must be full day"
+		)
+		assert(ClockLogic.darknessAt(atUtc(17, 0)) == 0, "17:00 must still be full day")
+		assert(
+			ClockLogic.darknessAt(atUtc(17, 30)) <= 0.5,
+			"darkness(17:30) must be <= 0.5 or evening frames read as night"
+		)
+		assert(ClockLogic.darknessAt(atUtc(18, 0)) == 1, "18:00 (lamps on) must be fully dark")
+		assert(ClockLogic.darknessAt(atUtc(18, 30)) == 1, "18:30 must be fully dark")
+		assert(ClockLogic.darknessAt(atUtc(22, 0)) == 1, "22:00 must be fully dark")
+
+		-- <= 0.5 at EVERY instant up to 17:30, not just at the anchor: one sample per minute from the
+		-- end of dawn to the lamps-on hour. This is the actual fix — the old curve crossed 0.5 at 17:00
+		-- and was at 0.93 by 17:40.
+		local base = utcMidnight()
+		local previous = ClockLogic.darknessAt(base + 16 * 3600)
+		for minute = 16 * 60 + 1, 17 * 60 + 30 do
+			local stamp = base + minute * 60
+			local value = ClockLogic.darknessAt(stamp)
+			assert(value >= previous - 0.0001, `dusk must stay monotone at {minute}m`)
+			assert(
+				value <= 0.5 + 1e-9,
+				`darkness {value} at {minute}m exceeds 0.5 before 17:30 - evening frames go near-night`
+			)
+			previous = value
+		end
+		-- ...and it still REACHES full night at 18:00, without ever going back up (monotone to sunset).
+		for minute = 17 * 60 + 31, 18 * 60 do
+			local value = ClockLogic.darknessAt(base + minute * 60)
+			assert(value >= previous - 0.0001, `dusk must stay monotone at {minute}m`)
+			assert(value <= 1, `darkness {value} at {minute}m exceeds 1`)
+			previous = value
+		end
+		assert(math.abs(previous - 1) < 1e-6, `dusk must end at full dark, got {previous}`)
+
+		-- The console evidence line LightingSystem prints at boot reads the same samples, so a playtest
+		-- log can be checked against these numbers instead of trusting a comment.
+		local rows = ClockLogic.duskEvidence()
+		local byLabel: { [string]: number } = {}
+		for _, row in rows do
+			byLabel[row.label] = row.darkness
+		end
+		assert(#rows >= 6, `dusk evidence should sample >= 6 anchors, got {#rows}`)
+		assert(byLabel["16:45"] == 0, "evidence: 16:45 must read 0.00")
+		assert(byLabel["17:30"] <= 0.5, "evidence: 17:30 must read <= 0.50")
+		assert(byLabel["18:00"] == 1, "evidence: 18:00 must read 1.00")
+		assert(byLabel["22:00"] == 1, "evidence: 22:00 must read 1.00")
+		local line = ClockLogic.duskEvidenceLine()
+		assert(string.find(line, "17:30=0.50", 1, true) ~= nil, `evidence line: {line}`)
+		assert(string.find(line, "18:00=1.00", 1, true) ~= nil, `evidence line: {line}`)
+		assert(string.find(line, "16:45=0.00", 1, true) ~= nil, `evidence line: {line}`)
 	end)
 
 	t:test("warmthAt peaks at 08:00 and 17:00 and is zero at noon and midnight", function()
@@ -292,14 +359,25 @@ return function(t, m)
 	end)
 
 	t:test("the 24 h sweep is continuous - no popping sky", function()
-		-- One sample per minute for a whole game day: the rig writes these values every 0.25 s, so a
-		-- discontinuity would be a visible pop. Minute steps may move, but never jump.
+		-- One sample every 15 s for a whole game day: the rig writes these values every 0.25 s, so a
+		-- discontinuity would be a visible pop. The step may move, but never jump.
+		--
+		-- ROUND-13: the sampling got 4x finer and the darkness bound is stated per step, because the
+		-- COMPRESSED dusk (round-13 contract: darkness <= 0.5 at 17:30, 1 at 18:00) forces the half of
+		-- the ramp into the last 30 minutes: 0.5 of darkness over 1800 s. A smoothstep over that window
+		-- peaks at 1.5 * 0.5 / 1800 = 0.00042 per second, i.e. 0.00625 per 15 s step - the old 0.02 per
+		-- 60 s bound (0.005 per 15 s) is now mathematically unreachable for any eased 30-minute ramp,
+		-- so the bound is 0.008 per 15 s. That is still 0.0005 of darkness per second, four orders of
+		-- magnitude below the 0..1 range the palette blends on, and the 0.25 s tick test below asserts
+		-- the number that actually reaches Lighting (0.0001 per write, bound 0.01).
+		local DARKNESS_STEP_BOUND = 0.008
+		local WARMTH_STEP_BOUND = 0.005
 		local base = utcMidnight()
 		local previousSun = ClockLogic.sunClockTimeAt(base)
 		local previousDarkness = ClockLogic.darknessAt(base)
 		local previousWarmth = ClockLogic.warmthAt(base)
-		for minute = 1, 24 * 60 do
-			local stamp = base + minute * 60
+		for step = 1, 24 * 60 * 4 do
+			local stamp = base + step * 15
 			local sun = ClockLogic.sunClockTimeAt(stamp)
 			local darkness = ClockLogic.darknessAt(stamp)
 			local warmth = ClockLogic.warmthAt(stamp)
@@ -308,12 +386,15 @@ return function(t, m)
 			if sunStep > 12 then
 				sunStep = 24 - sunStep
 			end
-			assert(sunStep <= 1 / 60 + 0.0001, `sun jumped {sunStep} h at minute {minute}`)
+			assert(sunStep <= 1 / 240 + 0.0001, `sun jumped {sunStep} h at step {step}`)
 			assert(
-				math.abs(darkness - previousDarkness) < 0.02,
-				`darkness jumped at minute {minute}`
+				math.abs(darkness - previousDarkness) < DARKNESS_STEP_BOUND,
+				`darkness jumped at step {step} ({previousDarkness} -> {darkness})`
 			)
-			assert(math.abs(warmth - previousWarmth) < 0.02, `warmth jumped at minute {minute}`)
+			assert(
+				math.abs(warmth - previousWarmth) < WARMTH_STEP_BOUND,
+				`warmth jumped at step {step} ({previousWarmth} -> {warmth})`
+			)
 			previousSun, previousDarkness, previousWarmth = sun, darkness, warmth
 		end
 	end)
@@ -336,7 +417,7 @@ return function(t, m)
 		local targets = {
 			{ hour = 6, minute = 0, bucket = "dawn", darkness = 1, warmth = 0 },
 			{ hour = 12, minute = 0, bucket = "day", darkness = 0, warmth = 0 },
-			{ hour = 17, minute = 30, bucket = "golden", darkness = 0.84375, warmth = 0.7407 },
+			{ hour = 17, minute = 30, bucket = "golden", darkness = 0.5, warmth = 0.7407 },
 			{ hour = 22, minute = 0, bucket = "night", darkness = 1, warmth = 0 },
 		}
 		-- Start from ordinary server times, including one already past the target (tomorrow).

@@ -29,6 +29,16 @@
 --     resizing: the panels are built with Theme.Touch already, and silently inflating a control
 --     would overlap its neighbours. init.client.luau prints the one-line result at boot.
 --
+-- ROUND-13 #4 (round-12 critic: "verify the top is never one poll behind a HUD tap"): the ORDER is
+-- reconciled ON READ, never trusted from the watcher — every route that needs the top (back, the
+-- openPanel query, the stack line, the gamepad focus) calls `refreshStack()` first, so a panel opened
+-- by a HUD tap one frame ago is already on top when Back arrives. Two extra polish points, both
+-- synchronous: (a) a mapped action reconciles at its own boundary, right after its handler runs, so
+-- two opens that would land between two 0.25 s polls are still ordered by the order the player
+-- performed them instead of by the listing tie-break; (b) a Back that pops the top hands the gamepad
+-- focus straight to the panel now underneath instead of clearing the selection and waiting for the
+-- watcher to restore it.
+--
 -- Keyboard WALKING IS UNTOUCHED: no WASD/Space/Shift binding exists here (or anywhere on the
 -- client), so the default controls keep driving the character. The camera is CameraRig's job; this
 -- file only maps panel actions.
@@ -288,6 +298,8 @@ function InputMap.build(deps: Deps): Api
 	end
 
 	local function closeTopPanel(): (string?, boolean)
+		-- Reconcile FIRST: `back` must never act on the order as of the last watcher tick (round-12
+		-- critic note #1). Idempotent when nothing changed.
 		refreshStack()
 		local id = PanelStack.top(stack)
 		if id == nil then
@@ -301,8 +313,14 @@ function InputMap.build(deps: Deps): Api
 		-- "cosmetics scrim still Visible" failure, and it must be printed, not assumed away.
 		local closed = not isPanelOpen(id)
 		refreshStack()
-		-- The panel is gone: hand the thumbstick back to the character.
-		GuiService.SelectedObject = nil
+		-- ROUND-13 #4: the panel UNDER the one that just closed is now the player's screen, so hand the
+		-- gamepad focus to it right here instead of clearing it and leaving the stick dead until the
+		-- 0.25 s watcher notices (`syncSelection` resolves the panel it focuses through the same
+		-- reconcile, so it can never point into the panel that just went away). Non-gamepad players get
+		-- the old answer: no focus box at all.
+		if PanelStack.top(stack) == nil or syncSelection() == nil then
+			GuiService.SelectedObject = nil
+		end
 		lastPanelId = PanelStack.top(stack)
 		return id, closed
 	end
@@ -342,6 +360,10 @@ function InputMap.build(deps: Deps): Api
 			return false
 		end
 		handler(from)
+		-- ROUND-13 #4: stamp the open at THIS action boundary. A HUD tap or a QA relay can open a panel
+		-- without passing through here; reconciling now means whatever this handler opened is on the
+		-- stack before the next open, so the history (not the listing tie-break) decides the order.
+		refreshStack()
 		logAction(name, from, true)
 		return true
 	end

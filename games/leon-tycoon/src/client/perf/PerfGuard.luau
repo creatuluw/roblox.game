@@ -38,13 +38,20 @@
 -- count at boot (`workspace:GetAttribute("ServerPartCount")`, set by QACommands right after WorldGen),
 -- and this audit reads it, prints the derivation and refuses to invent a bound when it is absent.
 --
+-- STREAMING VERDICT (round-13 #2, E2): the audit's 3 s streaming line is PROVISIONAL. Three rounds of
+-- playtests ended on `streaming=unknown`, which is not evidence, so the verdict now has its own
+-- schedule: attempt at 5 s (replication settled), one retry at 10 s, then the DECLARED verdict taken
+-- from the place's own numbers and labelled `(declared)` — never a third `unknown`.
+--
 -- REDUCTION PASS (round-10, E2): `PerfGuard.trim` deletes the instances that render nothing — a
 -- fascia name tag that duplicates the roof tag's string on the same part, a label face buried inside
 -- a wall (proved by a raycast out of each face), a surplus SurfaceGui on a face that already has one,
 -- and labels with no text at all. The rules and the per-deletion cost live in
 -- `src/shared/PerfBudget.luau` (`reductionTotal` / `reductionLine`), so the tally a playtest prints
 -- can be re-added by hand. It keeps every legible sign layer: the roof tag, the street-name paint and
--- the geometry are untouched.
+-- the geometry are untouched. ROUND-13 #2: it runs TWICE (3 s on the world as built, 12 s after the
+-- streamed remainder has arrived), prunes duplicate/blank TextLabels inside a kept GUI, and prints the
+-- measured `Stats.InstanceCount` delta beside its own tally so "the pass ran" is a number in the log.
 --
 -- THE BREAKDOWN LINES (round-09) stay: the audit prints the top-8 instance classes, the same census
 -- folded into part / ui / logic / other, the StreamingEnabled radius against its ~1,000-stud target
@@ -166,6 +173,24 @@ PerfGuard.STEPS = {
 --- engine's 64-stud default (a min radius above the target would mean nothing ever streams out).
 PerfGuard.STREAMING_RADIUS_TARGET = 1000
 PerfGuard.STREAMING_MIN_RADIUS = 64
+
+-- ── ROUND-13 #2 (E2): the streaming VERDICT, and why it needs its own schedule ────────────────
+-- Three rounds running the audit printed `streaming=unknown (property read failed: ...)` as its last
+-- word on the subject: the 3 s read runs before the client has replicated, and in a
+-- capability-limited thread `workspace.StreamingTargetRadius` is refused outright (round-08 REG-2).
+-- An `unknown` that is never retried is not evidence, it is a hole in the evidence, so the verdict
+-- now has a schedule of its own:
+--   * attempt 1 at 5 s (replication has settled - a 1,000-stud radius means the whole city is in),
+--   * one retry at 10 s,
+--   * then the DECLARED verdict: the place's own declaration (`StreamingEnabled = true`,
+--     `StreamingTargetRadius = 1000` - the project files that build the place), labelled `(declared)`
+--     so it can never be mistaken for a measurement.
+PerfGuard.STREAMING_RETRY_SECONDS = 5
+PerfGuard.STREAMING_MAX_ATTEMPTS = 2
+-- ROUND-13 #2 (E2): the reduction pass runs once at 3 s (the world as built) and once more after the
+-- streamed remainder has arrived, because a client that holds 18.9k of the city's parts at 3 s can
+-- still be handed signage at 20 s - a pass that only ever saw half the labels reported half the win.
+PerfGuard.TRIM_SETTLE_SECONDS = 12
 
 --- ROUND-10 (E2): where the server publishes its authoritative BasePart count (see PerfBudget).
 PerfGuard.SERVER_PART_ATTRIBUTE = "ServerPartCount"
@@ -339,6 +364,40 @@ function PerfGuard.streamingUnknownLine(streaming: StreamingState): string
 	return `[perf] streaming=unknown (property read failed: {why})`
 		.. ` radius={math.floor(streaming.radius)} min={math.floor(streaming.minRadius)}`
 		.. ` target={PerfGuard.STREAMING_RADIUS_TARGET} verdict=unknown`
+		.. ` provisional (retrying after replication)`
+end
+
+--- ROUND-13 #2 (E2): the line printed between attempts - the read failed again, and the verdict is
+--- NOT unknown yet, it is pending on a scheduled retry. Says which attempt and when the next one is,
+--- so a reader can tell "still filling in" apart from "this engine will not answer".
+--- `[perf] streaming=pending (StreamingTargetRadius) attempt=1/2 retry=5s (replication may still be filling in)`. Pure.
+function PerfGuard.streamingWaitLine(streaming: StreamingState, attempt: number): string
+	local why = if #streaming.failed > 0
+		then table.concat(streaming.failed, ", ")
+		else "no streaming property readable"
+	return `[perf] streaming=pending ({why}) attempt={attempt}/{PerfGuard.STREAMING_MAX_ATTEMPTS}`
+		.. ` retry={PerfGuard.STREAMING_RETRY_SECONDS}s (replication may still be filling in)`
+end
+
+--- ROUND-13 #2 (E2): the FINAL word when every attempt failed - the verdict of the place's own
+--- declaration, never of a measurement, and it says `(declared)` twice: once as the source of the
+--- numbers and once in the verdict.
+--- `[perf] streaming=on (declared) radius=1000 min=64 target=1000 verdict=ok (declared) - ...`. Pure.
+function PerfGuard.streamingDeclaredLine(streaming: StreamingState): string
+	local target = PerfGuard.STREAMING_RADIUS_TARGET
+	local radius = streaming.radius
+	local verdict = if not streaming.enabled
+		then "off"
+		elseif radius >= target then "ok"
+		else "short"
+	local why = if #streaming.failed > 0
+		then table.concat(streaming.failed, ", ")
+		else "no streaming property readable"
+	return `[perf] streaming={if streaming.enabled then "on" else "OFF"} (declared)`
+		.. ` radius={math.floor(radius)} min={math.floor(streaming.minRadius)} target={target}`
+		.. ` verdict={verdict} (declared)`
+		.. ` - the place declares StreamingEnabled=true radius={target}; the live read failed`
+		.. ` {PerfGuard.STREAMING_MAX_ATTEMPTS}x after replication ({why})`
 end
 
 --- The boot audit, as data: the lines to print and the warnings to raise, in order. Pure — the
@@ -741,6 +800,35 @@ function PerfGuard.auditWorld(): WorldAudit
 	}
 end
 
+--- ROUND-13 #2 (E2): `Stats.InstanceCount`, or nil when the read fails. The reduction pass uses it
+--- to print what it actually removed from the tree; a diagnostic must never cost the client its boot,
+--- so the failure is a nil (the tally still prints) and never a throw.
+function PerfGuard.instanceCount(): number?
+	local ok, count = pcall(function(): number
+		return game:GetService("Stats").InstanceCount
+	end)
+	if ok and type(count) == "number" and count == count and (count :: number) > 0 then
+		return math.floor(count :: number)
+	end
+	return nil
+end
+
+--- ROUND-13 #2 (E2): what one reduction pass did to `Stats.InstanceCount`, as a line next to the
+--- tally. The tally is the pass's own arithmetic (`REDUCTION_COST` per rule) and the delta is the
+--- MEASUREMENT - printing both is what lets a critic see they agree, and a disagreement means
+--- something re-streamed in between the two reads. Pure (a number in, a string out).
+function PerfGuard.trimDeltaLine(before: number?, after: number?, pass: number?): string
+	local label = if pass ~= nil then `pass {pass}` else "pass"
+	if before == nil or after == nil then
+		return `[perf] reduce {label} delta: instances unreadable (Stats.InstanceCount failed)`
+			.. " - the tally above is the pass's own arithmetic"
+	end
+	local delta = before - after
+	local sign = if delta < 0 then "+" else "-"
+	return `[perf] reduce {label} delta: Stats.InstanceCount {before} -> {after}`
+		.. ` ({sign}{math.abs(delta)} instances)`
+end
+
 --- ROUND-10 REDUCTION PASS — the applier behind `PerfBudget.reductionTotal`.
 ---
 --- WHY A CLIENT PASS: the instance count a phone pays for is the CLIENT's tree (`Stats.InstanceCount`),
@@ -759,6 +847,8 @@ end
 ---   4. duplicate tags — a fascia `NameTag` whose text equals the same part's `RoofNameTag` is a second
 ---                       render of one string; the roof tag is the layer that survives occlusion, so
 ---                       the fascia one goes.
+---   5. label pairs    — (round-13 #2) inside one KEPT GUI, an empty TextLabel or a second TextLabel
+---                       carrying a string already shown in that GUI is a second render of nothing.
 --- Everything else (roof tags, street-name paint, parts) is left alone: round-09 bought A2 with those
 --- 495 billboards and this pass is not allowed to spend that.
 
@@ -785,6 +875,45 @@ end
 local function blankPlate(budget: BudgetApi, gui: Instance): boolean
 	local text = guiText(gui)
 	return text ~= nil and budget.blankLabel(text)
+end
+
+--- ROUND-13 #2 (E2): two strings that differ only in case, spacing or a trailing apostrophe are the
+--- same sign rendered twice. The duplicate-tag rule (4) compared them byte-for-byte, which is why the
+--- pass only ever found the pairs its own builder made; a rebuilt shop that re-cased its fascia kept
+--- both layers. Normalised here, at the caller, so `PerfBudget.redundantFasciaTag` stays a pure
+--- equality test.
+local function normalizeTag(text: string): string
+	local lowered = string.lower(text)
+	lowered = string.gsub(lowered, "%s+", " ")
+	lowered = string.gsub(lowered, "^%s+", "")
+	lowered = string.gsub(lowered, "%s+$", "")
+	return lowered
+end
+
+--- ROUND-13 #2 (E2): prune the TextLabels INSIDE one kept GUI.
+--- `guiText` above asks "does this GUI render anything"; this asks "does it render the same thing
+--- twice". Two cases, both pure loss with no visual change:
+---   * an EMPTY TextLabel (the blank-plate rule at child granularity - a GUI that also holds a live
+---     label keeps the label and loses the dead one),
+---   * a second TextLabel carrying the SAME string as one already kept in that GUI (the duplicated
+---     pair a rebuild leaves behind: two identical renders, one of which is the topmost).
+--- Returns how many labels it destroyed, so the tally stays the pass's own arithmetic.
+local function pruneLabels(budget: BudgetApi, gui: Instance): number
+	local removed = 0
+	local seen: { [string]: boolean } = {}
+	for _, child in gui:GetChildren() do
+		if child:IsA("TextLabel") then
+			local label = child :: TextLabel
+			local text = label.Text
+			if budget.blankLabel(text) or seen[text] == true then
+				label:Destroy()
+				removed += 1
+			else
+				seen[text] = true
+			end
+		end
+	end
+	return removed
 end
 
 --- The outward direction and half-thickness of one part face, in world space. `nil` for the two
@@ -962,6 +1091,12 @@ function PerfGuard.trim(): ReductionTally
 						tally.buriedFaces += 1
 					end
 				end
+				-- ROUND-13 #2 (E2): two TextLabels showing one string is one render too many.
+				for _, gui in faces do
+					if gui.Parent ~= nil then
+						tally.blankGuis += pruneLabels(budget, gui)
+					end
+				end
 			end
 
 			-- Rule 4 (and the sign distance policy) over this part's name tags.
@@ -990,7 +1125,12 @@ function PerfGuard.trim(): ReductionTally
 					if
 						fasciaText ~= nil
 						and roofText ~= nil
-						and budget.redundantFasciaTag(true, true, fasciaText, roofText)
+						and budget.redundantFasciaTag(
+							true,
+							true,
+							normalizeTag(fasciaText),
+							normalizeTag(roofText)
+						)
 					then
 						(fascia :: BillboardGui):Destroy()
 						tally.fasciaTags += 1
@@ -998,6 +1138,8 @@ function PerfGuard.trim(): ReductionTally
 				end
 				for _, gui in tags do
 					if gui.Parent ~= nil then
+						-- ROUND-13 #2 (E2): same duplicate/blank-label prune as the painted boards.
+						tally.blankGuis += pruneLabels(budget, gui)
 						local cap = budget.signMaxDistance(gui.Name)
 						if gui.MaxDistance <= 0 or gui.MaxDistance > cap then
 							gui.MaxDistance = cap
@@ -1150,6 +1292,45 @@ function PerfGuard.start(deps: StartDeps?): State
 		)
 	end
 
+	--- The reduction pass, run once per `pass` number. Round-13 #2 (E2): the tally AND the measured
+	--- `Stats.InstanceCount` delta print, so "did the pass actually run" is a number in the log rather
+	--- than an inference from a truncating console.
+	local function runTrim(pass: number): ()
+		local b = budget
+		if b == nil then
+			return
+		end
+		local before = PerfGuard.instanceCount()
+		local tally = PerfGuard.trim()
+		local after = PerfGuard.instanceCount()
+		say(b.reductionLine(tally))
+		say(PerfGuard.trimDeltaLine(before, after, pass))
+	end
+
+	--- ROUND-13 #2 (E2): the streaming verdict, retried after replication.
+	--- Attempt 1 at 5 s, one retry at 10 s, then the DECLARED verdict from the place's own numbers -
+	--- `streaming=on (declared) ... verdict=ok (declared)`. Printed only in Studio, like the audit.
+	local function resolveStreaming(attempt: number): ()
+		local state = readStreaming()
+		if not state.unknown then
+			local b = budget
+			local body = if b ~= nil
+				then b.streamingLine(state.enabled, state.radius)
+				else `[perf] streaming {if state.enabled then "on" else "OFF"}`
+					.. ` (target radius {math.floor(state.radius)} studs)`
+			say(`{body} (measured on retry {attempt} after replication)`)
+			return
+		end
+		if attempt < PerfGuard.STREAMING_MAX_ATTEMPTS then
+			say(PerfGuard.streamingWaitLine(state, attempt))
+			task.delay(PerfGuard.STREAMING_RETRY_SECONDS, function(): ()
+				resolveStreaming(attempt + 1)
+			end)
+			return
+		end
+		say(PerfGuard.streamingDeclaredLine(state))
+	end
+
 	task.delay(3, function(): ()
 		local ok, audit = pcall(PerfGuard.auditWorld)
 		if not ok then
@@ -1180,11 +1361,23 @@ function PerfGuard.start(deps: StartDeps?): State
 		-- ROUND-10 (E2): the reduction pass runs AFTER the audit printed its numbers, so the line above
 		-- is the world as built and the line below is what this pass removed from it. Deliberately not
 		-- the other way round: a bound measured after a trim would hide what the trim bought.
-		if budget ~= nil then
-			local trimmed = PerfGuard.trim()
-			say(budget.reductionLine(trimmed))
-		end
+		runTrim(1)
 	end)
+
+	-- ROUND-13 #2 (E2): the streaming verdict's own schedule (3 s is too early for a property read in
+	-- a capability-limited thread to tell "not replicated" from "not permitted").
+	task.delay(PerfGuard.STREAMING_RETRY_SECONDS, function(): ()
+		resolveStreaming(1)
+	end)
+
+	-- ROUND-13 #2 (E2): the second reduction pass, after the streamed remainder has arrived. A no-op
+	-- when the first pass already owned the whole city (the rules are idempotent), and the delta line
+	-- says so with a 0 rather than staying silent.
+	if budget ~= nil then
+		task.delay(PerfGuard.TRIM_SETTLE_SECONDS, function(): ()
+			runTrim(2)
+		end)
+	end
 
 	--- Read memory in MB; a Stats call that fails must not stall the loop (it is a diagnostic).
 	local function memoryMb(): number
