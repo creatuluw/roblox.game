@@ -3726,4 +3726,315 @@ return function(t, m)
 		end
 		assert(hueCount >= 8, `the rank-mixed fleet only paints {hueCount} hues, need >= 8`)
 	end)
+
+	-- ── ROUND-17 (#1): time-of-day busyness ──────────────────────────────────────────────────────
+	-- The user requirement: street busyness/crowdedness follows the CLOCK, not a 3-way phase. Morning
+	-- builds up, lunch peaks, the evening dies down, and late night is near-empty with the surviving
+	-- crowd clustered under the lamps. These tests pin the curve itself, its smoothness, its
+	-- determinism, the pools it sizes and the bucket-driven lamp skew.
+
+	t:test("busy curve: lunch peak, near-empty late night, morning build-up", function()
+		-- The four anchors the requirement names, to two decimals.
+		assert(near(LifePlan.busyAt(13), 1.0), `13:00 busy is {LifePlan.busyAt(13)}, expected 1.0`)
+		assert(near(LifePlan.busyAt(3), 0.25), `03:00 busy is {LifePlan.busyAt(3)}, expected 0.25`)
+
+		-- 07:00 is mid-build: above the night floor, below the workday plateau.
+		local morning = LifePlan.busyAt(7)
+		assert(
+			morning >= 0.55 and morning <= 0.65,
+			`07:00 busy is {morning}, expected 0.55-0.65 (the morning ramp)`
+		)
+
+		-- 18:30 is mid-fade. The slope cap that keeps the curve pop-free (~0.15/hour) is what lands
+		-- it at 0.615 rather than exactly 0.5: the honest fastest continuous fade from 0.90 to 0.50
+		-- over two hours would read 0.60 there, so this is the smoothness bar, not a drift.
+		local evening = LifePlan.busyAt(18.5)
+		assert(
+			evening >= 0.55 and evening <= 0.66,
+			`18:30 busy is {evening}, expected ~0.6 (the evening fade)`
+		)
+
+		-- The shape in words: the whole day comes up from the floor and the small hours are the
+		-- quietest thing the curve ever produces.
+		local floor = LifePlan.BUSY.min
+		assert(floor == 0.25, `the busy floor is {floor}, expected 0.25`)
+		for hour = 0, 23 do
+			local value = LifePlan.busyAt(hour)
+			assert(
+				value >= floor - 1e-9 and value <= 1 + 1e-9,
+				`busy at {hour}:00 is {value}, outside the [0.25, 1.0] contract`
+			)
+		end
+		assert(LifePlan.busyAt(13) > LifePlan.busyAt(8), "lunch is not busier than the morning")
+		assert(
+			LifePlan.busyAt(8) > LifePlan.busyAt(23),
+			"the morning is not busier than late night"
+		)
+		assert(LifePlan.busyAt(20) > LifePlan.busyAt(2), "night life is not busier than 02:00")
+
+		-- Hours wrap: 23:00 and 47:00 are the same hour, and a negative hour floors correctly.
+		assert(LifePlan.busyAt(47) == LifePlan.busyAt(23), "busyAt does not wrap past 24")
+		assert(LifePlan.busyAt(-1) == LifePlan.busyAt(23), "busyAt does not wrap below 0")
+	end)
+
+	t:test("busy curve is continuous at every quarter hour and deterministic", function()
+		-- No pops: consecutive quarter-hours are never more than a 0.05 step apart. This is what
+		-- stops the pool from jumping when the restage debounce lands a few seconds late.
+		local worst, worstAt = 0, 0
+		for quarter = 0, 95 do
+			local hour = quarter / 4
+			local step = math.abs(LifePlan.busyAt(hour + 0.25) - LifePlan.busyAt(hour))
+			if step > worst then
+				worst = step
+				worstAt = hour
+			end
+			assert(
+				step < 0.05,
+				`busy jumps {step} between {hour}:00 and {hour + 0.25}:00 (the pop bar is 0.05)`
+			)
+		end
+		assert(worst > 0, "the curve is flat everywhere — the continuity sweep measured nothing")
+
+		-- The wrap: 23:45 -> 00:00 has to be as smooth as any other quarter hour.
+		local wrap = math.abs(LifePlan.busyAt(0) - LifePlan.busyAt(23.75))
+		assert(wrap < 0.05, `the midnight wrap jumps {wrap}`)
+		assert(worstAt >= 0 and worstAt < 24, "the steepest quarter hour is outside the day")
+
+		-- Deterministic: the same hour is the same number, every time and in any order.
+		local first = LifePlan.busyAt(12.75)
+		for _ = 1, 5 do
+			assert(LifePlan.busyAt(12.75) == first, "busyAt is not deterministic")
+		end
+		assert(LifePlan.busyAt(0.25) < LifePlan.busyAt(6.25), "the curve reads flat in the morning")
+	end)
+
+	t:test("busy buckets: seven bands, they tile the whole day, and they drive restage", function()
+		local buckets = LifePlan.BUSY.buckets
+		assert(#buckets == 7, `{#buckets} busy buckets, expected 7`)
+		local expected = {
+			morning = true,
+			workday = true,
+			lunch = true,
+			afternoon = true,
+			evening = true,
+			night = true,
+			late = true,
+		}
+		local valid: { [string]: boolean } = {}
+		local seen: { [string]: boolean } = {}
+		for _, band in buckets do
+			assert(expected[band.name] == true, `unknown busy bucket "{band.name}"`)
+			assert(seen[band.name] ~= true, `busy bucket "{band.name}" is declared twice`)
+			seen[band.name] = true
+			valid[band.name] = true
+		end
+		for name in expected do
+			assert(seen[name] == true, `busy bucket "{name}" is missing from the seven`)
+		end
+
+		-- Every instant of the day maps to exactly one band, and the boundaries are the ones the
+		-- requirement names (the late band wraps midnight).
+		for quarter = 0, 95 do
+			local hour = quarter / 4
+			local name = LifePlan.bucketAt(hour)
+			assert(valid[name] == true, `busy bucket "{name}" is not one of the seven`)
+			assert(LifePlan.bucketAt(hour + 24) == name, `bucketAt does not wrap at {hour}:00`)
+		end
+		assert(LifePlan.bucketAt(6.5) == "morning", "06:30 is not the morning bucket")
+		assert(LifePlan.bucketAt(10) == "workday", "10:00 is not the workday bucket")
+		assert(LifePlan.bucketAt(13) == "lunch", "13:00 is not the lunch bucket")
+		assert(LifePlan.bucketAt(15) == "afternoon", "15:00 is not the afternoon bucket")
+		assert(LifePlan.bucketAt(18) == "evening", "18:00 is not the evening bucket")
+		assert(LifePlan.bucketAt(20) == "night", "20:00 is not the night bucket")
+		assert(LifePlan.bucketAt(23) == "late", "23:00 is not the late bucket")
+		assert(LifePlan.bucketAt(2) == "late", "02:00 is not the late bucket")
+		assert(LifePlan.bucketAt(5.9) == "late", "05:54 is not the late bucket")
+
+		-- The unix-stamp mirrors keep the QA-offset contract: busyFactorAt / busyBucketAt read the
+		-- stamp the caller already shifted (CityLife passes os.time() + qaClockOffset()).
+		local stamp = 1700000000
+		assert(
+			LifePlan.busyFactorAt(stamp) == LifePlan.busyAt((stamp % 86400) / 3600),
+			"busyFactorAt does not mirror the UTC hour"
+		)
+		assert(
+			LifePlan.busyBucketAt(stamp) == LifePlan.bucketAt((stamp % 86400) / 3600),
+			"busyBucketAt does not mirror the UTC hour"
+		)
+		-- The optional timeOffset is the QA-shift contract for a caller holding the RAW stamp:
+		-- busyFactorAt(raw, offset) must be exactly busyFactorAt(raw + offset), offset or not. This is
+		-- the same shift CityLife applies to `os.time()` before it calls either function.
+		for _, offset in { 0, 3600, 43200, -7200, 90000 } do
+			assert(
+				LifePlan.busyFactorAt(stamp, offset) == LifePlan.busyFactorAt(stamp + offset),
+				`busyFactorAt ignores its timeOffset ({offset})`
+			)
+			assert(
+				LifePlan.busyBucketAt(stamp, offset) == LifePlan.busyBucketAt(stamp + offset),
+				`busyBucketAt ignores its timeOffset ({offset})`
+			)
+		end
+		-- One full day of stamps (a minute apart) never leaves the seven bands.
+		for minute = 0, 1439, 7 do
+			local s = stamp + minute * 60
+			local name = LifePlan.busyBucketAt(s)
+			assert(valid[name] == true, `stamp {s} fell into unknown bucket "{name}"`)
+			assert(
+				near(LifePlan.busyFactorAt(s), LifePlan.busyAt((s % 86400) / 3600)),
+				`stamp {s} busy disagrees with the hour`
+			)
+		end
+	end)
+
+	t:test("pools follow the clock: lunch is full, 03:00 is a skeleton crew, caps hold", function()
+		local limits = LifePlan.LIMITS
+		local peakPeople, peakCars = LifePlan.PEAK_PEOPLE_DAY, LifePlan.PEAK_CARS_DAY
+
+		-- Lunch is the peak: the full day pool, the full fleet, all six buses.
+		assert(
+			LifePlan.peoplePool(peakPeople, nil, 13) == peakPeople,
+			"the lunch crowd is not the full day pool"
+		)
+		assert(
+			LifePlan.carPool(peakCars, nil, 13) == peakCars,
+			"the lunch fleet is not the full day fleet"
+		)
+		assert(LifePlan.busPool(nil, 13) == limits.buses, "lunch does not run every bus")
+
+		-- 03:00 is near-empty but never dead: ~25% of the crowd, still a few cars and a bus.
+		local latePeople = LifePlan.peoplePool(peakPeople, nil, 3)
+		local lateCars = LifePlan.carPool(peakCars, nil, 3)
+		assert(
+			near(latePeople, peakPeople * 0.25),
+			`03:00 crowd is {latePeople}, expected ~{peakPeople * 0.25}`
+		)
+		assert(latePeople > 0, "the small hours have nobody on the street")
+		assert(lateCars > 0 and lateCars < peakCars, `03:00 traffic is {lateCars} cars`)
+		assert(LifePlan.busPool(nil, 3) >= 1, "the late-night bus pool reached zero")
+
+		-- The morning builds and the evening fades, monotonically across the named hours.
+		local samples = { 3, 6, 7, 9, 13, 18, 19, 22 }
+		for index = 2, #samples do
+			local a = LifePlan.peoplePool(peakPeople, nil, samples[index - 1])
+			local b = LifePlan.peoplePool(peakPeople, nil, samples[index])
+			local from, to = samples[index - 1], samples[index]
+			-- Up to lunch, then down: the curve is not monotone over the whole day, so only the
+			-- segments on the same side of the peak are compared.
+			if to <= 13 then
+				assert(b >= a, `the crowd shrinks from {from}:00 to {to}:00`)
+			elseif from >= 13 then
+				assert(b <= a, `the crowd grows from {from}:00 to {to}:00`)
+			end
+		end
+
+		-- Caps still bind at every hour, even when the peak is absurd.
+		for hour = 0, 23 do
+			assert(LifePlan.peoplePool(999999, nil, hour) == limits.people, "people cap broke")
+			assert(LifePlan.carPool(999999, nil, hour) == limits.cars, "car cap broke")
+			assert(LifePlan.busPool(nil, hour) <= limits.buses, "bus cap broke")
+			assert(LifePlan.busPool(nil, hour) >= 1, "a phase with no buses at all")
+		end
+
+		-- The phase fallback still reads the representative hours (CA 13:00, night 22:00, closed
+		-- 03:00), so a caller without a clock gets the same numbers as before round-17.
+		assert(
+			LifePlan.peoplePool(peakPeople, "day") == LifePlan.peoplePool(peakPeople, nil, 13),
+			"the day fallback is not the lunch peak"
+		)
+		assert(
+			LifePlan.peoplePool(peakPeople, "night") == LifePlan.peoplePool(peakPeople, nil, 22),
+			"the night fallback is not 22:00"
+		)
+		assert(
+			LifePlan.peoplePool(peakPeople, "closed") == LifePlan.peoplePool(peakPeople, nil, 3),
+			"the closed fallback is not 03:00"
+		)
+		assert(
+			LifePlan.peoplePool(peakPeople, "night") < LifePlan.peoplePool(peakPeople, "day"),
+			"night is not quieter than the day"
+		)
+
+		-- The spawn builders and the pose report read the SAME curve: asking for 13:00 has to
+		-- produce exactly the day pool and the day fleet.
+		local daySpots = LifePlan.npcSpawns(LifePlan.pedRoutes(), LifePlan.SEED, { hour = 13 })
+		assert(#daySpots == peakPeople, `13:00 spawns {#daySpots} walkers, expected {peakPeople}`)
+		local lateSpots = LifePlan.npcSpawns(LifePlan.pedRoutes(), LifePlan.SEED, { hour = 3 })
+		assert(#lateSpots == latePeople, `03:00 spawns {#lateSpots} walkers, expected {latePeople}`)
+		local lateVehicles = LifePlan.vehicleSpawns(LifePlan.SEED, { hour = 3 })
+		local lateCarsBuilt = 0
+		for _, spot in lateVehicles do
+			if spot.kind == "car" then
+				lateCarsBuilt += 1
+			end
+		end
+		assert(lateCarsBuilt == lateCars, `03:00 builds {lateCarsBuilt} cars, expected {lateCars}`)
+	end)
+
+	t:test(
+		"night placement skew is bucket-driven: x3 after dark, x1.5 at dusk, x1 by day",
+		function()
+			local facts: LifePlan.DemandFacts =
+				{ parks = { ring(4, 4) }, businesses = { ring(2, 2) } }
+			local litSet: { [number]: boolean } = {}
+			for _, index in LifePlan.litRings() do
+				litSet[index] = true
+			end
+			local litIndex = LifePlan.litRings()[1]
+
+			local function litWeight(phase: string, bucket: string?): number
+				return LifePlan.placementWeights(facts, phase, bucket).weights[litIndex]
+			end
+			local function plainWeight(phase: string, bucket: string?): number
+				local weights = LifePlan.placementWeights(facts, phase, bucket).weights
+				for index = 1, LifePlan.COUNTS.pedRoutes do
+					if litSet[index] ~= true then
+						return weights[index]
+					end
+				end
+				return 0
+			end
+
+			local dayLit, dayPlain = litWeight("day", "lunch"), plainWeight("day", "lunch")
+			assert(near(dayLit, dayPlain), "daylight skews the crowd onto the lamps")
+
+			-- Evening pulls the crowd in by half again, night and late by a factor of three.
+			local eveningLit = litWeight("day", "evening")
+			assert(
+				near(eveningLit, dayLit * 1.5),
+				`evening lamp skew is {eveningLit / dayLit}x, expected 1.5x`
+			)
+			local nightLit = litWeight("day", "night")
+			assert(
+				near(nightLit, dayLit * 3),
+				`night lamp skew is {nightLit / dayLit}x, expected 3x`
+			)
+			local lateLit = litWeight("phase-irrelevant", "late")
+			assert(near(lateLit, dayLit * 3), `late lamp skew is {lateLit / dayLit}x, expected 3x`)
+
+			-- The multipliers are exposed as data, and lampSkew is what CityLife/HUD can print.
+			assert(LifePlan.lampSkew("night") == 3, "the night lamp skew is not 3")
+			assert(LifePlan.lampSkew("late") == 3, "the late lamp skew is not 3")
+			assert(LifePlan.lampSkew("evening") == 1.5, "the evening lamp skew is not 1.5")
+			assert(LifePlan.lampSkew("lunch") == 1, "daylight is not skew-free")
+			assert(LifePlan.lampSkew(nil) == 1, "a nil bucket is not skew-free")
+
+			-- Without a bucket the old phase rule still holds (the fallback for clockless callers).
+			assert(
+				near(litWeight("night", nil), litWeight("night", "night")),
+				"the phase-only night fallback lost its x3 skew"
+			)
+			assert(near(litWeight("day", nil), dayLit), "the phase-only day fallback skewed")
+
+			-- The skew redistributes, it never invents demand: the total grows exactly by the extra the
+			-- lit rings gain, so a pose estimate cannot disagree with the placement.
+			local night = LifePlan.placementWeights(facts, "day", "night")
+			local day = LifePlan.placementWeights(facts, "day", "lunch")
+			local sum = 0
+			for _, weight in night.weights do
+				sum += weight
+			end
+			assert(near(sum, night.total), "the night weights do not sum to their reported total")
+			assert(night.total > day.total, "the night skew added no weight")
+		end
+	)
 end

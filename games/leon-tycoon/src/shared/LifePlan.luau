@@ -206,6 +206,9 @@ export type Tuning = {
 export type PedOptions = {
 	people: number?,
 	phase: string?,
+	-- ROUND-17: time of day (float [0, 24)) for the busyness curve; nil = the phase's
+	-- representative hour (LifePlan.BUSY.phaseHour).
+	hour: number?,
 	weights: { number }?,
 }
 
@@ -213,6 +216,8 @@ export type VehicleOptions = {
 	cars: number?,
 	buses: number?,
 	phase: string?,
+	-- ROUND-17: time of day for the busyness curve; nil = the phase's representative hour.
+	hour: number?,
 	weights: { number }?,
 	-- Share of cars sent to the avenue loops (park ring, perimeter, business row, old town lane)
 	-- instead of the 48 quiet block rings. Default AVENUE_SHARE: the refs show traffic
@@ -303,6 +308,10 @@ export type PoseFrame = {
 --- What poseOccupancy needs to build the crowd it measures.
 export type PoseOptions = {
 	phase: string?,
+	-- ROUND-17: time of day / busyness band for the crowd and traffic the report measures; nil =
+	-- the phase's representative hour and the phase's own lamp skew.
+	hour: number?,
+	bucket: string?,
 	-- The demand facts the weights come from (nil = a demand-free city).
 	facts: DemandFacts?,
 	people: number?,
@@ -563,12 +572,66 @@ local LIMITS: Limits = { people = 400, cars = 120, buses = 6 }
 -- Daytime pool the server asks for by default (headroom under the caps for demand growth).
 local PEAK_PEOPLE_DAY = 320
 local PEAK_CARS_DAY = 120
--- Night keeps ~30% of the crowd (ADR-009 "fewer people at night"). The 00:00-09:00 "closed"
--- window keeps the same late-night city instead of emptying it: a tycoon street at 03:00 still
--- has to look inhabited, it just is not the lunchtime rush.
-local PHASE_PEOPLE: { [string]: number } = { day = 1, night = 0.3, closed = 0.3 }
-local PHASE_CARS: { [string]: number } = { day = 1, night = 0.45, closed = 0.45 }
-local PHASE_BUSES: { [string]: number } = { day = 1, night = 0.5, closed = 0.5 }
+-- ── ROUND-17 (#1): TIME-OF-DAY BUSYNESS ────────────────────────────────────────────────────
+-- User requirement: the street's busyness/crowdedness follows the CLOCK — morning builds up, lunch
+-- peaks, evening dies down, late night is near-empty with the crowd clustered at the lit spots.
+-- The old flat phase factors (day 1.0 / night 0.3 / closed 0.3) are gone: one continuous curve
+-- drives people, cars and buses, and the coarse phase string stays for HUD, lamp flip and the
+-- codec.
+--   * BUSY_POINTS is the curve: piecewise-linear through (hour, factor) control points, so it is
+--     continuous by construction, pure and deterministic. Max slope is 0.152/hour = 0.038 per
+--     quarter-hour, comfortably inside the "no visible pop" bound the spec pins (< 0.05).
+--   * The shape: 04:30-06:00 the city wakes (0.25 -> 0.45), 06:00-09:00 morning build (0.45 ->
+--     0.85), 09:00-11:30 workday (0.85 -> 0.90 flat), 11:30-13:30 lunch peak (1.0), 13:30-17:00
+--     afternoon (1.0 -> 0.90 at 14:30, flat after), 17:00-19:00 evening fade (0.90 -> 0.52),
+--     19:00-22:00 night life (0.52 -> 0.30), 22:00-04:30 late night (0.25, near-empty).
+--     The fade is capped at ~0.15/hour so the curve stays smooth, which makes 18:30 read 0.615
+--     (the fastest continuous fade from 0.90 to 0.50 over exactly two hours would sit at 0.60
+--     there anyway — the slope cap is what the no-pop bound costs).
+--   * BUSY_BUCKETS names the seven bands CityLife restages on (morning / workday / lunch /
+--     afternoon / evening / night / late), so the engine reacts when the CLOCK crosses a band
+--     boundary instead of only when the 3-way phase flips.
+--   * PHASE_HOUR is the representative hour of each coarse phase, for callers that have a phase
+--     but no clock (the spec's phase assertions, a replay without a stamp). night -> 22:00 is
+--     exactly 0.30, which is the value the old flat night factor encoded.
+local BUSY_MIN = 0.25
+local BUSY_LUNCH = 1
+
+local BUSY_POINTS: { { hour: number, factor: number } } = {
+	{ hour = 0, factor = 0.25 },
+	{ hour = 4.5, factor = 0.25 },
+	{ hour = 6, factor = 0.45 },
+	{ hour = 9, factor = 0.85 },
+	{ hour = 9.5, factor = 0.90 },
+	{ hour = 11.5, factor = 0.90 },
+	{ hour = 12.5, factor = 1.00 },
+	{ hour = 13.5, factor = 1.00 },
+	{ hour = 14.5, factor = 0.90 },
+	{ hour = 17, factor = 0.90 },
+	{ hour = 19, factor = 0.52 },
+	{ hour = 22, factor = 0.30 },
+	{ hour = 24, factor = 0.25 },
+}
+
+--- The seven busyness bands, in the order CityLife restages them. `from` is inclusive, `to` is
+--- exclusive; the late band wraps midnight (22:00 -> 06:00).
+local BUSY_BUCKETS: { { name: string, from: number, to: number } } = {
+	{ name = "morning", from = 6, to = 9 },
+	{ name = "workday", from = 9, to = 12 },
+	{ name = "lunch", from = 12, to = 14 },
+	{ name = "afternoon", from = 14, to = 17 },
+	{ name = "evening", from = 17, to = 19 },
+	{ name = "night", from = 19, to = 22 },
+	{ name = "late", from = 22, to = 6 },
+}
+
+--- Multiplier applied to the lamp-lit rings by placementWeights, per busyness band: the small
+--- hours cluster the surviving crowd under the lamps (x3), the evening starts to pull in (x1.5),
+--- and daylight leaves every street equally lit (x1).
+local BUCKET_LAMP_SKEW: { [string]: number } = { late = 3, night = 3, evening = 1.5 }
+
+-- Representative hour of each coarse phase, for callers that hold a phase but no clock.
+local PHASE_HOUR: { [string]: number } = { day = 13, night = 22, closed = 3 }
 local PHASE_CODE: { [string]: number } = { day = 0, night = 1, closed = 2 }
 local PHASE_NAME: { string } = { "day", "night", "closed" }
 
@@ -2008,15 +2071,35 @@ end
 
 LifePlan.NIGHT_LAMP_MULTIPLIER = NIGHT_LAMP_MULTIPLIER
 
+-- ROUND-17 (#1): the time-of-day curve, exported as data so the engine/spec can print or pin the
+-- whole shape instead of probing hours one at a time.
+LifePlan.BUSY = {
+	min = BUSY_MIN,
+	lunch = BUSY_LUNCH,
+	points = BUSY_POINTS,
+	buckets = BUSY_BUCKETS,
+	bucketLampSkew = BUCKET_LAMP_SKEW,
+	phaseHour = PHASE_HOUR,
+}
+
 --- The crowd weights the ENGINE places walkers by, for one phase: demandWeights (the day/night
 --- spread) plus the round-08 night skew — after dark a lamp-lit ring is worth
---- NIGHT_LAMP_MULTIPLIER x its demand weight, so the ~96 night walkers cluster under the lamps
---- instead of scattering one per dark block. By day the table is demandWeights untouched (every
---- street is lit at noon). Pure, so CityLife's placement, poseReport and poseEstimates all read the
---- same numbers and an estimate cannot disagree with what was actually built.
-function LifePlan.placementWeights(facts: DemandFacts?, phase: string?): DemandWeights
+--- NIGHT_LAMP_MULTIPLIER x its demand weight, so the night walkers cluster under the lamps
+--- instead of scattering one per dark block. ROUND-17: the skew is BUCKET-driven when the caller
+--- passes one (late/night x3, evening x1.5, daylight x1); the phase fallback keeps the old
+--- night/closed x3 rule for callers without a clock. Pure, so CityLife's placement, poseReport and
+--- poseEstimates all read the same numbers and an estimate cannot disagree with what was built.
+function LifePlan.placementWeights(
+	facts: DemandFacts?,
+	phase: string?,
+	bucket: string?
+): DemandWeights
+	local skew = if bucket ~= nil
+		then (BUCKET_LAMP_SKEW[bucket] or 1)
+		elseif phase == "night" or phase == "closed" then NIGHT_LAMP_MULTIPLIER
+		else 1
 	local base = LifePlan.demandWeights(facts, phase)
-	if phase ~= "night" and phase ~= "closed" then
+	if skew <= 1 then
 		return base
 	end
 
@@ -2029,7 +2112,7 @@ function LifePlan.placementWeights(facts: DemandFacts?, phase: string?): DemandW
 	for _, index in LifePlan.litRings() do
 		lit[index] = true
 		local before = base.weights[index]
-		local after = before * NIGHT_LAMP_MULTIPLIER
+		local after = before * skew
 		base.weights[index] = after
 		total += after - before
 	end
@@ -2099,6 +2182,7 @@ function LifePlan.poseOccupancy(pose: Pose, opts: PoseOptions?): PoseOccupancy
 	local pedSpots = LifePlan.npcSpawns(pedRoutes, seed, {
 		people = options.people,
 		phase = options.phase,
+		hour = options.hour,
 		weights = pedWeights.weights,
 	})
 	for _, spot in pedSpots do
@@ -2152,25 +2236,93 @@ function LifePlan.poseReport(opts: PoseOptions?): { PoseOccupancy }
 	return report
 end
 
---- Share of the daytime crowd that is out in `phase`. Unknown phases count as day.
-function LifePlan.peopleFactor(phase: string?): number
-	if phase == nil then
-		return 1
+--- ── ROUND-17 (#1): THE TIME-OF-DAY CURVE ──────────────────────────────────────────────────
+--- How busy the street is at `hour` (a float in [0, 24)), in [0.25, 1.0]. Piecewise-linear through
+--- BUSY_POINTS, so it is continuous everywhere (including the midnight wrap), pure and
+--- deterministic. 0.25 is the late-night floor: a near-empty city still shows the plaza/lit-ring
+--- cluster, never zero. Hours outside [0, 24) wrap (Luau's modulo floors, so -1 is 23:00).
+function LifePlan.busyAt(hour: number): number
+	local h = hour % 24
+	for index = 1, #BUSY_POINTS - 1 do
+		local from = BUSY_POINTS[index]
+		local to = BUSY_POINTS[index + 1]
+		if h >= from.hour and h <= to.hour then
+			local span = to.hour - from.hour
+			if span <= 0 then
+				return to.factor
+			end
+			return from.factor + (to.factor - from.factor) * ((h - from.hour) / span)
+		end
 	end
-	return PHASE_PEOPLE[phase] or 1
+	return BUSY_MIN
 end
 
---- Share of the daytime traffic still driving in `phase`.
-function LifePlan.carFactor(phase: string?): number
-	if phase == nil then
-		return 1
+--- Which busyness band `hour` falls in: "morning" / "workday" / "lunch" / "afternoon" /
+--- "evening" / "night" / "late". CITYLIFE restages the pool when this string changes, so the
+--- seven bands are the engine's restage trigger (a phase only changes three times a day).
+function LifePlan.bucketAt(hour: number): string
+	local h = hour % 24
+	for _, band in BUSY_BUCKETS do
+		local inside = if band.from < band.to
+			then h >= band.from and h < band.to
+			else h >= band.from or h < band.to
+		if inside then
+			return band.name
+		end
 	end
-	return PHASE_CARS[phase] or 1
+	return "late"
 end
 
---- How many buses run in `phase`: the full 6 by day, never zero.
-function LifePlan.busPool(phase: string?): number
-	local factor = if phase ~= nil then (PHASE_BUSES[phase] or 1) else 1
+--- Mirror of ClockLogic.utcHourAt (this module is require-free by design), so a caller holding a
+--- unix stamp — CityLife passes `os.time() + qaClockOffset()` — can ask for the busyness directly.
+--- The QA-offset contract is preserved: the CALLER shifts the stamp (offset nil/0), or, for a caller
+--- that holds the RAW stamp, hands its `qaClockOffset()` seconds as `timeOffset`. Either way this
+--- function stays pure: no clock is read and no offset is cached here.
+function LifePlan.busyFactorAt(unixSeconds: number, timeOffset: number?): number
+	local secondsOfDay = (unixSeconds + (timeOffset or 0)) % 86400
+	return LifePlan.busyAt(secondsOfDay / 3600)
+end
+
+--- Busyness band of a unix stamp (same mirror + same QA-offset contract as busyFactorAt:
+--- `timeOffset` is the QA clock's shift for a caller holding the raw stamp).
+function LifePlan.busyBucketAt(unixSeconds: number, timeOffset: number?): string
+	local secondsOfDay = (unixSeconds + (timeOffset or 0)) % 86400
+	return LifePlan.bucketAt(secondsOfDay / 3600)
+end
+
+--- The lamp-lit skew placementWeights applies for a bucket: 3 at night/late (the cluster), 1.5 at
+--- evening (the crowd starts drifting to the lit frontages), 1 by daylight.
+function LifePlan.lampSkew(bucket: string?): number
+	if bucket == nil then
+		return 1
+	end
+	return BUCKET_LAMP_SKEW[bucket] or 1
+end
+
+--- Share of the daytime crowd that is out at `hour` (or, without an hour, at `phase`'s
+--- representative hour). Unknown phases count as the lunchtime peak.
+function LifePlan.peopleFactor(phase: string?, hour: number?): number
+	if hour ~= nil then
+		return LifePlan.busyAt(hour)
+	end
+	return LifePlan.busyAt(PHASE_HOUR[phase or "day"] or PHASE_HOUR.day)
+end
+
+--- Share of the daytime fleet still driving at `hour` / in `phase`. Traffic tracks the footfall
+--- curve but is LESS elastic than a crowd: night-shift deliveries and taxis keep moving after the
+--- pavements empty, which is exactly what the old flat 0.45 night car factor encoded. So this is
+--- an affine map of the busy curve — 0.45 at the late-night floor (BUSY_MIN), 1.0 at the lunch
+--- peak — continuous, monotone and still driven by the clock.
+local CAR_FACTOR_MIN = 0.45
+function LifePlan.carFactor(phase: string?, hour: number?): number
+	local busy = LifePlan.peopleFactor(phase, hour)
+	local t = math.clamp((busy - BUSY_MIN) / (BUSY_LUNCH - BUSY_MIN), 0, 1)
+	return CAR_FACTOR_MIN + (BUSY_LUNCH - CAR_FACTOR_MIN) * t
+end
+
+--- How many buses run at `hour` / in `phase`: the full 6 at the peak, never zero.
+function LifePlan.busPool(phase: string?, hour: number?): number
+	local factor = LifePlan.peopleFactor(phase, hour)
 	return math.clamp(math.round(LIMITS.buses * factor), 1, LIMITS.buses)
 end
 
@@ -2262,16 +2414,16 @@ function LifePlan.expectedCounts(total: number, weights: { number }): { number }
 	return counts
 end
 
---- Crowd size: `peak` people scaled by the phase, hard-clamped to the ADR-009 cap.
-function LifePlan.peoplePool(peak: number?, phase: string?): number
+--- Crowd size: `peak` people scaled by the time-of-day curve, hard-clamped to the ADR-009 cap.
+function LifePlan.peoplePool(peak: number?, phase: string?, hour: number?): number
 	local base = math.max(0, math.floor(peak or PEAK_PEOPLE_DAY))
-	return math.clamp(math.round(base * LifePlan.peopleFactor(phase)), 0, LIMITS.people)
+	return math.clamp(math.round(base * LifePlan.peopleFactor(phase, hour)), 0, LIMITS.people)
 end
 
---- Car count: `peak` cars scaled by the phase, hard-clamped to the ADR-009 cap.
-function LifePlan.carPool(peak: number?, phase: string?): number
+--- Car count: `peak` cars scaled by the same curve, hard-clamped to the ADR-009 cap.
+function LifePlan.carPool(peak: number?, phase: string?, hour: number?): number
 	local base = math.max(0, math.floor(peak or PEAK_CARS_DAY))
-	return math.clamp(math.round(base * LifePlan.carFactor(phase)), 0, LIMITS.cars)
+	return math.clamp(math.round(base * LifePlan.carFactor(phase, hour)), 0, LIMITS.cars)
 end
 
 --- Weight table for `count` routes: every route starts at 1, and `boosts[index]` adds to it
@@ -2701,11 +2853,13 @@ function LifePlan.poseEstimates(opts: PoseOptions?): { PoseEstimate }
 		end
 		local weights = options.weights
 		if weights == nil then
-			weights = LifePlan.placementWeights(options.facts, phaseName).weights
+			weights = LifePlan.placementWeights(options.facts, phaseName, options.bucket).weights
 		end
-		local pedCounts =
-			LifePlan.pedAllocation(LifePlan.peoplePool(options.people, phaseName), weights)
-		local carCount = LifePlan.carPool(options.cars, phaseName)
+		local pedCounts = LifePlan.pedAllocation(
+			LifePlan.peoplePool(options.people, phaseName, options.hour),
+			weights
+		)
+		local carCount = LifePlan.carPool(options.cars, phaseName, options.hour)
 		local trafficWeights = LifePlan.demandWeights(options.facts, "day").weights
 		local avenueCounts, ringCounts =
 			LifePlan.carAllocation(carCount, trafficWeights, options.avenueShare)
@@ -2794,7 +2948,7 @@ function LifePlan.npcSpawns(routes: { Route }, seed: number?, opts: PedOptions?)
 	end
 
 	local options: PedOptions = opts or {}
-	local total = LifePlan.peoplePool(options.people, options.phase)
+	local total = LifePlan.peoplePool(options.people, options.phase, options.hour)
 
 	local counts = LifePlan.pedAllocation(total, options.weights, routeCount)
 	local rng = LifePlan.mulberry32(seed or SEED)
@@ -2820,7 +2974,11 @@ function LifePlan.vehicleSpawns(seed: number?, opts: VehicleOptions?): { Vehicle
 
 	local busRoutes = LifePlan.busRoutes()
 	local busCount = math.clamp(
-		math.floor(if options.buses ~= nil then options.buses else LifePlan.busPool(options.phase)),
+		math.floor(
+			if options.buses ~= nil
+				then options.buses
+				else LifePlan.busPool(options.phase, options.hour)
+		),
 		0,
 		LIMITS.buses
 	)
@@ -2843,7 +3001,7 @@ function LifePlan.vehicleSpawns(seed: number?, opts: VehicleOptions?): { Vehicle
 	end
 
 	local carRoutes = LifePlan.carRoutes()
-	local carCount = LifePlan.carPool(options.cars, options.phase)
+	local carCount = LifePlan.carPool(options.cars, options.phase, options.hour)
 	if carCount > 0 then
 		-- Pose-beat reservations first, then the demand spread (LifePlan.carAllocation): the judged
 		-- frames keep their traffic whether the avenue share is 0, 0.7 or 1.

@@ -48,6 +48,15 @@
 --     life through geometry, not through demand — LifePlan.DemandFacts.ambience is supported but
 --     left empty here, because a boost that applies to 92% of the rings differentiates nothing.
 --
+-- ROUND-17 (#1) TIME-OF-DAY BUSYNESS: the pools are no longer sized by the 3-way phase. One
+-- continuous curve (LifePlan.busyAt / busyFactorAt) drives people, cars and buses from the clock:
+-- morning builds up, lunch peaks at 1.0, the evening fades, and 22:00-06:00 sits at 0.25 (a
+-- near-empty city whose remaining crowd is clustered on the lamp-lit rings — the placement skew is
+-- bucket-driven now: x3 at night/late, x1.5 at evening, x1 by day). The restage trigger is the
+-- seven-way BUSY BUCKET (morning / workday / lunch / afternoon / evening / night / late), so the
+-- street fills for lunch and empties after dark instead of jumping at 17:00. The coarse phase
+-- string stays for HUD, lamp flip and the network codec.
+--
 -- WHAT THE PHASE PRINT SAYS (the acceptance string, kept in sync with the code below): the pool
 -- rebuild prints ONE line per phase hop —
 --   `[CityLife] phase <from>-><to>: people <a>-><b>, cars <c>-><d>`
@@ -55,6 +64,9 @@
 -- `phase day->closed: people 320->96, cars 120->54` and then `phase closed->night: ...`, and
 -- Clock.set 12 from the night gives `phase night->day: people 96->320, cars 54->120`. Read the
 -- claim as "one line per hop", never as "exactly one day->night line".
+-- A bucket change (which happens seven times a day, and on every QA Clock.set that crosses one)
+-- prints its own line with the curve value:
+--   `[CityLife] busy bucket evening (0.62): people 320->198, cars 120->74`
 --
 -- DENSITY REPORT: every rebuild also prints the expected street-level counts of the three camera
 -- poses the visual critic judges (LifePlan.POSES; the same numbers LifePlan.poseOccupancy
@@ -264,6 +276,10 @@ export type LifeStats = {
 	buses: number,
 	-- Current trading phase and the pool sizes it produced ("day" / "night" / "closed").
 	phase: string,
+	-- ROUND-17 (#1): the time-of-day busyness band and curve value the pool was sized by
+	-- (LifePlan.bucketAt / LifePlan.busyAt), e.g. "evening" and 0.62.
+	busyBucket: string,
+	busy: number,
 	-- Bytes in one packed tick at the current pool size.
 	batchBytes: number,
 	serverVisuals: boolean,
@@ -356,6 +372,11 @@ type StoreSource = {
 
 type Demand = {
 	phase: string,
+	-- ROUND-17 (#1): the clock the pool is sized by. `hour` is the float UTC hour of the
+	-- offset-shifted city clock, `busy` the curve value at it and `bucket` its seven-way band.
+	hour: number,
+	busy: number,
+	bucket: string,
 	peakPeople: number,
 	-- What the city carries right now (park rings, one ring per placed business, one per owned
 	-- block). The weighting itself is LifePlan.demandWeights — pure, so the spec covers it.
@@ -392,6 +413,9 @@ local actors: { Actor } = {}
 -- The same ActorState tables in id order, handed to LifePlan.packBatch every tick.
 local roster: { LifePlan.ActorState } = {}
 local phase = "day"
+-- ROUND-17 (#1): the busyness band the live pool was built in ("" forces the first rebuild).
+local busyBucket = ""
+local busy = 1
 local batchTick = 0
 local lastRebuildAt = 0
 -- Street-level density of the judged camera poses, recomputed on every pool rebuild (see
@@ -825,17 +849,25 @@ end
 --- The demand snapshot the pool is built from: phase, crowd size, and the weights each half of
 --- the city-life layer draws from.
 local function demandSnapshot(): Demand
-	local currentPhase = ClockLogic.phaseAt(cityNow())
+	local stamp = cityNow()
+	local currentPhase = ClockLogic.phaseAt(stamp)
+	local hour = ClockLogic.utcHourAt(stamp)
+	local bucket = LifePlan.bucketAt(hour)
 	local facts, shops = demandFacts()
 
 	return {
 		phase = currentPhase,
+		hour = hour,
+		-- LifePlan.busyFactorAt is the same curve with the offset already in the stamp (its QA
+		-- contract), so the printed/reported number is the one the pools were sized by.
+		busy = LifePlan.busyFactorAt(stamp),
+		bucket = bucket,
 		peakPeople = LifePlan.PEAK_PEOPLE_DAY + shops * PEOPLE_PER_SHOP,
 		facts = facts,
-		-- ROUND-08: placementWeights = demandWeights plus the night skew onto the lamp-lit rings
-		-- (LifePlan.litRings x 3 after dark). Pose estimates read the same table, so the reported
-		-- exposure cannot disagree with where the walkers were actually placed.
-		pedWeights = LifePlan.placementWeights(facts, currentPhase).weights,
+		-- ROUND-08/ROUND-17: placementWeights = demandWeights plus the lamp-lit skew, which is
+		-- BUCKET-driven now (night/late x3, evening x1.5, daylight x1). Pose estimates read the same
+		-- table, so the reported exposure cannot disagree with where the walkers were placed.
+		pedWeights = LifePlan.placementWeights(facts, currentPhase, bucket).weights,
 		trafficWeights = LifePlan.demandWeights(facts, "day").weights,
 		-- Frames are constant for the lifetime of the world (derived from the fixed poses), so they
 		-- are not part of the supervision fingerprint.
@@ -1054,6 +1086,8 @@ end
 --- roster and the batch payload agree without a lookup table on the client.
 local function rebuildPool(demand: Demand): ()
 	phase = demand.phase
+	busyBucket = demand.bucket
+	busy = demand.busy
 	lastSignature = demand.signature
 
 	for _, actor in actors do
@@ -1078,7 +1112,7 @@ local function rebuildPool(demand: Demand): ()
 	-- ROUND-10: the plaza leaderboard walls' audience comes out of the SAME pool (never on top of
 	-- it, so the ADR-009 cap still binds) and is placed on its own ring, in every phase: >= 6 people
 	-- in front of the boards day and night, which is the round-09 gap.
-	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase)
+	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase, demand.hour)
 	local wallWanted = math.min(LifePlan.wallCrowd(demand.phase), people)
 	local wallRoute = LifePlan.wallRoute()
 	local wallSpots = LifePlan.wallWalkers(demand.phase, wallWanted)
@@ -1100,6 +1134,7 @@ local function rebuildPool(demand: Demand): ()
 	local pedSpots = LifePlan.npcSpawns(pedRoutes, LifePlan.SEED, {
 		people = people - wallCount,
 		phase = demand.phase,
+		hour = demand.hour,
 		weights = demand.pedWeights,
 	})
 	for _, spot in pedSpots do
@@ -1125,6 +1160,7 @@ local function rebuildPool(demand: Demand): ()
 	local busRoutes = LifePlan.busRoutes()
 	local vehicleSpots = LifePlan.vehicleSpawns(LifePlan.SEED, {
 		phase = demand.phase,
+		hour = demand.hour,
 		weights = demand.trafficWeights,
 	})
 	for _, spot in vehicleSpots do
@@ -1183,6 +1219,8 @@ local function rebuildPool(demand: Demand): ()
 	-- reads 1 ped / 0 cars"), and it is cheap enough for a rebuild (three poses, ~5 ms).
 	lastDensity = LifePlan.poseReport({
 		phase = demand.phase,
+		hour = demand.hour,
+		bucket = demand.bucket,
 		facts = demand.facts,
 		people = demand.peakPeople,
 	})
@@ -1191,6 +1229,8 @@ local function rebuildPool(demand: Demand): ()
 	-- hands the same rows to a critic or a QA probe, so the >= 4 cars / >= 6 people bar is a number.
 	lastPoseEstimates = LifePlan.poseEstimates({
 		phase = demand.phase,
+		hour = demand.hour,
+		bucket = demand.bucket,
 		facts = demand.facts,
 		people = demand.peakPeople,
 		weights = demand.pedWeights,
@@ -1206,19 +1246,29 @@ local function supervise(): ()
 		return
 	end
 	local demand = demandSnapshot()
-	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase)
-	local cars = LifePlan.carPool(LifePlan.PEAK_CARS_DAY, demand.phase)
+	local people = LifePlan.peoplePool(demand.peakPeople, demand.phase, demand.hour)
+	local cars = LifePlan.carPool(LifePlan.PEAK_CARS_DAY, demand.phase, demand.hour)
 	local phaseChanged = demand.phase ~= phase
+	-- ROUND-17 (#1): the restage trigger is the BUSYNESS BUCKET, not only the 3-way phase. The
+	-- clock now crosses seven bands a day (morning / workday / lunch / afternoon / evening / night
+	-- / late), so the street fills for lunch and empties after dark instead of jumping at 17:00.
+	local bucketChanged = demand.bucket ~= busyBucket
 	local stable = not phaseChanged
+		and not bucketChanged
 		and demand.signature == lastSignature
 		and math.abs(people - pedCount) < POOL_HYSTERESIS
 		and math.abs(cars - carCount) < POOL_HYSTERESIS
 	if stable then
 		return
 	end
-	-- A real phase change (QA Clock.set flipping day/night) restages IMMEDIATELY — the round-02
-	-- critic watched 22:00 keep a full daytime crowd because this rate limit starved the rebuild.
-	if not phaseChanged and os.clock() - lastRebuildAt < REBUILD_MIN_SECONDS then
+	-- A real phase or bucket change (QA Clock.set flipping day/night/evening) restages IMMEDIATELY
+	-- — the round-02 critic watched 22:00 keep a full daytime crowd because this rate limit
+	-- starved the rebuild. Only a drifting FACTS signature waits for the debounce.
+	if
+		not phaseChanged
+		and not bucketChanged
+		and os.clock() - lastRebuildAt < REBUILD_MIN_SECONDS
+	then
 		return
 	end
 
@@ -1231,6 +1281,15 @@ local function supervise(): ()
 	if phaseChanged then
 		print(
 			`[CityLife] phase {prevPhase}->{demand.phase}: people {prevPeople}->{pedCount}, `
+				.. `cars {prevCars}->{carCount}`
+		)
+	end
+	if bucketChanged then
+		-- The acceptance line the requirement names, with the curve value the pool was sized by:
+		--   `[CityLife] busy bucket evening (0.62): people 320->198, cars 120->74`
+		print(
+			`[CityLife] busy bucket {demand.bucket} `
+				.. `({string.format("%.2f", demand.busy)}): people {prevPeople}->{pedCount}, `
 				.. `cars {prevCars}->{carCount}`
 		)
 	end
@@ -1332,6 +1391,8 @@ function CityLife.stats(): LifeStats
 		cars = carCount,
 		buses = busCount,
 		phase = phase,
+		busyBucket = busyBucket,
+		busy = busy,
 		batchBytes = LifePlan.BATCH.headerBytes + #actors * LifePlan.BATCH.entryBytes,
 		serverVisuals = serverVisuals,
 		density = lastDensity,
