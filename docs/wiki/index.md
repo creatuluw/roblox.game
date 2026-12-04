@@ -7,7 +7,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 122 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T04:06:22.656Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 122 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T05:23:12.807Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -92,7 +92,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,
 - [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primit
-- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by `ANIMATION.radiusStuds=80` around the CAMERA and capped at `ANIMATION.maxNp
+- [LeonTycoon citizen gait is camera-radius-gated — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round-12 finding, round-13 update: citizen limb swing is gated by ANIMATION.radiusStuds=80 around the CAMERA and capped at ANIMATION.maxNpcs=48 (raised from 24), recruited by screen coverage
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — `games/leon-tycoon` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
 - [Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
 - [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom

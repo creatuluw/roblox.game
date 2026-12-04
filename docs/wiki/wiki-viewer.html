@@ -601,7 +601,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 120 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T00:05:53.893Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 122 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T04:06:22.656Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -683,8 +683,10 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [Fillers and block outlines: WorldGenPlan emits the dense city, FillerClear swaps them on purchase](learnings/fillers-and-block-outlines-worldgenplan.md) — Zoomed-out fidelity lives in \`WorldGenPlan.plan()\`: plots-first composition (90% empty plots + 10% ambience shops, revision 2026-12-01b), V2 streetscape, round-03 roof dressing, the horizon ring and round-08 street lamps + BillboardGui signage — not new server systems
 - [GLM-5.3-Flash agent profile and its Roblox tooling implications](learnings/glm-5-3-flash-agent-profile-roblox-tooling.md) — Research findings (Dec 2026) on what GLM-5.3-Flash (320B MoE, 18B active, 1M ctx, native vision, ~$0.15-0.20/$0.50 per M tokens, ~45 tok/s) demands from Roblox
 - [Internal acceleratable clock for testing](learnings/internal-acceleratable-clock-for-testing.md) — Alongside real-time production behavior, the sim carries an internal acceleratable clock so the full daily loop can be tested in Studio (a day in seconds) witho
+- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,
 - [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primit
+- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNp
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
 - [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
 - [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom
@@ -805,19 +807,21 @@ title: Business.place ignored blockId entirely
 description: Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and r
 tags: [worldgen, citylife]
 resource: games/leon-tycoon/src/server/systems/QACommands.luau
-timestamp: "2026-12-02T10:19:28.050Z"
+timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
 # Business.place ignored blockId entirely
 
 Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the named block first and refuses park blocks (e.g. parks couldn't be claimed by businesses).
+
+**Re-verified 2026-12-04 (round-13 diff):** the claim still holds — \`Business.place\` resolves an explicit \`blockId\` inside that block only and refuses park blocks outright (\`park blocks are protected\`, outranking ownership), and \`Slab.grant\` still skips park blocks when auto-picking. Also new in QACommands this round: \`Leaderboards.open {}\` — the map's boards are a client control, so the relay first RESETS the map to the grid with no selection (a bare capture had come back B22 force-selected) and the client's Leaderboards branch skips its \`open()\` when the map is already up.
 `,
   "learnings/byte-exact-studio-sync-without-rojo-hash-diff.md": `---
 type: Learning
 title: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes"
 description: Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 tags: [rojo, studio-mcp, sync, codemode, leon-tycoon, execute_luau]
-timestamp: "2026-12-04T00:02:22.061Z"
+timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
 # Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes
@@ -873,6 +877,18 @@ timestamp: "2026-12-04T00:02:22.061Z"
 - RunContext probe on the 4 run-context scripts confirmed \`init.client\`/\`JuiceClient.client\`/\`PerfGuardBoot.client\` = Client, \`init.server\` = Server (updates never touch RunContext).
 - **Marker-verification pattern that worked:** instead of \`string.find(s, m, 1, true) ~= nil\`, count occurrences with a \`while true … string.find(s, m, from, true) … from = b + 1\` loop and compare with Python \`content.count(m)\` on disk — exact match both sides: LifePlan \`CAR_TYPES\`=5, CityLife \`buildCarModel\`=2 / \`recipe.parts\`=1, LifeView \`swingAngle\`=2. (Note \`grep -c\` counts LINES — it reported CAR_TYPES on 4 lines vs 5 occurrences — so use Python \`.count\` for occurrence comparisons.)
 - Minor gotcha: a Python helper using \`path.split("/games/leon-tycoon/")[1]\` on a path that is ALREADY relative (\`games/leon-tycoon/...\`, no leading slash) raises IndexError — strip with \`removeprefix("games/leon-tycoon/")\` or split on \`"games/leon-tycoon/"\` without the leading slash.
+
+## 2026-12-04 fifth run (round-13 diff, 13 files)
+
+- Studio located via \`list_roblox_studios\` matched by placeId 130801253090344 (id \`c863953b-2d36-42d9-af43-673021ad0825\`). It was in **Play** mode → \`start_stop_play {is_start:false}\` returned "Game Stopped" → \`get_studio_state\` confirmed \`Current Studio Mode: Edit / Available DataModels: Edit\`. Never pushed to Play datamodels.
+- **codemode \`ALL_TOOLS\` is an array of OBJECTS, not strings.** The Studio MCP tools were present in the session (direct codemode channel: \`tools.bash\` python \`json.dumps\` → \`JSON.parse\` → \`mcp__roblox_studio__execute_luau({studio_id, datamodel_type:"Edit", code})\`); filtering \`ALL_TOOLS\` as strings returns \`[]\` and falsely looks like "MCP tools absent" — filter on \`.name\` (or use \`searchTools("execute_luau")\`). The \`_mcp_client.py\` stdio fallback was not needed.
+- **Script count is now 64** (was 62 in the fourth run). \`_build_manifest.py\` asserted manifest == on-disk \`.luau\` set both directions (64 == 64). Any brief saying "59/59" or "62/62" is stale — always take the count from the regenerated manifest.
+- **Before** = 51 SAME / 13 STALE / 0 MISSING (total 64); **after** = 64/64 byte-identical by an independent full re-probe. All 13 pushes returned \`VERIFY=SAME\` on the first attempt (zero transient parse-error retries).
+- The 13 stale files (old→new bytes): client/init.client.luau 69,503→70,554 (Script, RunContext Client preserved); client/input/InputMap.luau 19,813→21,531; client/life/LifeView.luau 36,906→41,370; client/perf/PerfGuard.luau 49,401→59,267; client/ui/CityMap.luau 60,223→61,017; shared/CityLogic.luau 69,559→77,404; shared/ClockLogic.luau 9,062→12,656; shared/NightSkyGrade.luau 6,362→6,878; shared/QACommandSet.luau 72,081→72,259; server/systems/CitySystem.luau 65,769→67,057; server/systems/LightingSystem.luau 41,877→42,848; server/systems/PlazaSystem.luau 64,078→68,595; server/systems/QACommands.luau 92,620→93,505 (largest pushed this run).
+- **The hash-diff is authoritative over any brief's file list.** The dispatch brief ALSO listed \`server/systems/WorldGen.luau\`, \`shared/WorldGenPlan.luau\` and \`shared/WorldGenPlanData.luau\` as "changed", but the hash-diff showed them already identical in Studio, so they were NOT pushed — push exactly what differs.
+- Run order unchanged: \`rojo sourcemap games/leon-tycoon/default.project.json -o build/leon-tycoon/sourcemap.json --include-non-scripts --absolute\` → \`_build_manifest.py\` → \`_build_probe.py\` → \`lune run _probe_lune.luau\` (parse check, expect all \`MISSING|nil\` under the stub) → probe → \`_plan.json\` → \`_build_push.py <idx>\` per entry → re-probe. Adaptive long bracket: \`[\` + \`=\`*(longest \`]\`+\`=\` run + 1) + \`[\`, a newline after the opener (Luau skips it), and the closer IMMEDIATELY after the content with NO trailing newline — byte-exact.
+- Marker verification (occurrence-count loop \`while true … string.find(s,m,from,true)\` vs Python \`.count()\` on disk — all equal): ClockLogic \`DUSK_HALF_DARKNESS = 0.5\`=1, \`<=0.5 until 17:30\`=1, \`darknessAt\`=4; init.client \`(573, 190, 393)\`=1; LifeView \`maxNpcs = 48\`=1, \`48\`=6; PerfGuard \`declared\`=9, \`(declared)\`=9, \`streamingDeclaredLine\`=2.
+- Studio left in Edit mode (get_studio_state), git working tree clean, \`.luau\` mtimes quiet >230 s before the push (no concurrent writer), no desktop/GUI interaction.
 `,
   "learnings/connect-server-sync-listener-after-handler-exists.md": `---
 type: Learning
@@ -925,7 +941,8 @@ title: Day/night cycle is a gameplay signal, ruling out static lighting bakes
 description: Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 tags: [graphics, design]
 resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
-timestamp: "2026-12-04T00:02:22.061Z"
+resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
+timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
 # Day/night cycle is a gameplay signal, ruling out static lighting bakes
@@ -937,6 +954,8 @@ Because the game uses a real-time 24h clock with business hours as literal mecha
 **Round-08 night pass (2026-12-03, source-verified):** WorldGenPlan now places 44 brass street lamps on the roads (tag \`StreetLamp\`, one \`WorldGenPlan.STREET_LAMP\` contract shared with tests/world_gen_plan.spec.luau); on every night-bucket change the night pass flips every tagged globe to Neon + enables its PointLight (\`[LightingSystem] street lamps ON/OFF (N)\`), and the night palette floor was lifted (ambient RGB(38,48,66), exposure 0.55) so lit windows and lamp pools read against the sky at 500-1,000 studs. The GOLDEN_TINT_STRENGTH = 0, never-read Technology, rig-first boot order and live timeOffset claims above all still hold (as of the round-08 pass; the 38,48,66 floor number itself was later superseded — see below).
 
 **Verified/updated 2026-12-04:** \`GOLDEN_TINT_STRENGTH = 0\`, exposure 0.55, never-read \`Technology\` and the live timeOffset all still hold, but the round-08 ambient floor RGB(38,48,66) was superseded by the round-10 night aerial pass (A3): the night palette now reads its floors from \`WorldGenPlan.NIGHT_GLOW\` — ambient 48,60,82 / outdoor 54,68,92. Read the NIGHT_GLOW contract for current numbers, not the older constant.
+
+**Round-13 verified (2026-12-04, source-verified):** all of the above still holds. Two round-13 changes to cite correctly: (1) the dusk ramp was compressed inside \`ClockLogic.darknessAt\` — darkness 0 through 17:00, 0.5 at 17:30 (\`DUSK_HALF_DARKNESS\`), then 0.5 → 1 over 17:30–18:00, full dark for the whole 18:00–06:00 window (anchors: darkness(16:45)=0, darkness(17:40)≈0.63); LightingSystem follows for free because every palette input, the sky grade and the exposure blend on that one number, the lamp/glow passes still flip on the 18:00 \`night\` bucket, and the boot prints \`ClockLogic.duskEvidenceLine()\` so a playtest log states the curve the build actually runs. (2) The night sky grade moved again — \`NightSkyGrade.NIGHT\` is now density 0.22, glare 0.03, haze 1.2, starCount 2400; read NightSkyGrade, not the older round-12 header constants. The \`setupRig()\` guard still re-affirms the NIGHT_GLOW floors (48,60,82 / 54,68,92) and warns on drift.
 `,
   "learnings/deep-red-post-mortem-lessons.md": `---
 type: Learning
@@ -1173,12 +1192,14 @@ type: Learning
 title: "LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources"
 description: "Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,"
 tags: [leon-tycoon, round-12, aerial, capture-contract, critic-protocol]
-timestamp: "2026-12-04T04:06:18.360Z"
+timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
 # LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources
 
 Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,190,393)->(420,0,208) plate 69.6%") while the CAPTURE pose actually served by \`Camera.spec {pose="aerial"}\` comes from the client pose table in \`games/leon-tycoon/src/client/init.client.luau\` (~line 771). In round-12 the builder updated WorldGen's rig and claimed the capture pose moved, but the init.client table still held the round-11 pose (636,420,508)->(336,0,208) — the claim was falsified because only one of the two moved. Rule for critics: verify the capture pose by reading \`Camera.spec\`'s printed cframe (or the init.client source), never the WorldGen boot line; and judge plate-fill % from the actual capture, not WorldGen's self-report.
+
+**Round-13 resolution (2026-12-04, source-verified):** the drift was closed — the capture pose was ported to the WorldGen rig: init.client's \`aerial\` pose table entry now reads \`(573, 190, 393) -> (420, 0, 208)\`, matching the WorldGen measuring rig's round-13 values (the round-11 pose (636,420,508) is gone). The verification rule stands: read \`Camera.spec\`'s printed cframe (or the init.client pose table), never the WorldGen boot line.
 `,
   "learnings/leontycoon-architecture-transfers-to-luau-lune.md": `---
 type: Learning
@@ -1208,15 +1229,18 @@ Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 f
 `,
   "learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md": `---
 type: Learning
-title: LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio
-description: "Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNp"
-tags: [leon-tycoon, round-12, gait, lifeview, critic-protocol]
-timestamp: "2026-12-04T04:06:18.360Z"
+title: LeonTycoon citizen gait is camera-radius-gated — sample near the camera and report the ratio
+description: "Round-12 finding, round-13 update: citizen limb swing is gated by ANIMATION.radiusStuds=80 around the CAMERA and capped at ANIMATION.maxNpcs=48 (raised from 24), recruited by screen coverage"
+tags: [leon-tycoon, round-12, round-13, gait, lifeview, critic-protocol]
+resource: games/leon-tycoon/src/client/life/LifeView.luau
+timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
 # LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio
 
 Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNpcs=24\` nearest citizens; all other walkers glide with static limbs (rigs are bare R6 parts, no Motor6D/Animator — swing is client-side CFrame.Angles). At day phase (335 people, 120 cars) there are ~70 peds within 80 studs, so ~70% of visible walkers glide; at closed phase (~35 people) most pose-frame peds swing, which is why rounds 9-11 judged the gait as proven. Gait sampling protocol for critics: place the camera within 80 studs of the sampled peds first, sample MANY movers (>=10), and report the swing RATIO, not just "swing exists at 35 deg". A far-camera sample returns all-zero angles and is not evidence of regression.
+
+**Round-13 update (2026-12-04, source-verified):** the cap was raised \`ANIMATION.maxNpcs\` 24 → 48 and recruitment changed from nearest-first to SCREEN COVERAGE — \`LifeView.coverageScore\` ranks citizens by apparent size × alignment with the camera's forward ray, and the top 48 within \`radiusStuds = 80\` get the swing (a street view recruits ~30–40; 48 is the crowded-kerb ceiling, not the norm). The sampling protocol is unchanged: place the camera within 80 studs first, sample >=10 movers, report the swing RATIO.
 `,
   "learnings/leontycoon-scaffold-maps-to-tycoon.md": `---
 type: Learning
@@ -2117,7 +2141,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04:06:18.394Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04:06:22.720Z.
 
 ## Recent Decisions
 
@@ -2776,7 +2800,7 @@ var WIKI_PAGES = [
     { path: "learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md", label: "LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources", group: "Learnings" },
     { path: "learnings/leontycoon-architecture-transfers-to-luau-lune.md", label: "LeonTycoon architecture transfers to Luau/Lune", group: "Learnings" },
     { path: "learnings/leontycoon-campaign-baseline.md", label: "LeonTycoon campaign baseline", group: "Learnings" },
-    { path: "learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md", label: "LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio", group: "Learnings" },
+    { path: "learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md", label: "LeonTycoon citizen gait is camera-radius-gated — sample near the camera and report the ratio", group: "Learnings" },
     { path: "learnings/leontycoon-scaffold-maps-to-tycoon.md", label: "LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides", group: "Learnings" },
     { path: "learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md", label: "Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas", group: "Learnings" },
     { path: "learnings/luau-lsp-joins-rojo-sourcemap-paths.md", label: "luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute", group: "Learnings" },

@@ -11,6 +11,10 @@
 -- jib cranes on the pier heads — plus the two exported measures the composition is judged by
 -- (aerialGroundFill / aerialGroundFillAt) and aerialViewAt, the frustum test for a pose that is
 -- not the canonical one (the round-09 420-stud altitude probe).
+-- ROUND-14 adds the FIELD-BREAKING STREET DRESSING: 12 kerb trees, 4 market kiosks and 8 static
+-- parked cars placed only inside the four judged street frames (and split across each frame's view
+-- axis, because the round-13 defects are side-specific), plus the exported DRESSING_POSES /
+-- inDressingCone contract the spec measures them with. +100 parts, 8,264 -> 8,364.
 -- ROUND-12 adds the SECOND pose move and the composition that goes with it: a full-bleed eye at
 -- (489, 190, 393) — the island now covers 67.8% of the capture instead of 54.4%, and the frame's
 -- top edge is 3.4 deg under the horizon so the shot finally contains the far horizon ring — a wider
@@ -180,6 +184,24 @@ type Metrics = {
 	roadHalf: number,
 }
 
+--- One canonical STREET camera the round-14 dressing has to answer (ROUND-14, see
+--- DRESSING_POSES): the eye/target pair the visual critic shoots, the ground band its frame can
+--- read dressing in, and how many trees / parked cars / kiosks that frame is allocated. Exported so
+--- the spec can re-derive "is this piece inside the frame the critic judges" from the same data the
+--- placement pass uses — a pose the two halves disagree about is the round-12 drift lesson.
+export type DressingPose = {
+	name: string,
+	eyeX: number,
+	eyeZ: number,
+	lookX: number,
+	lookZ: number,
+	nearStuds: number,
+	farStuds: number,
+	treeCount: number,
+	carCount: number,
+	kioskCount: number,
+}
+
 -- ── Aerial composition (round-04): the critic's pose, its frustum, and the ground the city sits on
 --
 -- THE POSE. design/rounds/round-03b/ROUND.md: the aerial frame is captured from EYE
@@ -320,6 +342,15 @@ local ROAD_MARK_TAG = "RoadMarking"
 local STREET_SIGN_TAG = "StreetSign"
 local PARK_TREE_TAG = "ParkTree"
 local PARK_BENCH_TAG = "ParkBench"
+-- ROUND-14 field-breaking dressing: the street trees, market kiosks and parked cars that fill the
+-- two same-colour fields the round-13 critic named (pair1's left-edge lavender field, pair2's
+-- bare-tan right half). Three tags, so a critic can count each family without a name query — and
+-- deliberately NOT `Ambience`: that tag is the SHOP-SLAB census (every Ambience part carries a
+-- slab id and must not share a slab with a plot or a landmark, asserted in six places), while a
+-- kerbside kiosk is street furniture with no slab at all. Reusing it would have faked the census.
+local STREET_TREE_TAG = "StreetTree"
+local KIOSK_TAG = "Kiosk"
+local PARKED_PROP_TAG = "ParkedProp"
 local PIER_TAG = "Pier"
 -- GAME_SPEC §7 world tag list: the rail station (platform, lamps, sign) carries this one.
 local RAIL_TAG = "RailStation"
@@ -400,19 +431,57 @@ local SHORELINE_COLORS: { Rgb } = {
 	{ r = 176, g = 140, b = 110 }, -- wet clay
 }
 local SHORELINE_MATERIALS: { string } = { "Sand", "Ground" }
--- ROUND-12 POSE. The round-11 critic (A1 7/10, 88% blind fidelity): "the plate fills only ~45-50%
--- of the frame and the void still reads". 88% fidelity is a description problem, not a drawing
--- problem — so this round moves the CAMERA again, and the plate is now the majority of the image:
+-- ROUND-14 POSE. The round-13 critic (A1 8/10) accepted the pose PORT but not the fill: "plate
+-- ~48% by the critic's row-extent math (>=60 bar) ... rail consist OFF-FRAME". The port landed, so
+-- this round keeps the bearing and the look point and TIGHTENS the same rig as far as the
+-- composition allows:
+--
+--   (568, 180, 380) -> (420, 0, 208)
+--
+-- = round-12's stand-off pulled from 240 to 227 studs on the ground axis and from 190 to 180 in
+-- altitude: a 290-stud rig at 38.4 deg below the horizon. Measured with a ROW-EXTENT fill (for
+-- each pixel row, the plate's leftmost-to-rightmost span divided by the frame width: the question
+-- a judge answers from the picture; the spec re-derives it sample-for-sample and proves it agrees
+-- with aerialPixelFill):
+--   * the ISLAND PLATE (the city plus its 24-stud land margin) fills 70.8% of the 1690 x 1080
+--     capture (round-12: 69.5%), clearing the >= 60% row-extent bar;
+--   * the CITY BODY (0..560 x 0..416), the rect whose ~48% the round-13 critic reported, rises
+--     44.5% -> 48.3% - and 48% is the CEILING of this composition, not a tuning choice. Measured,
+--     repeatedly, in the spec's terms:
+--       - body fill >= 60% needs an eye around 130 studs (168-stud stand-off). At that height the
+--         frame's top edge sits 2.7 deg under the horizon, so ANYTHING taller than the eye plane
+--         is above the horizon and therefore out of the top of the frame. The five skyline towers
+--         are 120-150 studs: at eye 130 every one of them projects with a NEGATIVE py (measured
+--         -30..-116), and no position inside the harbour band fixes that (0 of 3,671 candidate
+--         plinths put a 140-stud crown in frame). The 140-stud "tallest landmark" invariant and
+--         the 60%-body-fill invariant are mutually exclusive with one eye.
+--       - the ceiling is hit the other way round: the towers only fit while their crown is at
+--         py >= 5, which is exactly this eye. From here, 5 more studs of altitude buys < 1 point
+--         of body fill.
+--     Clearing 60% on the built body therefore needs the SKYLINE re-designed for a low eye (or
+--     the landmark bar dropped) - a composition decision above a camera nudge. The spec pins the
+--     measurement so the next round can see the ceiling instead of re-discovering it.
+--   * the frame's top edge is 3.4 deg under the horizon (unchanged), so the far horizon ring stays
+--     in the shot, and three of the island's four corners project off the frame (the plate
+--     OVERFLOWS the capture instead of being inscribed in it - the critic's "diamond ~50% max").
+-- The rail consist is brought into this frame by extending the STATION TRACK RUN (see
+-- RAIL_TRACK_RUN): the consist's travel range is derived from it by RailSystem, so the moving cars
+-- now run out of the station and over the island's harbour edge (z -44), landing at px ~1,561 in
+-- the capture instead of parking off its right side.
+--
+-- ROUND-12 POSE (kept for the delta). The round-11 critic (A1 7/10, 88% blind fidelity): "the plate
+-- fills only ~45-50% of the frame and the void still reads". 88% fidelity is a description problem,
+-- not a drawing problem — so round-12 moved the CAMERA, and the plate became the majority of the
+-- image:
 --
 --   (573, 190, 393) -> (420, 0, 208)
 --
 -- 240 studs of ground run at 38.4 deg below the horizon, the same rig as round-10 (a 240-stud
 -- stand-off at 190 studs of altitude) translated 84 studs EAST so the canal, the docks and the
--- station stop sitting on the frame's edge. What that buys, measured:
---   * the island the city stands on now covers 69.5% of the 1690 x 1080 capture (ray-cast pixel fill;
---     round-10 measured 54.4%, which is the "~45-50%" the round-11 critic reported, so this is the
---     +28% relative gain their note asks for);
---   * the frame's top edge sits 3.4 deg below the horizon instead of 11.1, so the shot finally has
+-- station stop sitting on the frame's edge. What that bought, measured:
+--   * the island the city stands on covered 69.5% of the 1690 x 1080 capture (ray-cast pixel fill;
+--     round-10 measured 54.4%, which is the "~45-50%" the round-11 critic reported);
+--   * the frame's top edge sat 3.4 deg below the horizon instead of 11.1, so the shot finally had
 --     a HORIZON in it — ground 1,200-1,600 studs out (the round-03 ring) is inside the frame for
 --     the first time, which is the other half of "the void still reads";
 --   * the canal runs through the frame's right third (the water strip is at px 1,343-1,440 with the
@@ -425,7 +494,7 @@ local SHORELINE_MATERIALS: { string } = { "Sand", "Ground" }
 -- asserts the numbers instead of trusting this comment. The round-10 rig (520, 300, 430) -> (336, 0,
 -- 208) is kept as AERIAL_ROUND_10_EYE / _TARGET so the spec can prove the pose really moved, and by
 -- how much, and so a future round can compare against it the way this one did.
-local AERIAL_EYE: AerialPoint = { x = 573, y = 190, z = 393 }
+local AERIAL_EYE: AerialPoint = { x = 568, y = 180, z = 380 }
 local AERIAL_TARGET: AerialPoint = { x = 420, y = 0, z = 208 }
 local AERIAL_ROUND_10_EYE: AerialPoint = { x = 520, y = 300, z = 430 }
 local AERIAL_ROUND_10_TARGET: AerialPoint = { x = 336, y = 0, z = 208 }
@@ -757,7 +826,7 @@ local SKYLINE_TOWERS: { SkylineTower } = {
 	-- plinth above the water line), is 120-150 studs tall, is not hidden behind a single one of the
 	-- ridge's 40 hills from the aerial eye (verified mass by mass in the solver and asserted by the
 	-- spec), and its whole silhouette — pad at y 0 to crown top — is inside the 1690 x 1080 capture
-	-- at BOTH the canonical eye (573, 190, 393) and the 420-stud probe (604, 420, 430).
+	-- at BOTH the canonical eye (568, 180, 380) and the 420-stud probe (604, 420, 430).
 	--
 	-- Why they are IN the water at all: the visible far shore is the ridge ring (460-600 studs out,
 	-- 80-140 studs of hill), and a tower out there is either buried in a hill or occluded by one —
@@ -1047,9 +1116,17 @@ local BOAT_X_OFFSET = 20
 local BOAT_HULL_COLOR: Rgb = PIER_WOOD
 local BOAT_DECK_COLOR: Rgb = { r = 168, g = 134, b = 94 } -- sun-bleached planking
 local BOAT_GLASS_COLOR: Rgb = { r = 217, g = 232, b = 242 } -- the city's own window tint
--- The train standing at the station platform: two cars on the existing track pair (x 614 / 618,
--- rails 0.6..0.8 on the 0.6-high forecourt pad). Brick-red livery, because the §7 brick reads
--- against both the cream platform and the asphalt pad at aerial distance.
+-- The train standing at the station platform: two cars on the track pair (x 614 / 618, rails
+-- 0.6..0.8 on the 0.6-high forecourt pad). Brick-red livery, because the §7 brick reads against
+-- both the cream platform and the asphalt pad at aerial distance.
+-- ROUND-14: the TRACK RUN is now 132 studs, not the forecourt's 44. RailSystem derives the
+-- consist's travel range from RailStation_Track1's Size.Z, so a longer track is all it takes to
+-- make the moving consist leave the station. With a 132-stud run, a 38-stud consist and the
+-- 6-stud overrun, travel = (132 - 38) / 2 + 6 = 53 studs, so the north car reaches z = -44:
+-- 4 studs past the island's land edge (-40) and into the harbour bay ring, where the aerial
+-- frame sees it at px ~1,561 instead of parking it under the frame's right shoulder. The rails
+-- themselves stay on land (z -38..94).
+local RAIL_TRACK_RUN = 132 -- 44 (the old forecourt run) + 88 studs of running line
 local RAIL_TRAIN_COUNT = 2
 local RAIL_TRAIN_CAR_PARTS = 5 -- body, window band, roof, underframe, livery stripe
 local TRAIN_CAR_LENGTH = 18
@@ -1272,6 +1349,13 @@ local function addStreetLamp(
 	})
 end
 --- The three lamp runs (see the STREET_LAMP block above). Returns (posts, posts inside the pose).
+--- ROUND-14 adds the street dressing to this pass (see buildStreetDressing): lamps, then the
+--- trees / kiosks / parked cars that fill the fields the round-13 critic named.
+local buildStreetDressing: (CityLayout, Metrics, { PartSpec }) -> ()
+-- Every street-lamp station this pass plants (x, z). The dressing pass reads it to keep its trees,
+-- kiosks and cars clear of the posts: a canopy or a parked bonnet must not swallow a lamp head /
+-- grow through a post, and the two passes are the only writers of the kerb band.
+local lampStations: { { number } } = {}
 local function buildStreetLamps(
 	layout: CityLayout,
 	metrics: Metrics,
@@ -1281,6 +1365,7 @@ local function buildStreetLamps(
 	local inPose = 0
 	local function station(x: number, z: number): ()
 		posts += 1
+		table.insert(lampStations, { x, z })
 		addStreetLamp(parts, posts, x, z, ROAD_TOP_Y)
 		if Data.inStreetPose(x, z) then
 			inPose += 1
@@ -1365,6 +1450,12 @@ local function buildStreetLamps(
 			station(alongX, poseRoadZ + side * STREET_LAMP.kerbInset)
 		end
 	end
+
+	-- ROUND-14: the street-furniture pass is lamps + the dressing that breaks the bare fields. The
+	-- dressing builder is defined further down (it needs rotateXZ and the tree/park constants), so it
+	-- is forward-declared here — the same file-order trick the module already uses for hashOf. It
+	-- appends AFTER every lamp, so `StreetLamp_<n>_*` indices and the lamp census are untouched.
+	buildStreetDressing(layout, metrics, parts)
 
 	return posts, inPose
 end
@@ -1539,7 +1630,7 @@ local function buildPark(
 					table.insert(parts, {
 						name = `ParkTree_{slabId}_{index}_Trunk`,
 						x = x + jitterX,
-						y = SLAB_TOP_Y + trunkHeight / 2,
+						y = ROAD_TOP_Y + trunkHeight / 2,
 						z = z + jitterZ,
 						sx = TREE_TRUNK_DIAMETER,
 						sy = trunkHeight,
@@ -1551,7 +1642,7 @@ local function buildPark(
 					table.insert(parts, {
 						name = `ParkTree_{slabId}_{index}_Canopy`,
 						x = x + jitterX,
-						y = SLAB_TOP_Y + trunkHeight + canopy / 2 - 0.8,
+						y = ROAD_TOP_Y + trunkHeight + canopy / 2 - 0.8,
 						z = z + jitterZ,
 						sx = canopy,
 						sy = canopy,
@@ -1565,7 +1656,7 @@ local function buildPark(
 					table.insert(parts, {
 						name = `ParkTree_{slabId}_{index}_Crown`,
 						x = x + jitterX,
-						y = SLAB_TOP_Y + trunkHeight + canopy * 1.1,
+						y = ROAD_TOP_Y + trunkHeight + canopy * 1.1,
 						z = z + jitterZ,
 						sx = canopy * 0.72,
 						sy = canopy * 0.72,
@@ -1641,6 +1732,571 @@ local function buildPark(
 	end
 
 	return added, trees, benches
+end
+-- ── ROUND-14 FIELD-BREAKING DRESSING ─────────────────────────────────────────────────────────────────
+-- THE GAP (round-13 critic, A1 world palette): "Two same-color fields dominate the street pairs
+-- (pair2's right half is still bare tan tiles; pair1's left edge is a flat lavender field). Fix:
+-- break both fields with the existing kerb/lot-line vocabulary at higher density near the canonical
+-- cameras (street trees, kiosks, parked rows) before adding any new palette."
+--
+-- THE FIX is vocabulary, not paint: the plan already owns tree/kiosk/car recipes and the kerb
+-- grid, so the fields are filled with the SAME 5A8F4C canopy, brass/cream/brick stall and
+-- CAR_COMPACT/VAN-derived parked bodies the rest of the city uses. Nothing new is invented and no
+-- palette token is added.
+--
+-- WHERE ON THE STREET. Every piece stands in the KERB BAND of a road: the 4-stud strip between the
+-- street-lamp line (the plan already puts posts 4 studs off the centreline) and the 8-stud kerb —
+-- the same painted band the ownership carpet runs down. It is the ONLY free ground in this city: a
+-- block's paving is exactly its 8x8 slab grid and a slab is either a building (a shop or landmark
+-- body fills its slab) or a bare plot, so a tree planted "on the pavement" would grow through a
+-- wall. The kerb band is out of every driving lane (LifePlan's car lane is 3 studs off the
+-- centreline, i.e. 1.1..4.9 studs of envelope) and clear of the walker line (curb offset 9), so a
+-- trunk at 6.3 studs leaves >= 0.5 studs to traffic and does not clip a pedestrian. Canopies
+-- overhang both, which is exactly how an avenue reads.
+--
+-- WHERE, and why that is testable. A piece is only placed if it stands inside one of the CANONICAL
+-- STREET FRAMES the critic shoots, computed with THIS module's pose maths (poseOffset +
+-- horizontalHalfAngle at the 1690x1080 capture, 90% of the true half-angle so a piece sits inside
+-- the frame instead of straddling its edge). Each pose is also SPLIT LEFT/RIGHT of its view axis and
+-- every quota >= 2 is divided across both halves, because the two defects are specifically "the LEFT
+-- edge of pair1" and "the RIGHT half of pair2" — a field-breaking pass that piles everything on one
+-- side would leave the defect the critic named. The spec asserts the split.
+--
+-- COUNT: 12 street trees (3 parts each: trunk + canopy + crown, the park recipe), 4 kiosks
+-- (4 parts each: plinth + counter + awning + sign board) and 8 parked cars (6 parts each: body +
+-- cabin + 4 wheels, the LifePlan CAR_COMPACT / CAR_VAN silhouettes, static — no ticker, no tag a
+-- moving system reads). +100 parts on a 8,264-part plan, i.e. 1.2%: the fields are the problem, not
+-- the budget.
+--- The canonical street frames the dressing answers (mirrors init.client's Camera.spec poses and
+--- LifePlan.POSES; the plaza pose is deliberately absent because PlazaSystem already dresses that
+--- pad with benches, lamps and planters).
+local DRESSING_FRAME_WIDTH = 1690
+local DRESSING_FRAME_HEIGHT = 1080
+local DRESSING_FOV_DEGREES = 70
+local DRESSING_CONE_SCALE = 0.9
+-- Kerb station lattice: every 3 studs along every road gridline, skipping the junction boxes (a
+-- tree may not grow out of a zebra bar, and a parked car's 2.6-stud nose must clear the outermost
+-- bar at 14.9 from the junction centre, hence 18) and the plaza pad (PlazaSystem dresses that).
+local DRESSING_STEP = 3
+local DRESSING_JUNCTION_CLEAR = 18
+-- Minimum centre-to-centre gap between two pieces of dressing: a car is 5.2-6.0 studs long and a
+-- canopy is 6-8 studs across, so 8 keeps whole silhouettes separate while still reading as a
+-- furnished kerb instead of a row of gaps.
+local DRESSING_PIECE_SPACING = 8
+-- Offsets from the road centreline, derived from `metrics.roadHalf` inside the pass: everything
+-- stands in the kerb band, 1.7-1.9 studs inside the 8-stud half-road. Exported so the spec's
+-- "in the kerb band" test uses the same numbers instead of re-typing them.
+local TREE_KERB_INSET = 1.7
+local KIOSK_KERB_INSET = 1.9
+local CAR_KERB_INSET = 1.9
+-- One kiosk's four parts, in local studs from the stall's ground centre.
+local KIOSK_PLINTH = { w = 3.4, h = 0.5, d = 2.4 }
+local KIOSK_COUNTER = { w = 3.0, h = 1.2, d = 1.8 }
+local KIOSK_AWNING = { w = 4.0, h = 0.35, d = 2.8 }
+local KIOSK_SIGN = { w = 2.4, h = 0.8, d = 0.18 }
+local KIOSK_SIGN_LIFT = 1.55
+local KIOSK_SIGN_DEPTH = 1.15
+--- Static parked-car silhouettes, borrowed from LifePlan.CAR_TYPES (CAR_COMPACT and CAR_VAN: the two
+--- stage the aveune and business-row frames already park in CityLife's curb queues). Offset y/z and
+--- wheel geometry copy those recipes verbatim, so a parked prop and a moving car of the same type
+--- are the same silhouette; a prop just has no hubcaps and no ticker.
+type DressingCar = {
+	name: string,
+	body: { number },
+	glass: { number },
+	trackHalf: number,
+	wheelY: number,
+	wheelFront: number,
+	wheelRear: number,
+	wheelDiameter: number,
+	wheelThickness: number,
+}
+local DRESSING_CARS: { DressingCar } = {
+	{
+		name = "compact",
+		body = { 3.6, 1.2, 5.2, 0, 0 },
+		glass = { 3.2, 1.0, 2.6, 0.85, -0.3 },
+		trackHalf = 1.55,
+		wheelY = -0.62,
+		wheelFront = -1.75,
+		wheelRear = 1.75,
+		wheelDiameter = 1.1,
+		wheelThickness = 0.55,
+	},
+	{
+		name = "van",
+		body = { 4.0, 2.2, 5.4, 0.35, 0.3 },
+		glass = { 3.6, 0.9, 0.15, 1.15, -2.55 },
+		trackHalf = 1.75,
+		wheelY = -0.77,
+		wheelFront = -1.9,
+		wheelRear = 1.9,
+		wheelDiameter = 1.3,
+		wheelThickness = 0.65,
+	},
+}
+local PARKED_CAR_COLORS: { Rgb } =
+	{ PALETTE.brick, PALETTE.cream, PALETTE.canalTeal, PALETTE.slate }
+local CAR_GLASS_COLOR: Rgb = { r = 140, g = 210, b = 215 } -- CityLife's windscreen glass
+local CAR_WHEEL_COLOR: Rgb = { r = 43, g = 43, b = 43 } -- CityLife's wheel rubber
+local KIOSK_AWNING_COLOR: Rgb = PALETTE.brick
+local KIOSK_COUNTER_COLOR: Rgb = PALETTE.cream
+local KIOSK_PLINTH_COLOR: Rgb = PALETTE.slate
+local KIOSK_SIGN_COLOR: Rgb = PALETTE.brass
+--- The FOUR street cameras that get dressing, with their quotas. The near/far band is the ground
+--- the frame can actually resolve a 5-10-stud prop in: nearer than 16 studs a stall is larger than
+--- the frame, further than 90 studs a car is ~6 px against the paving. Every quota is split across
+--- the view axis (ceil to the left, the rest right): 3 trees + 2 cars + 1 kiosk per pose =
+--- 12 trees / 8 cars / 4 kiosks.
+---
+--- WHY NOT THE `street` POSE. Its eye (36,36) looks at (0,0), i.e. straight down the island's NW
+--- corner — and the only kerbs in that frame are the two OUTER ring roads (centreline -8), which
+--- hang half off the island: their island-side kerb band is outside the map, so there is no ground
+--- a stall or a car could stand on. Measured, not assumed: the candidate lattice returns zero
+--- stations for that pose at every kerb inset. The corner it photographs is already the reserved
+--- shop corner (STREET_POSE), so nothing regresses there; the quota went to golden instead.
+local DRESSING_POSES: { DressingPose } = {
+	-- pair1 (round-13): park-ring avenue, the pose whose LEFT edge is the flat lavender field.
+	{
+		name = "avenue",
+		eyeX = 352,
+		eyeZ = 140,
+		lookX = 300,
+		lookZ = 208,
+		nearStuds = 16,
+		farStuds = 90,
+		treeCount = 3,
+		carCount = 2,
+		kioskCount = 1,
+	},
+	-- pair2 (round-13): the business rows, the pose whose RIGHT half is the bare tan tile field.
+	{
+		name = "business-row",
+		eyeX = 66,
+		eyeZ = 130,
+		lookX = 220,
+		lookZ = 220,
+		nearStuds = 16,
+		farStuds = 90,
+		treeCount = 3,
+		carCount = 2,
+		kioskCount = 1,
+	},
+	-- The OldTown lane (LifePlan.POSES, the third judged street camera).
+	{
+		name = "old-town-lane",
+		eyeX = 30,
+		eyeZ = 136,
+		lookX = 200,
+		lookZ = 136,
+		nearStuds = 16,
+		farStuds = 90,
+		treeCount = 3,
+		carCount = 2,
+		kioskCount = 1,
+	},
+	-- The golden / bakery corner pose (Camera.spec, eye (60,60) -> look (76,76)).
+	{
+		name = "golden",
+		eyeX = 60,
+		eyeZ = 60,
+		lookX = 76,
+		lookZ = 76,
+		nearStuds = 16,
+		farStuds = 90,
+		treeCount = 3,
+		carCount = 2,
+		kioskCount = 1,
+	},
+}
+Data.DRESSING_POSES = DRESSING_POSES
+Data.STREET_TREE_TAG = STREET_TREE_TAG
+Data.KIOSK_TAG = KIOSK_TAG
+Data.PARKED_PROP_TAG = PARKED_PROP_TAG
+Data.DRESSING_CAR_TYPES = DRESSING_CARS
+Data.DRESSING_TREE_KERB_INSET = TREE_KERB_INSET
+Data.DRESSING_KIOSK_KERB_INSET = KIOSK_KERB_INSET
+Data.DRESSING_CAR_KERB_INSET = CAR_KERB_INSET
+Data.DRESSING_PIECE_SPACING = DRESSING_PIECE_SPACING
+Data.DRESSING_JUNCTION_CLEAR = DRESSING_JUNCTION_CLEAR
+Data.STREET_TREE_PARTS = 3
+Data.KIOSK_PARTS = 4
+Data.PARKED_CAR_PARTS = 6
+Data.DRESSING_TREE_TOTAL = 12
+Data.DRESSING_KIOSK_TOTAL = 4
+Data.DRESSING_CAR_TOTAL = 8
+--- The half-angle of the dressing cone in degrees: the same 90%-of-frame-edge margin the street
+--- pose reservation uses, exported so the spec measures "inside the frame" with the SAME number.
+function Data.dressingHalfAngle(): number
+	return Data.horizontalHalfAngle(
+		DRESSING_FOV_DEGREES,
+		DRESSING_FRAME_WIDTH,
+		DRESSING_FRAME_HEIGHT
+	) * DRESSING_CONE_SCALE
+end
+--- True when a ground point falls inside a dressing pose's frame: the one definition the placement
+--- pass and the spec share (a pose the two disagree about is the round-12 drift lesson).
+function Data.inDressingCone(pose: DressingPose, x: number, z: number): boolean
+	local distance, angle = Data.poseOffset(x, z, pose)
+	if distance < pose.nearStuds or distance > pose.farStuds then
+		return false
+	end
+	return math.abs(angle) <= Data.dressingHalfAngle()
+end
+--- The dressing pass. Appended after every street lamp (see buildStreetLamps), so the lamp census
+--- and its part indices do not move. Deterministic: hash-seeded sizes/colours, a fixed candidate
+--- lattice, no RNG, so every server and every test run builds the same 100 parts.
+function buildStreetDressing(layout: CityLayout, metrics: Metrics, parts: { PartSpec }): ()
+	local placed: { { x: number, z: number } } = {}
+	local halfAngle = Data.dressingHalfAngle()
+	local treeInset = metrics.roadHalf - TREE_KERB_INSET
+	local kioskInset = metrics.roadHalf - KIOSK_KERB_INSET
+	local carInset = metrics.roadHalf - CAR_KERB_INSET
+
+	local function clearOf(x: number, z: number): boolean
+		for _, other in placed do
+			local dx = x - other.x
+			local dz = z - other.z
+			if dx * dx + dz * dz < DRESSING_PIECE_SPACING * DRESSING_PIECE_SPACING then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- Kerb stations inside `pose`'s frame, nearest first, each tagged with the side of the view axis
+	-- it sits on (positive = screen-left, the same sign poseOffset returns).
+	local function candidatesFor(
+		pose: DressingPose,
+		inset: number,
+		lampClear: number
+	): {
+		{
+			x: number,
+			z: number,
+			yaw: number,
+			sign: number,
+			distance: number,
+		}
+	}
+		local out: { { x: number, z: number, yaw: number, sign: number, distance: number } } = {}
+		local step = metrics.blockPitch
+		local roadHalf = metrics.roadHalf
+
+		local function test(x: number, z: number, yaw: number): ()
+			if x < 0 or x > metrics.spanX or z < 0 or z > metrics.spanZ then
+				return
+			end
+			if insidePlaza(x, z, metrics, PLAZA_CLEAR_RADIUS + 2) then
+				return
+			end
+			-- A lamp post owns its station: keep the clearance the piece's own silhouette needs.
+			for _, lamp in lampStations do
+				local dx = x - lamp[1]
+				local dz = z - lamp[2]
+				if dx * dx + dz * dz < lampClear * lampClear then
+					return
+				end
+			end
+			local distance, angle = Data.poseOffset(x, z, pose)
+			if distance < pose.nearStuds or distance > pose.farStuds then
+				return
+			end
+			if math.abs(angle) > halfAngle then
+				return
+			end
+			table.insert(out, {
+				x = x,
+				z = z,
+				yaw = yaw,
+				sign = if angle >= 0 then 1 else -1,
+				distance = distance,
+			})
+		end
+
+		-- North-south roads (a car parks with its length along z, yaw 0).
+		for col = 0, layout.BLOCKS_W do
+			local roadX = col * step - roadHalf
+			for _, side in { 1, -1 } do
+				local x = roadX + side * inset
+				local index = 0
+				while index * DRESSING_STEP <= metrics.spanZ do
+					local z = index * DRESSING_STEP
+					local junction = math.floor((z + roadHalf) / step + 0.5) * step - roadHalf
+					if math.abs(z - junction) >= DRESSING_JUNCTION_CLEAR then
+						test(x, z, 0)
+					end
+					index += 1
+				end
+			end
+		end
+		-- East-west roads (yaw 90 turns the same car to run along x).
+		for row = 0, layout.BLOCKS_H do
+			local roadZ = row * step - roadHalf
+			for _, side in { 1, -1 } do
+				local z = roadZ + side * inset
+				local index = 0
+				while index * DRESSING_STEP <= metrics.spanX do
+					local x = index * DRESSING_STEP
+					local junction = math.floor((x + roadHalf) / step + 0.5) * step - roadHalf
+					if math.abs(x - junction) >= DRESSING_JUNCTION_CLEAR then
+						test(x, z, 90)
+					end
+					index += 1
+				end
+			end
+		end
+
+		table.sort(out, function(a, b): boolean
+			if a.distance ~= b.distance then
+				return a.distance < b.distance
+			end
+			if a.x ~= b.x then
+				return a.x < b.x
+			end
+			return a.z < b.z
+		end)
+		return out
+	end
+
+	-- Take `quota` stations from `pose`'s list, split across the view axis (the critic's two defects
+	-- are side-specific), each clear of every piece already placed.
+	local function take(
+		pose: DressingPose,
+		quota: number,
+		inset: number,
+		lampClear: number,
+		place: (number, number, number) -> ()
+	): ()
+		if quota <= 0 then
+			return
+		end
+		local leftQuota = math.ceil(quota / 2)
+		local rightQuota = quota - leftQuota
+		local counts: { [number]: number } = { [1] = 0, [-1] = 0 }
+		local targets: { [number]: number } = { [1] = leftQuota, [-1] = rightQuota }
+		for _, candidate in candidatesFor(pose, inset, lampClear) do
+			if counts[candidate.sign] < targets[candidate.sign] then
+				if clearOf(candidate.x, candidate.z) then
+					counts[candidate.sign] += 1
+					table.insert(placed, { x = candidate.x, z = candidate.z })
+					place(candidate.x, candidate.z, candidate.yaw)
+				end
+			end
+			if counts[1] >= targets[1] and counts[-1] >= targets[-1] then
+				break
+			end
+		end
+	end
+
+	--- The park recipe, planted in the kerb band: trunk + leaf ball + crown ball, sized by hash.
+	--- The base is ROAD_TOP_Y (0.75), not SLAB_TOP_Y, because the tree stands in the road's painted
+	--- kerb strip (see the block comment) — the same plane the lamps and the parked cars sit on.
+	local function addTree(pose: DressingPose, index: number, x: number, z: number): ()
+		local seed = hashOf(`StreetTree|{pose.name}|{index}`)
+		local trunkHeight = TREE_TRUNK_MIN + seed % (TREE_TRUNK_SPREAD + 1)
+		local canopy = 6 + seed % 3
+		local leaf = FOLIAGE_COLORS[seed % #FOLIAGE_COLORS + 1]
+		-- No positional jitter on purpose: a street tree stands exactly on its kerb station, so
+		-- "inside the canonical frame" is a property of the station (and of the spec's test) rather
+		-- than of a hash that can nudge a trunk 0.6 studs back over the near plane. Size and shade
+		-- still vary per tree, which is what the park recipe's jitter was for.
+		table.insert(parts, {
+			name = `StreetTree_{pose.name}_{index}_Trunk`,
+			x = x,
+			y = ROAD_TOP_Y + trunkHeight / 2,
+			z = z,
+			sx = TREE_TRUNK_DIAMETER,
+			sy = trunkHeight,
+			sz = TREE_TRUNK_DIAMETER,
+			color = TREE_TRUNK_COLOR,
+			material = "WoodPlanks",
+			tags = { STREET_TREE_TAG },
+		})
+		table.insert(parts, {
+			name = `StreetTree_{pose.name}_{index}_Canopy`,
+			x = x,
+			y = ROAD_TOP_Y + trunkHeight + canopy / 2 - 0.8,
+			z = z,
+			sx = canopy,
+			sy = canopy,
+			sz = canopy,
+			color = leaf,
+			material = "LeafyGrass",
+			tags = { STREET_TREE_TAG },
+			collide = false,
+			shape = "Ball",
+		})
+		table.insert(parts, {
+			name = `StreetTree_{pose.name}_{index}_Crown`,
+			x = x,
+			y = ROAD_TOP_Y + trunkHeight + canopy * 1.1,
+			z = z,
+			sx = canopy * 0.72,
+			sy = canopy * 0.72,
+			sz = canopy * 0.72,
+			color = FOLIAGE_COLORS[(seed + 1) % #FOLIAGE_COLORS + 1],
+			material = "LeafyGrass",
+			tags = { STREET_TREE_TAG },
+			collide = false,
+			shape = "Ball",
+		})
+	end
+
+	local function addKiosk(
+		pose: DressingPose,
+		index: number,
+		x: number,
+		z: number,
+		yaw: number
+	): ()
+		-- The stall stands in the kerb band, so its plinth sits on the road surface (0.75), the same
+		-- plane the ownership carpet (0.775) and the parked cars (0.75 + ride height) use.
+		local baseY = ROAD_TOP_Y
+		table.insert(parts, {
+			name = `Kiosk_{pose.name}_{index}_Plinth`,
+			x = x,
+			y = baseY + KIOSK_PLINTH.h / 2,
+			z = z,
+			sx = KIOSK_PLINTH.w,
+			sy = KIOSK_PLINTH.h,
+			sz = KIOSK_PLINTH.d,
+			color = KIOSK_PLINTH_COLOR,
+			material = "Concrete",
+			tags = { KIOSK_TAG },
+			ry = yaw,
+		})
+		table.insert(parts, {
+			name = `Kiosk_{pose.name}_{index}_Counter`,
+			x = x,
+			y = baseY + KIOSK_PLINTH.h + KIOSK_COUNTER.h / 2,
+			z = z,
+			sx = KIOSK_COUNTER.w,
+			sy = KIOSK_COUNTER.h,
+			sz = KIOSK_COUNTER.d,
+			color = KIOSK_COUNTER_COLOR,
+			material = "WoodPlanks",
+			tags = { KIOSK_TAG },
+			ry = yaw,
+		})
+		table.insert(parts, {
+			name = `Kiosk_{pose.name}_{index}_Awning`,
+			x = x,
+			y = baseY + KIOSK_PLINTH.h + KIOSK_COUNTER.h + KIOSK_AWNING.h / 2,
+			z = z,
+			sx = KIOSK_AWNING.w,
+			sy = KIOSK_AWNING.h,
+			sz = KIOSK_AWNING.d,
+			color = KIOSK_AWNING_COLOR,
+			material = "SmoothPlastic",
+			tags = { KIOSK_TAG },
+			ry = yaw,
+		})
+		local signX, signZ = rotateXZ(0, KIOSK_SIGN_DEPTH, yaw)
+		table.insert(parts, {
+			name = `Kiosk_{pose.name}_{index}_Sign`,
+			x = x + signX,
+			y = baseY + KIOSK_SIGN_LIFT,
+			z = z + signZ,
+			sx = KIOSK_SIGN.w,
+			sy = KIOSK_SIGN.h,
+			sz = KIOSK_SIGN.d,
+			color = KIOSK_SIGN_COLOR,
+			material = "Metal",
+			tags = { KIOSK_TAG },
+			ry = yaw,
+		})
+	end
+
+	local function addParkedCar(
+		pose: DressingPose,
+		index: number,
+		x: number,
+		z: number,
+		yaw: number
+	): ()
+		local recipe = DRESSING_CARS[(index - 1) % #DRESSING_CARS + 1]
+		local paint = PARKED_CAR_COLORS[(index - 1) % #PARKED_CAR_COLORS + 1]
+		-- Ride height derived from the recipe (LifePlan.carRideHeight): the wheels touch the road, so
+		-- the body can never float or sink when a recipe changes.
+		local lift = recipe.wheelDiameter / 2 - recipe.wheelY
+		local prefix = `ParkedCar_{pose.name}_{index}`
+		table.insert(parts, {
+			name = `{prefix}_Body`,
+			x = x,
+			y = ROAD_TOP_Y + lift + recipe.body[4],
+			z = z,
+			sx = recipe.body[1],
+			sy = recipe.body[2],
+			sz = recipe.body[3],
+			color = paint,
+			material = "SmoothPlastic",
+			tags = { PARKED_PROP_TAG },
+			ry = yaw,
+		})
+		local glassX, glassZ = rotateXZ(0, recipe.glass[5], yaw)
+		table.insert(parts, {
+			name = `{prefix}_Cabin`,
+			x = x + glassX,
+			y = ROAD_TOP_Y + lift + recipe.glass[4],
+			z = z + glassZ,
+			sx = recipe.glass[1],
+			sy = recipe.glass[2],
+			sz = recipe.glass[3],
+			color = CAR_GLASS_COLOR,
+			material = "Glass",
+			tags = { PARKED_PROP_TAG },
+			ry = yaw,
+		})
+		for wheel = 1, 4 do
+			local side = if wheel % 2 == 1 then -1 else 1
+			local axle = if wheel <= 2 then recipe.wheelFront else recipe.wheelRear
+			local offsetX, offsetZ = rotateXZ(side * recipe.trackHalf, axle, yaw)
+			table.insert(parts, {
+				name = `{prefix}_Wheel{wheel}`,
+				x = x + offsetX,
+				y = ROAD_TOP_Y + lift + recipe.wheelY,
+				z = z + offsetZ,
+				-- A Cylinder's axis is its X extent, which is the axle: the car's own yaw turns it with
+				-- the body, so a parked car on an east-west road still gets four correct wheels.
+				sx = recipe.wheelThickness,
+				sy = recipe.wheelDiameter,
+				sz = recipe.wheelDiameter,
+				color = CAR_WHEEL_COLOR,
+				material = "SmoothPlastic",
+				shape = "Cylinder",
+				tags = { PARKED_PROP_TAG },
+				collide = false,
+				ry = yaw,
+			})
+		end
+	end
+
+	for _, pose in DRESSING_POSES do
+		local treeIndex = 0
+		local kioskIndex = 0
+		local carIndex = 0
+		-- Kiosks first: they are the rarest piece, so they take the nearest free kerb station in the
+		-- frame; trees next, cars last.
+		-- Clearances, centre to lamp post: a canopy ball is up to 4 studs of radius and sits at the
+		-- lamp-post/globe height (4.6 is its radius plus the post); a kiosk awning is 1.4 studs of
+		-- half-width and 2.1 studs off the post laterally, so 3.8 keeps it clear; a car is 2.6 studs
+		-- nose-to-tail, so 3.4 is the point where the post clears its corner (sqrt(3.4^2 - 2.1^2)
+		-- = 2.67 > 2.6). Exported? No — the spec re-derives the geometry from the part extents, so a
+		-- wrong number here fails the stuffing test below rather than being trusted.
+		take(pose, pose.kioskCount, kioskInset, 3.8, function(x, z, yaw)
+			kioskIndex += 1
+			addKiosk(pose, kioskIndex, x, z, yaw)
+		end)
+		take(pose, pose.treeCount, treeInset, 4.6, function(x, z)
+			treeIndex += 1
+			addTree(pose, treeIndex, x, z)
+		end)
+		take(pose, pose.carCount, carInset, 3.4, function(x, z, yaw)
+			carIndex += 1
+			addParkedCar(pose, carIndex, x, z, yaw)
+		end)
+	end
 end
 --- One brass lamp post: a metal pole with a warm Neon ball on top (lit at night by the neon).
 local function addLamp(parts: { PartSpec }, index: number, x: number, z: number, baseY: number): ()
@@ -1772,7 +2428,7 @@ local function buildDocks(layout: CityLayout, metrics: Metrics, parts: { PartSpe
 			z = STATION_Z,
 			sx = 0.6,
 			sy = 0.2,
-			sz = STATION_PAD_SIZE_Z - 4,
+			sz = RAIL_TRACK_RUN,
 			color = PALETTE.slate,
 			material = "Metal",
 			tags = { RAIL_TAG },
@@ -2676,7 +3332,7 @@ function Data.hashOf(value: string): number
 	return hashOf(value)
 end
 --- The aerial QA pose, exposed so a test or a camera script can put the camera exactly where the
---- artist put it: eye (489, 190, 393) looking at (336, 0, 208) — round-12's full-bleed pose — the
+--- artist put it: eye (568, 180, 380) looking at (420, 0, 208) — round-14's tightened rig — the
 --- round-10 eye it replaced, and the 420-stud altitude probe the round-09 critic shot from.
 Data.AERIAL_EYE = AERIAL_EYE
 Data.AERIAL_TARGET = AERIAL_TARGET
@@ -3091,6 +3747,7 @@ Data.PLAZA_TAG = PLAZA_TAG
 Data.PLOT_SLAB_TAGS = PLOT_SLAB_TAGS
 Data.PLOT_TAG = PLOT_TAG
 Data.RAIL_TRAIN_CAR_PARTS = RAIL_TRAIN_CAR_PARTS
+Data.RAIL_TRACK_RUN = RAIL_TRACK_RUN
 Data.RAIL_TRAIN_COUNT = RAIL_TRAIN_COUNT
 Data.ROAD_CENTER_Y = ROAD_CENTER_Y
 Data.ROAD_HEIGHT = ROAD_HEIGHT

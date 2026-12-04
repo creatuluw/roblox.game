@@ -20,7 +20,11 @@
 --   4. The grade is a clean ramp: monotone, clamped outside 0..1, and no step in the middle that
 --      would itself draw a line across the sky.
 --   5. The ROUND-10 night ambient FLOOR survived (48,60,82 / 54,68,92) - the de-band must not buy
---      its gradient with the city's darkness. LightingSystem warns at boot if this drifts.
+--      its gradient with the city's darkness.
+--   6. ROUND-14 #2: the DOME. The night sky target is FLAT DEEP NAVY RGB(12,18,34) reached by a
+--      straight per-channel ramp (no hue rotation), it carries no warm component (the brown-amber
+--      cast a critic photographed at 22:00), and the six night faces are a flat, gradient-free
+--      family that cannot band - while the day faces and the day sky colour are untouched.
 
 return function(t, m)
 	local NightSkyGrade = m["game/NightSkyGrade"]
@@ -202,4 +206,148 @@ return function(t, m)
 			)
 		end
 	)
+
+	-- ── ROUND-14 #2: the dome (colour target + the six faces) ──────────────────────────────────
+
+	t:test("the night sky target is FLAT DEEP NAVY 12,18,34 - no hue rotation", function()
+		local navy = NightSkyGrade.NIGHT_NAVY
+		-- The literal, spelled out: this is the colour a critic judges the 22:00 upper-third against.
+		assert(
+			navy.r == 12 and navy.g == 18 and navy.b == 34,
+			`navy drifted to {navy.r},{navy.g},{navy.b}`
+		)
+		local at1 = NightSkyGrade.at(1)
+		assert(
+			at1.sky.r == 12 and at1.sky.g == 18 and at1.sky.b == 34,
+			`at(1) sky {at1.sky.r},{at1.sky.g},{at1.sky.b} is not the flat navy`
+		)
+		assert(NightSkyGrade.isDeepNavy(at1.sky), "at(1) is not the deep navy by its own predicate")
+		-- The predicate is exact by default: a tolerance is opt-in, never implicit.
+		assert(
+			not NightSkyGrade.isDeepNavy({ r = 13, g = 18, b = 34 }),
+			"isDeepNavy accepted a one-unit drift with no tolerance"
+		)
+		assert(
+			NightSkyGrade.isDeepNavy({ r = 13, g = 18, b = 34 }, 1),
+			"isDeepNavy did not honour a tolerance"
+		)
+		-- No warm component: a brown-amber sky needs red at or above blue. Assert a wide margin so a
+		-- future "just nudge it" cannot walk the sky back towards amber.
+		assert(
+			NightSkyGrade.isCoolNavy(at1.sky),
+			`at(1) sky {at1.sky.r},{at1.sky.g},{at1.sky.b} reads warm`
+		)
+		assert(at1.sky.b > at1.sky.g and at1.sky.g > at1.sky.r, "the navy is not blue-dominant")
+		assert(at1.sky.r * 2 <= at1.sky.b, "red is too close to blue - that is the amber cast")
+		-- Deep: every channel under the level where a night sky still reads as sky.
+		assert(at1.sky.r <= 20 and at1.sky.g <= 26 and at1.sky.b <= 40, "the night sky is not deep")
+		-- NIGHT.night endpoint is the same literal (one source, not two).
+		assert(NightSkyGrade.NIGHT.sky == NightSkyGrade.NIGHT_NAVY, "NIGHT.sky is not NIGHT_NAVY")
+	end)
+
+	t:test(
+		"the dome colour is a straight per-channel ramp (no hue rotation) and the day end is §7",
+		function()
+			-- The day end of the ramp is the §7 atmosphere colour: the CORE-07 daylight probe reads it.
+			local daySky = NightSkyGrade.DAY_SKY
+			assert(
+				daySky.r == 214 and daySky.g == 204 and daySky.b == 190,
+				"the day sky colour moved"
+			)
+			local at0 = NightSkyGrade.at(0)
+			assert(
+				at0.sky.r == 214 and at0.sky.g == 204 and at0.sky.b == 190,
+				"at(0) sky is not the §7 day colour"
+			)
+			assert(NightSkyGrade.DAY.sky == NightSkyGrade.DAY_SKY, "DAY.sky is not DAY_SKY")
+			-- A per-channel ramp: the midpoint is the component-wise midpoint, to the unit. A hue-rotating
+			-- grade (an HSV walk) would not land there, and `mathematically` cannot be faked by rounding.
+			local mid = NightSkyGrade.at(0.5).sky
+			local function midpoint(a: number, b: number): number
+				return math.floor((a + b) / 2 + 0.5)
+			end
+			assert(mid.r == midpoint(214, 12), `mid sky red {mid.r} is not the channel midpoint`)
+			assert(mid.g == midpoint(204, 18), `mid sky green {mid.g} is not the channel midpoint`)
+			assert(mid.b == midpoint(190, 34), `mid sky blue {mid.b} is not the channel midpoint`)
+			-- Monotone, clamped and integral everywhere on the ramp: an 8-bit channel with a step would
+			-- itself draw a line, and a non-integer would be a silent engine re-write. The three channels
+			-- are walked explicitly (not by indexing a literal) so the ramp's monotonicity is checked
+			-- per channel, in strict types.
+			local previous = NightSkyGrade.at(0).sky
+			for i = 1, 400 do
+				local sky = NightSkyGrade.at(i / 400).sky
+				assert(sky.r == math.floor(sky.r), `sky red is fractional at darkness {i / 400}`)
+				assert(sky.g == math.floor(sky.g), `sky green is fractional at darkness {i / 400}`)
+				assert(sky.b == math.floor(sky.b), `sky blue is fractional at darkness {i / 400}`)
+				assert(sky.r <= previous.r, `sky red re-rose at darkness {i / 400}`)
+				assert(sky.g <= previous.g, `sky green re-rose at darkness {i / 400}`)
+				assert(sky.b <= previous.b, `sky blue re-rose at darkness {i / 400}`)
+				previous = sky
+			end
+			local high = NightSkyGrade.at(4).sky
+			local low = NightSkyGrade.at(-3).sky
+			assert(NightSkyGrade.isDeepNavy(high), "the sky ramp did not clamp to the navy")
+			assert(
+				low.r == 214 and low.g == 204 and low.b == 190,
+				"the sky ramp did not clamp to day"
+			)
+		end
+	)
+
+	t:test("the night dome wears the FLAT face family - the rings cannot be painted in", function()
+		local nightFaces = NightSkyGrade.NIGHT_FACES
+		local dayFaces = NightSkyGrade.DAY_FACES
+		-- Explicitly listed (not indexed by a loop variable): strict types, and a reader can see the
+		-- six faces of each family in one place.
+		local dayList =
+			{ dayFaces.bk, dayFaces.dn, dayFaces.ft, dayFaces.lf, dayFaces.rt, dayFaces.up }
+		local nightList = {
+			nightFaces.bk,
+			nightFaces.dn,
+			nightFaces.ft,
+			nightFaces.lf,
+			nightFaces.rt,
+			nightFaces.up,
+		}
+		assert(#dayList == 6, "the day family is not six faces")
+		assert(#nightList == 6, "the night family is not six faces")
+		for index = 1, 6 do
+			local dayFace = dayList[index]
+			local nightFace = nightList[index]
+			assert(type(dayFace) == "string" and dayFace ~= "", `day face {index} is missing`)
+			assert(type(nightFace) == "string" and nightFace ~= "", `night face {index} is missing`)
+			-- The DAY faces are the stock painted sky, unchanged since round-01.
+			assert(
+				string.find(dayFace, "textures/sky/sky512_", 1, true) ~= nil,
+				`day face {index} is not the stock sky512 family: {dayFace}`
+			)
+			-- The NIGHT faces are the flat indoor cube: one family, no painted-sky leftovers.
+			assert(
+				string.find(nightFace, "textures/sky/indoor512_", 1, true) ~= nil,
+				`night face {index} is not the flat indoor family: {nightFace}`
+			)
+			assert(nightFace ~= dayFace, `face {index} did not change at night`)
+			-- Every face is a bundled engine texture: no asset id to fail on in a playtest.
+			assert(
+				string.find(nightFace, "rbxasset://", 1, true) == 1,
+				`night face {index} is not a bundled rbxasset: {nightFace}`
+			)
+		end
+		-- The swap is a switch, placed late: the day faces own the whole lit day / golden pose, the
+		-- night faces own the rest.
+		local swap = NightSkyGrade.NIGHT_FACE_SWAP
+		assert(type(swap) == "number" and swap > 0.8 and swap <= 1, `swap {swap} is not late dusk`)
+		assert(not NightSkyGrade.usesNightFaces(0), "the day sky must keep the stock faces")
+		assert(not NightSkyGrade.usesNightFaces(0.5), "golden dusk must keep the stock faces")
+		assert(not NightSkyGrade.usesNightFaces(swap - 0.001), "the swap fired early")
+		assert(NightSkyGrade.usesNightFaces(swap), "the swap did not fire at the threshold")
+		assert(NightSkyGrade.usesNightFaces(1), "full night is not wearing the flat faces")
+		assert(NightSkyGrade.skyFacesAt(1) == nightFaces, "skyFacesAt(1) is not the night set")
+		assert(NightSkyGrade.skyFacesAt(0) == dayFaces, "skyFacesAt(0) is not the day set")
+		-- The 22:00 street pose: darkness is 1 for the whole dark window.
+		assert(
+			NightSkyGrade.skyFacesAt(1).up ~= dayFaces.up,
+			"the 22:00 zenith is still the painted sky"
+		)
+	end)
 end

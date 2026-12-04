@@ -8,7 +8,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04:06:22.720Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T05:23:12.839Z.
 
 ## Recent Decisions
 
@@ -49,10 +49,11 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04
 
 ## Recent Learnings — development patterns
 
-- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-r… (2026-12-04)
-- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by `ANIMATION.radiusStuds=80` around the CAMERA and capped… (2026-12-04)
+- [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing `blockId=B44` to `Business.place` silently fell through to auto-pick because the function never read `blockId`. Now resolves the nam… (2026-12-04)
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-04)
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-04)
+- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-r… (2026-12-04)
+- [LeonTycoon citizen gait is camera-radius-gated — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round-12 finding, round-13 update: citizen limb swing is gated by ANIMATION.radiusStuds=80 around the CAMERA and capped at ANIMATION.maxNpcs… (2026-12-04)
 - [Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer](learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent (2026-12-03)
 - [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions: (2026-12-03)
 - [Luau long-bracket trap: a JSON array literal `[[...]]` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
@@ -68,7 +69,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04
 - [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
 - [Rojo plugin 'Edit tree is stale' disconnect](learnings/rojo-plugin-edit-tree-is-stale-disconnect.md) — During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-us… (2026-12-02)
 - [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance cri… (2026-12-02)
-- [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named `nul`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
 
 ## Architecture
 

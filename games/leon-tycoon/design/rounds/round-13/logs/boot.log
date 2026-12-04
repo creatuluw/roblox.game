@@ -1,0 +1,122 @@
+# round-13 boot log (captured verbatim THIS session via get_console_output within 25s of boot;
+# the MCP console buffer is capped at ~160 lines, so the later [perf]/[plaza] lines below were
+# pulled separately and are marked). Studio c863953b, placeId 130801253090344, fresh play boot.
+[boot] DataSystem ok
+[profilestore]: Roblox API services unavailable - data will not be saved
+[CityStore] load failed, starting with an empty city: 502 API Services rejected (Studio access to APIs is not allowed)
+[CityStore] ready - 0 claimed slabs, 0 indexed
+[CitySystem] ready (CityBuySlabRequest / CityBuySlabReply / CitySync + live counts, district look, un-owned muting, carpet-name cap floor, owner-tint harmony, tag-scoped paint: road markings stay #242,232,213 / 217,164,65)
+[boot] CitySystem ok
+[BusinessSystem] ready (BusinessPlaceRequest / BusinessConfigRequest / PermitClaimRequest / CampaignStartRequest / UpgradeBuyRequest / SalePop)
+[boot] BusinessSystem ok
+[StaffSystem] ready (StaffRequest / StaffReply)
+[boot] StaffSystem ok
+[SettlementSystem] ready - next settlement (day 2) in 0h 34m (catch-up + SettlementDigest)
+[boot] SettlementSystem ok
+[AuctionSystem] remotes wired before the city load (4/4); CityStore load took 0.00s
+[AuctionSystem] ready - 0 active auctions (AuctionStartRequest / AuctionBidRequest / AuctionReply / AuctionSync, R9)
+[boot] AuctionSystem ok
+[QA] handler coverage 39/39 commands (0 missing, 0 orphaned)
+[QACommands] Studio QA surface ready (RemoteFunction QACommand, 39 commands; invoke "help")
+[QA] client relay ready (QAClientCommand: Input.fire, Map.open, Map.select, Panel.state, Ftue.complete, Asset.scan, Auction.start, Auction.bid run through the client's REAL remotes)
+[QA] hardening hook ready - run QA.hardening {} for the fuzz + burst + limiter report
+[QA] clock offset now = 0s
+[boot] QACommands ok
+[BuildingsSystem] ready - 0 businesses drawn, prompt via ManageOpen
+[boot] BuildingsSystem ok
+[WorldGen] street lamps: 44 brass posts / 88 parts (tag StreetLamp), 16 inside the canonical street pose; night pass = Neon globe + PointLight(range 20, brightness 1.5)
+[WorldGen] night glow: 2 plates / 10 Neon sheets (tag CityGlow, y 72..92, night transparency 0.9791 x 5 = 0.9)
+[WorldGen] aerial pose (573, 190, 393) -> (420, 0, 208): plate 69.6% / city 44.8% / bay 77.6% of the 1690x1080 capture (round-10 pose: 54.4% plate), no sky in frame; 5 coast landmarks 120..150 studs, bay ring 160 studs (field luma 91 / plate 233)
+[boot] WorldGen ok
+[boot] WorldGen slow: 0.65s - a system after it starts late
+[rail] consist 2 car(s) / 10 part(s) on a 44-stud track (consist 38 studs): travel +-8.8 studs, leg 12s, dwell 5s, 30 Hz
+[rail] curve cycle=34s dwell=5s leg=12s travel=+-8.8 studs bounded=true ends=(-8.81,8.8) ends_parked=true
+[boot] RailSystem ok
+[CityLife] 33 citizens, 54 cars, 3 buses (phase closed, 638 B/tick)
+[CityLife] citizen parts 226/2800 (R6 rigs, <= 7 each; sidewalks 32, citizens 226, cars 1067, buses 27)
+[CityLife] car parts 1067/3120 (7 silhouettes, 7 recipes, <= 26 each; 54 cars, hubcaps + bumpers on every type)
+[CityLife] density (occlusion-true) avenue 14.7p/5.4c, business-row 10.8p/7.8c, old-town-lane 18.0p/12.0c
+[CityLife] pose beats avenue-a 15.5p/5.4c lit 15.5 (beat 8/5) PASS, business-row 10.8p/7.8c lit 10.8 (beat 8/5) PASS, bakery-corner 8.7p/4.4c lit 8.7 (beat 7/4) PASS, old-town 17.7p/12.0c lit 17.2 (beat 6/3) PASS, night-street 15.5p/5.4c lit 15.5 (beat 6/2) PASS
+[CityLife] plaza wall crowd 6 (Ped_PlazaWalls, 187 studs, phase closed)
+[boot] CityLife ok
+[LightingSystem] rig ready: Atmosphere.Density=0.3499999940395355, Bloom=0.30000001192092896/24, stars=3000
+[LightingSystem] rig instances: CityHaze (Atmosphere), CityBloom (BloomEffect), CitySky (Sky)
+[LightingSystem] night floor re-affirmed: ambient 48,60,82, outdoor 54,68,92 (round-10 values, unchanged)
+[LightingSystem] sky grade (night): Atmosphere.Density 0.22 (day 0.35), Glare 0.03, Haze 1.20, stars 2400 (dither x0.80 vs day) - gradient de-banded   <- CLAIM; the night street pixels still show concentric contour rings (brown-tinted dome)
+[LightingSystem] street lamps ON (44)
+[LightingSystem] city glow ON (10 plates)
+[LightingSystem] cycle running (every 0.25s, sun 06:00-18:00, clock offset 0s)
+[LightingSystem] dusk curve (0 through 17:00, <=0.5 until 17:30, full dark by 18:00): 16:45=0.00 17:00=0.00 17:30=0.50 17:40=0.63 18:00=1.00 22:00=1.00
+[boot] LightingSystem ok
+[PlazaSystem] plaza ready - 153 props
+[perf] guard ready (1 Hz sample, 30 s report, degrade under 25 fps for 10 s, 3 steps)
+[client] boot
+[perf] server parts=20542 (City=20450 Horizon=92) -> workspace:ServerPartCount=20542 $parts=ok budget=61152 multiplier=4.24 bound=90000 derivation=ceil5000(20542x4.24=87098)
+[QA] auction wiring: AuctionStartRequest=ok AuctionBidRequest=ok AuctionReply=ok AuctionSync=ok
+[LeaderboardSystem] OrderedDataStore unavailable (502, Studio access not allowed) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW
+[LeaderboardSystem] ready (LeaderboardSync, LTY_BusinessCount_v1 / LTY_AvgNet_v1, throttle 6s/key, STUDIO PREVIEW (in-memory boards))
+[PlazaSystem] leaderboard walls wired (2 walls, LeaderboardSystem live boards)
+[plaza] plaza wall text: 24x8.5 studs, 4 rows of 1.487 studs = band 1.07 / rank 1.28 / name 1.05 / value 1.03 -> 1.03 stud cap (floor 1.0, x0.72 em box; the map panel carries the full top 25) - rows legible; base plaque "BOARDS ON THE MAP" 1.13 stud cap - plaque legible; row canvas x1.5 base -> x3 within 30 studs (FixedSize, PixelsPerStud is the density reference)   <- CLAIM "rows legible" FALSE in pixels: every row TextLabel renders TextSize=8 on a 4752x1683 canvas
+[boot] PlazaSystem ok
+[boot] PlazaSystem slow: 0.61s
+[boot] LeaderboardSystem ok
+[FTUESystem] ready (FtueSync / FtueRequest, starter slab reservation + teal beacon, free starter card + 200 signing bonus, three-lever walkthrough, ledger explainer, flags.tutorialDone)
+[boot] FTUESystem ok
+[CosmeticsSystem] ready - 7 items
+[boot] CosmeticsSystem ok
+[analytics] step Join (1/10) player=creatuluw77:12098332566 funnel=CoreFunnel
+[AnalyticsSystem] ready - funnel "CoreFunnel" (10 steps), 5 custom events
+[boot] AnalyticsSystem ok
+[AudioSystem] server mix ready - Master 0.9, Music 0.55, SFX 0.8, UI 0.7
+[boot] AudioSystem ok
+[server] LeonTycoon boot complete
+[boot] auction wiring ok after 0.00s
+[boot] slow inits: WorldGen 0.65s, PlazaSystem 0.61s
+[sync] code state round-12-2026-12-04   <- STALE LABEL: round-13 content demonstrably in the build (new aerial pose + dusk numbers print), but the canary was never bumped
+[sync] round-12 #5: LIFO panel stack + Map.open resets to the grid + Manage.open refuses + Ftue.complete QA command + map open closes the boards view
+[LeaderboardSystem] creatuluw77 joined: boards count 12 / avg 12
+[FTUE] creatuluw77: starter slab B23:S77 reserved (free, ADR-012) 119 studs from the plaza spawn
+[FTUE] creatuluw77: session opened (greet) (step=greet timed=true slab=B23:S77 walk=119 studs)
+[Juice] ready (SettlementToast / SalePop / build-up, juice=on)
+[FTUE] controller ready (step=greet slab=B23:S77 studs=119 cash=500 levers=price,staff,stock)
+[map] cell taps: 38px < 56px floor - ACCEPTED DEVIATION (48 cells Selectable=false; 56px SELECTABLE path via detail card Prev/Next)
+[map] key bands ... height 214px - no overlap
+[map] header "48 blocks · 44 for sale · 0 yours"
+[cosmetics] panel registered with the module registry (id=CosmeticsScrim)
+[QA] client relay ready (Input.fire, Map.open, Map.select, Panel.state, Ftue.complete, Asset.scan, Auction.start, Auction.bid)
+[LifeView] CityLife consumer draining batches - 90 actors, phase closed, serverVisuals true
+[client] UI ready (LeonTycoonUI: Hud + ManagePanel + CityMap)
+[input] keys: M / pad Y - city map | P / pad X - my business | O - settings | Esc / pad B - back
+[client] ready (7 controllers: Hud, ManagePanel, CityMap, LifeView, SettingsPanel, CameraRig, InputMap)
+[settings] mix: Master 0.90, Music 0.55, SFX 0.80, UI 0.70
+[cosmetics] single instance (registry == settingsPanel.cosmetics: true)
+[plaza] wall canvas LeaderboardWall1 -> x2.75 4752x1683 px (nearest player 38 studs)
+[plaza] wall canvas LeaderboardWall2 -> x3.00 5184x1836 px (nearest player 36 studs)
+[perf] world instances=85160 serverParts=20542 bound=90000 surplus=-4840 parts=ok instances=ok clientParts=19602
+[perf] instances top8: Part=19584 TextLabel=1692 SurfaceGui=1195 BillboardGui=469 UITextSizeConstraint=186 Model=119 Vector3Value=71 Attachment=54
+[perf] instances by kind: part=19602 (82.8%) ui=3570 (15.1%) logic=379 (1.6%) other=134 (0.6%)
+[perf] streaming=unknown (property read failed: StreamingTargetRadius, StreamingMinRadius) radius=1000 min=64 target=1000 verdict=unknown provisional (retrying after replication)
+[perf] targets desktop>=55 fps phone>=30 fps mem<=600 MB (boot mem=2688 MB over)
+[perf] reduce: NameTag duplicates 232 (-464), buried sign faces 101 (-202), merged faces 0, blank plates 0 -> saved 666 instances (re-runnable: Perf.trim)
+[perf] reduce pass 1 delta: Stats.InstanceCount 85160 -> 84494 (-666 instances)
+[input] hud touch targets: 3/3 at least 56 px
+[hud] layout 1383x824 phone=false short=false manage=200x64 clock=196x100
+[asset-scan] id 203785492 absent from place + build (engine/plugin consumer; environmental)
+[perf] streaming=pending (StreamingTargetRadius, StreamingMinRadius) attempt=1/2 retry=5s (replication may still be filling in)
+[input] back -> closed "cosmetics" (true) stack=[empty] depth=0 top=nil
+[cosmetics] self-test open=true stack="cosmetics" back=true closed=true single=true -> PASS
+[input] back -> closed "map" (true) stack=[empty] depth=0 top=nil
+[panels] LIFO self-test open stack=[map > cosmetics] depth=2 top=cosmetics -> back1 top="cosmetics" handled=true closed=true mapStillOpen=true nextTop="map" -> back2 handled=true mapClosed=true empty=true -> PASS
+[perf] streaming=on (declared) radius=1000 min=64 target=1000 verdict=ok (declared) - the place declares StreamingEnabled=true radius=1000; the live read failed 2x after replication (StreamingTargetRadius, StreamingMinRadius)
+[perf] reduce: NameTag duplicates 13 (-26), buried sign faces 7 (-14) -> saved 40 instances (re-runnable: Perf.trim)
+[perf] reduce pass 2 delta: Stats.InstanceCount 85801 -> 85761 (-40 instances)
+[CityLife] pose beats avenue-a 14.8p/5.4c lit 14.8 (beat 8/5) PASS, business-row 10.8p/7.8c lit 10.8 (beat 8/5) PASS, bakery-corner 8.7p/4.4c lit 8.7 (beat 7/4) PASS, old-town 17.8p/12.0c lit 17.2 (beat 6/3) PASS, night-street 14.8p/5.4c lit 14.8 (beat 6/2) PASS
+[FTUE] creatuluw77: step walk ... step place ...
+later (drives): [LightingSystem] QA clock offset +23502s -> sun 12:00 (day), darkness=0.00
+[QA] Camera.session -> canonical=1383x825 (session, re-baselined from the live window) reference=1690x1080 (the session window is canonical since round-10)
+[QA] Camera.spec aerial -> viewport=1383x825 canonical=1383x825 (session) match stamp=25f321b0 hold=30s holding=true cframe=573, 190, 393 look=-0.4997,-0.6206,-0.6043   <- ROUND-13 POSE LIVE (r12 served 636,420,508)
+[perf] fps=46..57 mem=2822..2861 level=0 (10 samples across the session)
+[FTUE] creatuluw77: starter Bakery placed FREE on B23:S77, cash 700 (+200 bonus)
+[manage] capture-ready - card 560x742 px, "Bakery" / "B23:S77 / trades day / streak 0 -", price x1.00, staff 2, stock auto true, fits=true
+[map] header "48 blocks · 42 for sale · 2 yours · 3 businesses" - registry counts (CitySync v12) match the drawn tiles
+[CityLife] pose beats avenue-a 31.0-32.5p/6.7c (beat 8/5) PASS, business-row 13.9p/12.5c PASS, bakery-corner 11.0p/6.3c PASS, old-town 26.1p/19.8c PASS, night-street 32.5p/6.7c PASS (day phase, 325 rigs)

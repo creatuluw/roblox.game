@@ -152,4 +152,157 @@ return function(t, m)
 			"the wall shows more rows than the floor allows - the round-09 bug is back"
 		)
 	end)
+
+	-- ── ROUND-14 (#1): the row text is sized from the CANVAS, not by TextScaled ───────────────────
+	-- The round-13 critic measured every row label at TextSize = 8 on the live 4752 x 1683 canvas:
+	-- 15 real labels, real rows, and 0.04-stud glyphs on a 198 px/stud face. `TextScaled` fits once
+	-- and a FixedSize canvas that later GROWS never re-fits it. PlazaSystem now computes TextSize
+	-- itself from the canvas (`fittedTextPixels`) and asserts the result at draw time
+	-- (`verifyWallRows`). PlazaSystem needs a DataModel, so the arithmetic it runs is pinned here on
+	-- the same CityLogic contract it uses; the three constants below are the renderer's (restated so
+	-- a change there makes this spec fail instead of silently shrinking the glyphs).
+	local CityLogic = m["game/CityLogic"]
+	local ROW_TEXT_FILL = 0.95 -- PlazaSystem.ROW_TEXT_FILL: line height / box height
+	local ROW_GUTTER_PIXELS = 2 -- PlazaSystem.ROW_GUTTER_PIXELS: the -2 px in a row frame
+	local ROW_TEXT_FLOOR_SHARE = 0.5 -- PlazaSystem.ROW_TEXT_FLOOR_SHARE: the draw-time assertion
+	local PIXELS_PER_STUD = 72 -- PlazaSystem.BOARD_PIXELS_PER_STUD
+	local WALL_WIDTH = 24 -- PlazaSystem.WALL_WIDTH
+
+	--- PlazaSystem.fittedTextPixels, mirrored: the smaller of the height bound (a 0.95-line in the
+	--- box) and the width bound (the line's own em advance must fit the box).
+	local function fitted(boxW: number, boxH: number, text: string, advanceEm: number): number
+		local height = boxH * ROW_TEXT_FILL
+		local em = CityLogic.lineEm(text, advanceEm)
+		local width = if em > 0 and boxW > 0 then boxW / em else height
+		return math.clamp(math.floor(math.min(height, width) + 0.5), 1, 4096)
+	end
+
+	-- The three canvases that matter: the far/base scale the walls are drawn at with no player near,
+	-- the scale live-measured from the plaza pose (4752 x 1683 -> 2.75x after the 0.25 snap), and the
+	-- near scale inside 30 studs.
+	local CANVAS_SCALES = { 1.5, 2.75, 3 }
+
+	t:test(
+		"round-14: row text is sized in canvas pixels and clears the floor at EVERY canvas scale",
+		function()
+			local spec = CityLogic.PLAZA_WALL
+			-- 0.7 of the face split by the row budget, both halves of the row-cap contract from CityLogic.
+			assert(
+				math.abs(spec.rowWellFraction - WallText.PANELS.rows.h) < 1e-9,
+				"the row well and the wall's rows panel disagree"
+			)
+			local rows = CityLogic.wallRowBudget(WALL_HEIGHT).rows
+			assert(rows >= 3, `the wall shows only {rows} rows`)
+			local rowBoxH = spec.rowWellFraction / rows
+			local nameText = "MAGNATE13CHAR" -- a 13-char name: LeaderboardLogic.WALL_NAME_CHARS
+			local valueText = "$1,234.56" -- the widest 9-char money label
+
+			for _, scale in CANVAS_SCALES do
+				local cx, cy =
+					CityLogic.wallCanvasSize(WALL_WIDTH, WALL_HEIGHT, PIXELS_PER_STUD, scale)
+				local rowPx = cy * spec.rowWellFraction / rows - ROW_GUTTER_PIXELS
+				local boxH = rowBoxH * cy - ROW_GUTTER_PIXELS
+				local namePx = fitted(
+					spec.panelWidthFraction * spec.nameFraction * cx,
+					boxH,
+					nameText,
+					spec.letterEm
+				)
+				local valuePx = fitted(
+					spec.panelWidthFraction * spec.valueFraction * cx,
+					boxH,
+					valueText,
+					spec.monoEm
+				)
+				local rankPx = fitted(
+					spec.panelWidthFraction * spec.rankFraction * cx,
+					boxH,
+					"25",
+					spec.letterEm
+				)
+
+				for _, px in { namePx, valuePx, rankPx } do
+					-- The draw-time assertion: a row glyph must fill more than HALF its row band.
+					assert(
+						px > rowPx * ROW_TEXT_FLOOR_SHARE,
+						`a {px}px row label does not fill half of a {rowPx}px band at canvas x{scale}`
+					)
+				end
+				-- And in the units a critic scores: the cap height ON THE WALL, in studs. 0.95 em box x 0.72
+				-- cap ratio keeps it at ~1.01 studs at every scale - the invariance that makes this fixed.
+				local pxPerStud = cy / WALL_HEIGHT
+				for _, px in { namePx, valuePx, rankPx } do
+					local cap = px * spec.capRatio / pxPerStud
+					assert(
+						cap + 1e-6 >= spec.minRowCapStuds,
+						`a {string.format("%.3f", cap)}-stud cap at canvas x{scale} is under the {spec.minRowCapStuds} floor`
+					)
+				end
+			end
+		end
+	)
+
+	t:test(
+		"round-14: the frozen TextSize = 8 of round-13 FAILS the new draw-time assertion",
+		function()
+			-- This is the regression pin. The round-13 critic measured TextSize = 8 on a 4752 x 1683 canvas.
+			-- If a future change reintroduces a size that does not follow the canvas, these numbers say so
+			-- instead of a capture: 8px on 198 px/stud is 0.03 studs, and 8 < half of any row band.
+			local spec = CityLogic.PLAZA_WALL
+			local rows = CityLogic.wallRowBudget(WALL_HEIGHT).rows
+			local cx, cy = CityLogic.wallCanvasSize(WALL_WIDTH, WALL_HEIGHT, PIXELS_PER_STUD, 2.75)
+			assert(
+				cx == 4752 and cy == 1683,
+				`the live-observed canvas is {cx}x{cy}, expected 4752x1683`
+			)
+			local rowPx = cy * spec.rowWellFraction / rows - ROW_GUTTER_PIXELS
+			assert(
+				8 <= rowPx * ROW_TEXT_FLOOR_SHARE,
+				"a frozen 8px label would pass the new assertion - the pin proves nothing"
+			)
+			assert(
+				8 * spec.capRatio / (cy / WALL_HEIGHT) < 0.1,
+				"a frozen 8px glyph is not the sub-0.1-stud smear the critic reported"
+			)
+			-- What the wall DOES get now, in the same units, so the delta is in the log.
+			local boxH = spec.rowWellFraction / rows * cy - ROW_GUTTER_PIXELS
+			local px = fitted(
+				spec.panelWidthFraction * spec.nameFraction * cx,
+				boxH,
+				"MAGNATE13CHAR",
+				spec.letterEm
+			)
+			assert(px >= 20 * 8, `the draw-time size is only {px}px against the frozen 8px`)
+		end
+	)
+
+	t:test("round-14: the cap in studs does NOT move when the proximity canvas does", function()
+		-- The whole point of sizing from the canvas: 1.5x -> 3x buys raster density, and the glyphs'
+		-- WORLD height (what a critic scores) must stay put. A renderer that sized in fixed pixels
+		-- would trade legibility for crispness; this pins the opposite.
+		local spec = CityLogic.PLAZA_WALL
+		local rows = CityLogic.wallRowBudget(WALL_HEIGHT).rows
+		local rowBoxH = spec.rowWellFraction / rows
+		local caps: { number } = {}
+		for index, scale in CANVAS_SCALES do
+			local cx, cy = CityLogic.wallCanvasSize(WALL_WIDTH, WALL_HEIGHT, PIXELS_PER_STUD, scale)
+			local boxH = rowBoxH * cy - ROW_GUTTER_PIXELS
+			local px = fitted(
+				spec.panelWidthFraction * spec.nameFraction * cx,
+				boxH,
+				"MAGNATE13CHAR",
+				spec.letterEm
+			)
+			caps[index] = px * spec.capRatio / (cy / WALL_HEIGHT)
+		end
+		for index = 2, #caps do
+			assert(
+				math.abs(caps[index] - caps[1]) < 0.05,
+				`the wall cap moved {string.format("%.3f", caps[1])} -> {string.format(
+					"%.3f",
+					caps[index]
+				)} with the canvas`
+			)
+		end
+	end)
 end

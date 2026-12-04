@@ -768,12 +768,10 @@ local function onQACommand(action: unknown, args: unknown): ()
 		-- Deterministic-capture contract (round-07): named poses so every critic session frames
 		-- identically. Poses MUST match QACommandSet.CAMERA_POSES (validated server-side already).
 		--
-		-- ROUND-13 (B11/A1 residual): the AERIAL pose had been stranded two rounds behind the world.
-		-- Round-10 built its rig at (520,300,430) but this table still held round-08's (636,420,508),
-		-- and round-12 moved the rig again to (573,190,393) -> (420,0,208) — the pose that puts the
-		-- island at 69.5% of the 1690 x 1080 capture with the horizon in frame. The numbers below are
-		-- WorldGenPlan.AERIAL_EYE / AERIAL_TARGET verbatim (they are exported and the spec pins their
-		-- fill), so the aerial capture frames the plate instead of the void behind it.
+		-- ROUND-14 (A1 fill): the pose is WorldGenPlan.AERIAL_EYE / AERIAL_TARGET verbatim again: the
+		-- round-13 port (573,190,393) tightened to (568,180,380) — 227 studs of ground run at 38.4 deg,
+		-- which lifts the island's row-extent fill to 70.8% of the 1690 x 1080 capture and puts the
+		-- moving rail consist at px ~1,561 instead of off-frame.
 		--
 		-- GOLDEN gets its OWN composition instead of duplicating `street`: it is the bakery-corner
 		-- cluster at 16:45 — LifePlan's bakery-corner beat camera, eye (60,11,60) looking at
@@ -781,7 +779,7 @@ local function onQACommand(action: unknown, args: unknown): ()
 		-- sits on (seven pedestrians and four cars are reserved inside it). With round-13's compressed
 		-- dusk curve that instant is darkness 0, i.e. the plain day palette in late-afternoon light.
 		local poseNames: { [string]: { pos: Vector3, look: Vector3 } } = {
-			aerial = { pos = Vector3.new(573, 190, 393), look = Vector3.new(420, 0, 208) },
+			aerial = { pos = Vector3.new(568, 180, 380), look = Vector3.new(420, 0, 208) },
 			street = { pos = Vector3.new(36, 13, 36), look = Vector3.new(0, 7, 0) },
 			plaza = { pos = Vector3.new(280, 10, 246), look = Vector3.new(280, 6, 208) },
 			golden = { pos = Vector3.new(60, 11, 60), look = Vector3.new(76, 9, 76) },

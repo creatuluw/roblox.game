@@ -158,13 +158,16 @@ do
 	end
 end
 
--- ROUND-12 #5: canary bumped (round-11 wart: the label still read round-10, so a critic could not tell
--- which code state a session's log came from).
-print("[sync] code state round-12-2026-12-04")
+-- ROUND-14 #4: canary bumped (round-13 gap 5: a round-13 build still printed round-12-2026-12-04, so
+-- a critic could not tell which code state a session's log came from - self-identification is the
+-- freshness proof). ORCHESTRATOR PROTOCOL from this round on: the label bumps EVERY round, even when
+-- nothing else in this file changes.
+print("[sync] code state round-14-2026-12-04")
 -- The round's own manifest: a canary is only useful if it says what changed next to the stamp.
 print(
-	"[sync] round-12 #5: LIFO panel stack (back closes the top-most panel) + Map.open resets to the "
-		.. "grid + Manage.open refuses instead of falling through + Ftue.complete QA command "
-		.. "(five-remote dance, any starter casing) + map open closes the boards view; round-11 code "
-		.. "state was round-10-2026-12-03"
+	"[sync] round-14 #4: aerial pose (568,180,380) -> (420,0,208) with a 132-stud track run so the "
+		.. "moving consist is IN the aerial frame + the night-sky pass + kerb-band field dressing "
+		.. "(12 street trees / 4 kiosks / 8 parked cars, tags StreetTree/Kiosk/ParkedProp) + a "
+		.. "capture-contract viewport check at client boot; the round-13 build printed "
+		.. "round-12-2026-12-04, the round-12 build round-12-2026-12-04"
 )

@@ -8,9 +8,10 @@
 -- WHY THIS IS ITS OWN MODULE
 -- `WorldGenPlan.NIGHT_GLOW` owns everything the night pass TOUCHES in the world (the glow sheets,
 -- the lamp halos) and the ambient floor. This module owns everything the night pass writes into
--- `Lighting` itself - the atmosphere three (Density / Glare / Haze) and the star field. Both halves
--- are engine-free and both are pinned by headless specs, so the numbers LightingSystem applies are
--- the numbers the tests assert; nothing here touches `game:GetService`.
+-- `Lighting` itself - the atmosphere three (Density / Glare / Haze), the dome colour and the six
+-- skybox faces (ROUND-14 #2), and the star field. Both halves are engine-free and both are pinned
+-- by headless specs, so the numbers LightingSystem applies are the numbers the tests assert;
+-- nothing here touches `game:GetService`.
 --
 -- WHAT BANDING ACTUALLY IS (so the fix is a cause, not a knob)
 -- A night sky is one narrow luminance ramp painted across a big area: cream-to-navy spans maybe
@@ -40,10 +41,49 @@
 -- The lerp is `ClockLogic.darknessAt` walked in - the SAME 0..1 curve the ambient palette blends on,
 -- so the sky cannot de-band before the city has gone dark. No hysteresis, no bucket state here: this
 -- module is a pure function of darkness (0 = noon, 1 = deep night).
+--
+-- ROUND-14 #2: THE DOME, NOT THE AIR. Round-13 took the atmosphere numbers as low as they go and a
+-- critic STILL photographed rings - at 22:00, now tinted brown-amber. That is the answer to "why did
+-- the knobs not work": the rings and the colour are not in the atmosphere at all. The Roblox docs are
+-- explicit that the Atmosphere "pulls most of its colours from the skybox directly", and the six
+-- stock day faces (`sky512_*`) are a PAINTED sky: clouds, a cream horizon fringe and a zenith
+-- gradient. Darkened into the 40-60 luminance levels a night dome occupies, that paint quantises into
+-- iso-luminance contours (the concentric rings) and its cream horizon band is what the atmosphere
+-- then reports as brown-amber air. So this round fixes the SOURCE: at night the six faces are swapped
+-- for a FLAT family that carries no horizon and no clouds, and the dome's colour target becomes a
+-- single deep navy - RGB(12,18,34) - reached by a straight per-channel ramp, never by a hue rotation
+-- (`hue rotation` is how a flat grey cube would end up amber on camera). The atmosphere three stay
+-- exactly where round-13 put them; the day faces stay exactly where they were.
+--
+-- Face families verified against THIS build's engine content (RobloxStudioBeta.exe content table):
+--   day    textures/sky/sky512_{bk,dn,ft,lf,rt,up}.tex    - the painted stock day sky
+--   night  textures/sky/indoor512_{bk,dn,ft,lf,rt,up}.tex - the flat indoor cube: no horizon, no
+--          clouds, no warm band, i.e. nothing that can quantise into a ring
+--   also present: sky/null_plainsky512_*.jpg (the engine's plain fallback cube) - a drop-in swap for
+--   NIGHT_FACES below if a playtest ever finds the indoor cube too grey.
+-- The requested `spaceskybox_1024_*` family does NOT exist in this engine build (nor in the content
+-- packs), so it is not used here.
 
---- What LightingSystem writes into `Lighting.CityHaze` (density/glare/haze) and `Lighting.CitySky`
---- (star count) for one instant.
+--- An 8-bit RGB triple. Kept as a plain table (not a `Color3`) so this module stays engine-free and
+--- headless-testable: LightingSystem converts on the way into the instance.
+export type SkyRgb = { r: number, g: number, b: number }
+
+--- The six skybox faces, in the Sky instance's own naming (`SkyboxBk` <-> `bk`, ...).
+export type SkyFaceSet = {
+	bk: string,
+	dn: string,
+	ft: string,
+	lf: string,
+	rt: string,
+	up: string,
+}
+
+--- What LightingSystem writes into `Lighting.CityHaze` (density/glare/haze), `Lighting.CitySky`
+--- (star count) and `Lighting.CitySky.Skybox*` (the dome itself) for one instant.
 export type SkyGrade = {
+	-- Atmosphere.Color: the hue of the sky the scattering term carries, graded toward the flat
+	-- deep navy (ROUND-14 #2). Straight per-channel ramp: no hue rotation anywhere.
+	sky: SkyRgb,
 	-- Atmosphere.Density: how much participating medium the scattering term integrates.
 	density: number,
 	-- Atmosphere.Glare: the sun/moon lobe. The banding amplifier.
@@ -74,10 +114,59 @@ local NIGHT_HAZE = 1.2
 -- Stars: a sparse field on a near-flat dome. Even, whole number: `StarCount` is an integer property.
 local NIGHT_STAR_COUNT = 2400
 
+-- ── the night dome (ROUND-14 #2) ───────────────────────────────────────────────────────────────
+-- The one colour the night sky is graded toward: FLAT DEEP NAVY. Deep (all three channels under
+-- 40), blue-dominant (b is nearly 3x r) and free of any warm component - a brown-amber cast needs
+-- r above b, and this has the widest possible margin against it.
+local NIGHT_NAVY_R = 12
+local NIGHT_NAVY_G = 18
+local NIGHT_NAVY_B = 34
+-- The §7 day atmosphere colour (214,204,190), restated here so the ramp's two endpoints live in ONE
+-- module and `at(0)` is byte-identical to every verified daylight frame.
+local DAY_SKY_R = 214
+local DAY_SKY_G = 204
+local DAY_SKY_B = 190
+-- When the six faces swap to the flat family. A Sky has no crossfade, so the swap is placed at the
+-- END of the dark half of dusk (darkness 0.90 = the last ~3 minutes before the lamps come on), where
+-- the dome carries the least luminance and a face change cannot read as a pop. Never 0: the day
+-- faces are part of the verified daylight/golden look, so they must survive the whole lit day.
+local NIGHT_FACE_SWAP = 0.9
+
 local NightSkyGrade = {}
+
+--- The night dome target, as a literal a spec can diff. RGB(12,18,34).
+NightSkyGrade.NIGHT_NAVY = { r = NIGHT_NAVY_R, g = NIGHT_NAVY_G, b = NIGHT_NAVY_B } :: SkyRgb
+
+--- The day dome colour (the §7 atmosphere colour) - the other end of the same ramp.
+NightSkyGrade.DAY_SKY = { r = DAY_SKY_R, g = DAY_SKY_G, b = DAY_SKY_B } :: SkyRgb
+
+--- The six stock day faces: the painted stock sky, untouched since round-01.
+NightSkyGrade.DAY_FACES = {
+	bk = "rbxasset://textures/sky/sky512_bk.tex",
+	dn = "rbxasset://textures/sky/sky512_dn.tex",
+	ft = "rbxasset://textures/sky/sky512_ft.tex",
+	lf = "rbxasset://textures/sky/sky512_lf.tex",
+	rt = "rbxasset://textures/sky/sky512_rt.tex",
+	up = "rbxasset://textures/sky/sky512_up.tex",
+} :: SkyFaceSet
+
+--- The six night faces: the FLAT indoor cube. Uniform by construction, so there is no gradient for
+--- the engine (or the atmosphere) to quantise into contour rings and no horizon band to read warm.
+NightSkyGrade.NIGHT_FACES = {
+	bk = "rbxasset://textures/sky/indoor512_bk.tex",
+	dn = "rbxasset://textures/sky/indoor512_dn.tex",
+	ft = "rbxasset://textures/sky/indoor512_ft.tex",
+	lf = "rbxasset://textures/sky/indoor512_lf.tex",
+	rt = "rbxasset://textures/sky/indoor512_rt.tex",
+	up = "rbxasset://textures/sky/indoor512_up.tex",
+} :: SkyFaceSet
+
+--- The darkness at which the faces swap (0..1). Exposed so the evidence line and the spec agree.
+NightSkyGrade.NIGHT_FACE_SWAP = NIGHT_FACE_SWAP
 
 --- The grade at full daylight, as a literal (the probe/`rig()` path can compare against it).
 NightSkyGrade.DAY = {
+	sky = NightSkyGrade.DAY_SKY,
 	density = DAY_DENSITY,
 	glare = DAY_GLARE,
 	haze = DAY_HAZE,
@@ -86,23 +175,72 @@ NightSkyGrade.DAY = {
 
 --- The grade at full night.
 NightSkyGrade.NIGHT = {
+	sky = NightSkyGrade.NIGHT_NAVY,
 	density = NIGHT_DENSITY,
 	glare = NIGHT_GLARE,
 	haze = NIGHT_HAZE,
 	starCount = NIGHT_STAR_COUNT,
 } :: SkyGrade
 
---- The four numbers `LightingSystem.apply` writes, for the darkness it was handed.
+--- The five numbers `LightingSystem.apply` writes, for the darkness it was handed.
 --- `darkness` is clamped to 0..1 (ClockLogic already guarantees that; this is for QA fixtures).
 function NightSkyGrade.at(darkness: number): SkyGrade
 	local t = math.clamp(darkness, 0, 1)
 	return {
+		sky = NightSkyGrade.skyAt(t),
 		density = DAY_DENSITY + (NIGHT_DENSITY - DAY_DENSITY) * t,
 		glare = DAY_GLARE + (NIGHT_GLARE - DAY_GLARE) * t,
 		haze = DAY_HAZE + (NIGHT_HAZE - DAY_HAZE) * t,
 		-- Integer property: round rather than truncate so the field never lags the ramp by a star.
 		starCount = math.floor(DAY_STAR_COUNT + (NIGHT_STAR_COUNT - DAY_STAR_COUNT) * t + 0.5),
 	}
+end
+
+--- One 8-bit channel of the day->night dome ramp. Rounded rather than truncated so BOTH endpoints
+--- land exactly on their literals (214..12, 204..18, 190..34) - a frame captured at 22:00 must read
+--- the navy to the unit, not the navy minus one.
+local function channelAt(day: number, night: number, t: number): number
+	return math.floor(day + (night - day) * t + 0.5)
+end
+
+--- The dome colour for a darkness: a straight PER-CHANNEL ramp from the §7 day colour to the flat
+--- deep navy. Per-channel is the point - a hue rotation (HSV walk, or a tint multiplied in by the
+--- flips in the 60..200 level range) is exactly what turns a neutral cube amber on camera.
+function NightSkyGrade.skyAt(darkness: number): SkyRgb
+	local t = math.clamp(darkness, 0, 1)
+	return {
+		r = channelAt(DAY_SKY_R, NIGHT_NAVY_R, t),
+		g = channelAt(DAY_SKY_G, NIGHT_NAVY_G, t),
+		b = channelAt(DAY_SKY_B, NIGHT_NAVY_B, t),
+	}
+end
+
+--- True once the dome is dark enough for the flat night faces (`darkness >= 0.90`).
+function NightSkyGrade.usesNightFaces(darkness: number): boolean
+	return math.clamp(darkness, 0, 1) >= NIGHT_FACE_SWAP
+end
+
+--- The six faces LightingSystem must have on `Lighting.CitySky` at this darkness. `Sky` has no
+--- crossfade, so this is a hard switch at NIGHT_FACE_SWAP: day/stock above it, flat/night below.
+function NightSkyGrade.skyFacesAt(darkness: number): SkyFaceSet
+	return if NightSkyGrade.usesNightFaces(darkness)
+		then NightSkyGrade.NIGHT_FACES
+		else NightSkyGrade.DAY_FACES
+end
+
+--- True when an RGB is the flat deep navy (within `tolerance` per channel). The evidence line and
+--- the spec both ask "is the 22:00 dome actually navy" through this one predicate.
+function NightSkyGrade.isDeepNavy(rgb: SkyRgb, tolerance: number?): boolean
+	local tol = tolerance or 0
+	return math.abs(rgb.r - NIGHT_NAVY_R) <= tol
+		and math.abs(rgb.g - NIGHT_NAVY_G) <= tol
+		and math.abs(rgb.b - NIGHT_NAVY_B) <= tol
+end
+
+--- True when an RGB carries no warm cast: blue-dominant by construction, red under half of blue.
+--- Asserted at the night endpoint, so a future "just nudge the sky" change cannot bring the amber back.
+function NightSkyGrade.isCoolNavy(rgb: SkyRgb): boolean
+	return rgb.b > rgb.g and rgb.g > rgb.r and rgb.b >= rgb.r * 2 and rgb.r <= 40
 end
 
 --- True when the sky is at (or within `epsilon` of) the full night grade - the condition under

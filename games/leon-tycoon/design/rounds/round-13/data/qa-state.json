@@ -1,0 +1,53 @@
+{
+  "session": {
+    "studio": "c863953b-2d36-42d9-af43-673021ad0825",
+    "placeId": 130801253090344,
+    "boot": "fresh play boot THIS session, verified via get_console_output before judging",
+    "canary": "[sync] code state round-12-2026-12-04  (STALE LABEL — round-13 content demonstrably in build: live aerial contract serves 573,190,393; dusk print shows the new curve; wall canvases x2.75/x3.00)",
+    "handlerCoverage": "39/39",
+    "viewport": { "live": "1383x825", "reference": "1690x1080", "note": "session window canonical since round-10 (documented deviation); keeper loop not re-applied" }
+  },
+  "state": {
+    "freshProfile": { "permits": 1, "cash": 500, "businesses": 0, "day": 1 },
+    "afterFtue": { "permits": 1, "cash": 700, "businesses": 1, "streakCard": "trades day / streak 0 -", "slabId": "B23:S77", "archetype": "Bakery", "freePlacement": true },
+    "end": { "permits": 5, "businesses": 4 }
+  },
+  "drives": {
+    "offlineSim3h": { "seed": 21637581, "totalNet": 937.53, "daysIdentical": true, "charms": { "B11:S11": 1.028, "B11:S12": 1.049, "B23:S77": 0.958 } },
+    "lossDayChain": {
+      "priceMult15": "Grocer B11:S13 net -38 streak 0 (reset); bakeries absorb x1.5",
+      "priceMult05": "day6: B23:S77 -41 st0, B11:S13 -38 st0, profitable 2/4",
+      "nextDay": "B11:S13 dec=true (declining engaged)"
+    },
+    "campaign": { "cost": 200, "multiplier": 1.25, "duration": 86400 },
+    "upgrades": { "bought": ["tier2 x0.80 $5000", "tier3 x0.70 $20000"], "capRefused": true, "capReason": "cap" },
+    "auction": { "start": "A1 B12 list 3000", "hostileId": "refused (example prints \"A1\" — r12 wart fixed)", "escrow": { "held": 3100, "cashBefore": 35000, "cashAfter": 31900 }, "settle": { "highBid": 3100, "landlord": 12098332566 } },
+    "hardening": { "validators": "11/11 refused", "burst": "60 calls -> 6 allowed / 60s window", "guards": "6x 0/0", "limiter": "6/120" },
+    "adr006Gate": "Business.place refused 'chain' at permits=1 (live)"
+  },
+  "captures": {
+    "aerialContract": { "cframe": "573, 190, 393 -> (420, 0, 208)", "stamp": "25f321b0", "hold": "30s" },
+    "plateFill": { "criticRowExtentPct": 48.1, "note": "diamond inscribed in frame (~50% geometric max without edge overflow); WorldGen's own rig reports 69.6% with a different metric; bar was >=60% by the critic's math", "boats": "readable (2 moored hulls + quay, crop-aerial-right-2x)", "railConsist": "NOT in frame (X=616, off-frame bottom)", "horizonRidge": "weak — flat teal backdrop, one far-shore structure top-right" },
+    "duskCurve": { "print": "16:45=0.00 17:00=0.00 17:30=0.50 17:40=0.63 18:00=1.00 22:00=1.00", "visual1645": "bright plain day (shot 07)", "visual1730": "bright with slight dimming (shot 07b)", "commitMessageSaid": "18:30", "reality": "18:00 — judged against the print" },
+    "nightSky": { "atmosphere": 0.22, "stars": 2400, "floors": "48,60,82 / 54,68,92 hold", "pixels": "brown-amber dome, 8-9 stepped concentric polygon contour rings (crop-night-sky.png)", "verdict": "de-band FALSIFIED 3rd round" },
+    "tints": { "carpetParts": "56x0x2 kerb strips (planes gone)", "ownedSat": 0.32, "npcSat": "0.22-0.24", "bar": 0.35, "mapStaysSaturated": true },
+    "gait": { "maxNpcs": 48, "recruitment": "coverageScore (apparent size x ray bearing)", "kerbSample": "12/12 movers swinging 8.9-35 deg (r12: 3/10)", "positionDeltas5s": "33.2 / 47.4 studs", "twoShots": "15-npc-kerb1 / 16-npc-kerb2-5s" },
+    "plazaWalls": { "canvasScaling": "x1.5 base -> x3 within 30 studs; live resizes 4752x1683 / 5184x1836 observed", "surfaceGuiData": "15 labels per wall with real rows ('MARISOL', '9', '$315')", "textSize": "TextSize=8 scaled=false on ~198 px/stud canvas = ~0.04 studs", "verdict": "rows INVISIBLE (regression vs r12 'illegible'); boot line 'rows legible' false in pixels" },
+    "panels": { "mapOpen": "reset=true selection=nil", "lifoLive": "map > cosmetics -> back1 closes cosmetics (map open, shot 13) -> back2 empty", "leaderboardsOpen": "selection=false; STUDIO PREVIEW banner + SAMPLE ROWS footers; r12 B22 force-select wart fixed" },
+    "rail": { "delta": "Car1 Z 18.38->19.95, Car2 Z 38.38->39.95 over ~6s", "moving": true },
+    "perf": { "trim": "RAN: -666 then -40 instances", "streaming": "pending attempt 1/2 -> on (declared) verdict=ok", "fps": "46..57 level=0", "serverParts": { "boot": 20542, "sessionEnd": 24063, "r12RoundEnd": 24134 }, "mem": "2688-2861 MB over the 600 MB target (Studio-inflated)" },
+    "onClientEventWatch": { "windowSeconds": 60, "hits": 0, "excludedEnvironmental": ["CityStore 403 flush"] }
+  },
+  "blindAB": {
+    "seed": 1313,
+    "rubric": "composition & readability / facade fidelity / street & paint fidelity / life readability / palette & light mood, 12 pts each, 60 total",
+    "pairs": [
+      { "pair": 1, "pose": "avenue-a", "ours": 43, "ref": 47, "winner": "REF", "fidelityPct": 91, "r12": { "ours": 43, "ref": 45, "fidelityPct": 96 } },
+      { "pair": 2, "pose": "business-row", "ours": 41, "ref": 47, "winner": "REF", "fidelityPct": 87, "r12": { "ours": 38, "ref": 44, "fidelityPct": 86 } },
+      { "pair": 3, "pose": "bakery-corner", "ours": 44, "ref": 46, "winner": "REF", "fidelityPct": 96, "r12": { "ours": 39, "ref": 41, "fidelityPct": 95 } },
+      { "pair": 4, "pose": "aerial", "ours": 38, "ref": 46, "winner": "REF", "fidelityPct": 83, "r12": { "ours": 31, "ref": 43, "fidelityPct": 72 } }
+    ],
+    "avgFidelityPct": 89.25,
+    "r12AvgFidelityPct": 87.25
+  }
+}

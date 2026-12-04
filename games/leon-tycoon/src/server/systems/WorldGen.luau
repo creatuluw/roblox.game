@@ -28,7 +28,7 @@
 -- of the kit ladder answers. The CEILING is 20,000 parts (tests/world_gen_plan.spec.luau asserts it,
 -- planCapacity in WorldGenPlan sizes for it). It was raised 18,000 -> 20,000 in round-04 with the
 -- accounting below.
---   * box fallback (no BuildingKit, or every kit call failed): 8,264 anchored parts — 2,352 slabs
+--   * box fallback (no BuildingKit, or every kit call failed): 8,364 anchored parts — 2,352 slabs
 --     + 16 roads + canal/bridges/plaza + 626 street-paint parts (218 lane dashes + 408 zebra bars)
 --     + 108 park props (20 trees, 12 benches) + 33 dock/rail parts + 14 canal shoreline rims +
 --     192 ownership carpet strips + 528 lot-line kerbs + 1,913 for-sale plates + 2,074 ambience
@@ -40,9 +40,11 @@
 --     3,400-stud ground apron and 10 field patches, 3 city-edge promenades, 4 canal quays, 24 boat
 --     parts [3 x 8], 10 train parts [2 cars x 5], 4 bridge landings, 4 parapets, 8 bridge quays, and
 --     round-10's 4 harbour water bands, 5 cloud shadows, 20 skyline parts [5 towers x 4] and 9
---     crane parts [3 x 3], plus the 10 round-10 night glow sheets [2 plates x 5 nested layers]).
+--     crane parts [3 x 3], plus the 10 round-10 night glow sheets [2 plates x 5 nested layers],
+--     plus round-14's 100 street-dressing parts [12 street trees x 3, 4 kiosks x 4, 8 parked cars
+--     x 6] — the kerb-band vocabulary that breaks the two bare fields the round-13 critic named).
 --   * kit buildings (the live game — BuildingKit.planFor when it exists, else BuildingKit.plan):
---     18,870 parts. Same city, but each of the 238 ambience slabs carries a real shopfront (~48
+--     18,970 parts. Same city, but each of the 238 ambience slabs carries a real shopfront (~48
 --     parts each) whose flat Body this draw's plan replaces with the same three-part §7 elevation,
 --     under the round-04 roof dressing, and each of the 4 quadrant landmarks a 48-stud Hotel tower.
 -- Either way the city is created once at server start and never touched again. Physics is idle
@@ -68,6 +70,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Game = ReplicatedStorage:WaitForChild("Game")
 local CityLogic = require(Game:WaitForChild("CityLogic"))
 local WorldGenPlan = require(Game:WaitForChild("WorldGenPlan"))
+-- ROUND-14: the boot evidence line counts the street dressing by the plan's own tags and cone test,
+-- so the numbers a log reader checks are the SAME definitions the placement pass uses.
+local WorldGenPlanData = require(Game:WaitForChild("WorldGenPlanData"))
 
 local CITY_FOLDER_NAME = "City"
 -- The one plan part that must be a SpawnLocation rather than a plain Part.
@@ -320,7 +325,8 @@ end
 --- One Instance for one PartSpec: anchored, centred on the spec position, optionally rotated,
 --- shaped, labelled and attributed, then tagged for the systems that look parts up later (Slab,
 --- Plot, Road, Canal, Bridge, PlazaSpawn, ForSaleSign, PlotKerb, Ambience, Landmark, OwnerCarpet,
---- StreetSign, BlockOutline, RoadMarking, ParkTree, ParkBench, Pier, RailStation).
+--- StreetSign, BlockOutline, RoadMarking, ParkTree, ParkBench, Pier, RailStation, and round-14's
+--- StreetTree / Kiosk / ParkedProp dressing).
 local function createPart(spec: WorldGenPlan.PartSpec): BasePart
 	local part: BasePart
 	if spec.name == SPAWN_PART_NAME then
@@ -694,6 +700,58 @@ function WorldGen.init(): ()
 			.. `(tag {WorldGenPlan.STREET_LAMP.tag}), {plan.meta.streetLampPoseCount} inside the canonical street pose; `
 			.. `night pass = {WorldGenPlan.STREET_LAMP.nightMaterial} globe + PointLight(range {WorldGenPlan.STREET_LAMP.lightRange}, brightness {WorldGenPlan.STREET_LAMP.lightBrightness})`
 	)
+
+	-- ROUND-14 STREET DRESSING evidence (round-13 critic A1: "pair2's right half is still bare tan
+	-- tiles; pair1's left edge is a flat lavender field"). Counted from the FINAL part list by tag and
+	-- measured against the same cone test the placement pass uses, so the line a critic reads and the
+	-- geometry in the picture cannot disagree. Each pose prints pieces-both-sides-of-the-axis: the
+	-- defects are side-specific (pair1 LEFT edge, pair2 RIGHT half), so a count on one side only would
+	-- leave the defect the critic named.
+	do
+		local treeTag = WorldGenPlanData.STREET_TREE_TAG
+		local kioskTag = WorldGenPlanData.KIOSK_TAG
+		local carTag = WorldGenPlanData.PARKED_PROP_TAG
+		local function counts()
+			local out = { trees = 0, kiosks = 0, cars = 0 }
+			for _, spec in plan.parts do
+				for _, tag in spec.tags do
+					if tag == treeTag and string.sub(spec.name, -6) == "_Trunk" then
+						out.trees += 1
+					elseif tag == kioskTag and string.sub(spec.name, -7) == "_Plinth" then
+						out.kiosks += 1
+					elseif tag == carTag and string.sub(spec.name, -5) == "_Body" then
+						out.cars += 1
+					end
+				end
+			end
+			return out
+		end
+		local total = counts()
+		local sides: { string } = {}
+		for _, pose in WorldGenPlanData.DRESSING_POSES do
+			local left, right = 0, 0
+			for _, spec in plan.parts do
+				local anchor = string.sub(spec.name, -6) == "_Trunk"
+					or string.sub(spec.name, -7) == "_Plinth"
+					or string.sub(spec.name, -5) == "_Body"
+				if anchor and WorldGenPlanData.inDressingCone(pose, spec.x, spec.z) then
+					local _, angle = WorldGenPlanData.poseOffset(spec.x, spec.z, pose)
+					if angle >= 0 then
+						left += 1
+					else
+						right += 1
+					end
+				end
+			end
+			table.insert(sides, `{pose.name} {left}L/{right}R`)
+		end
+		print(
+			`[WorldGen] street dressing: {total.trees} trees / {total.kiosks} kiosks / {total.cars} parked cars `
+				.. `(tags {treeTag}/{kioskTag}/{carTag}, kerb band {WorldGenPlanData.DRESSING_TREE_KERB_INSET}..`
+				.. `{WorldGenPlanData.DRESSING_KIOSK_KERB_INSET} studs inside the kerb); frames in the canonical poses: `
+				.. table.concat(sides, ", ")
+		)
+	end
 
 	-- ROUND-10 NIGHT AERIAL GLOW evidence (A3): the layer a critic (or a log reader) can count without
 	-- a tag dump, next to the numbers LightingSystem will apply to it.

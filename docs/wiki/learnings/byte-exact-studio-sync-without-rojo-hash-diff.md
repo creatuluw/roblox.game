@@ -3,7 +3,7 @@ type: Learning
 title: "Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes"
 description: Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching")
 tags: [rojo, studio-mcp, sync, codemode, leon-tycoon, execute_luau]
-timestamp: "2026-12-04T00:02:22.061Z"
+timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
 # Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes
@@ -59,3 +59,15 @@ timestamp: "2026-12-04T00:02:22.061Z"
 - RunContext probe on the 4 run-context scripts confirmed `init.client`/`JuiceClient.client`/`PerfGuardBoot.client` = Client, `init.server` = Server (updates never touch RunContext).
 - **Marker-verification pattern that worked:** instead of `string.find(s, m, 1, true) ~= nil`, count occurrences with a `while true … string.find(s, m, from, true) … from = b + 1` loop and compare with Python `content.count(m)` on disk — exact match both sides: LifePlan `CAR_TYPES`=5, CityLife `buildCarModel`=2 / `recipe.parts`=1, LifeView `swingAngle`=2. (Note `grep -c` counts LINES — it reported CAR_TYPES on 4 lines vs 5 occurrences — so use Python `.count` for occurrence comparisons.)
 - Minor gotcha: a Python helper using `path.split("/games/leon-tycoon/")[1]` on a path that is ALREADY relative (`games/leon-tycoon/...`, no leading slash) raises IndexError — strip with `removeprefix("games/leon-tycoon/")` or split on `"games/leon-tycoon/"` without the leading slash.
+
+## 2026-12-04 fifth run (round-13 diff, 13 files)
+
+- Studio located via `list_roblox_studios` matched by placeId 130801253090344 (id `c863953b-2d36-42d9-af43-673021ad0825`). It was in **Play** mode → `start_stop_play {is_start:false}` returned "Game Stopped" → `get_studio_state` confirmed `Current Studio Mode: Edit / Available DataModels: Edit`. Never pushed to Play datamodels.
+- **codemode `ALL_TOOLS` is an array of OBJECTS, not strings.** The Studio MCP tools were present in the session (direct codemode channel: `tools.bash` python `json.dumps` → `JSON.parse` → `mcp__roblox_studio__execute_luau({studio_id, datamodel_type:"Edit", code})`); filtering `ALL_TOOLS` as strings returns `[]` and falsely looks like "MCP tools absent" — filter on `.name` (or use `searchTools("execute_luau")`). The `_mcp_client.py` stdio fallback was not needed.
+- **Script count is now 64** (was 62 in the fourth run). `_build_manifest.py` asserted manifest == on-disk `.luau` set both directions (64 == 64). Any brief saying "59/59" or "62/62" is stale — always take the count from the regenerated manifest.
+- **Before** = 51 SAME / 13 STALE / 0 MISSING (total 64); **after** = 64/64 byte-identical by an independent full re-probe. All 13 pushes returned `VERIFY=SAME` on the first attempt (zero transient parse-error retries).
+- The 13 stale files (old→new bytes): client/init.client.luau 69,503→70,554 (Script, RunContext Client preserved); client/input/InputMap.luau 19,813→21,531; client/life/LifeView.luau 36,906→41,370; client/perf/PerfGuard.luau 49,401→59,267; client/ui/CityMap.luau 60,223→61,017; shared/CityLogic.luau 69,559→77,404; shared/ClockLogic.luau 9,062→12,656; shared/NightSkyGrade.luau 6,362→6,878; shared/QACommandSet.luau 72,081→72,259; server/systems/CitySystem.luau 65,769→67,057; server/systems/LightingSystem.luau 41,877→42,848; server/systems/PlazaSystem.luau 64,078→68,595; server/systems/QACommands.luau 92,620→93,505 (largest pushed this run).
+- **The hash-diff is authoritative over any brief's file list.** The dispatch brief ALSO listed `server/systems/WorldGen.luau`, `shared/WorldGenPlan.luau` and `shared/WorldGenPlanData.luau` as "changed", but the hash-diff showed them already identical in Studio, so they were NOT pushed — push exactly what differs.
+- Run order unchanged: `rojo sourcemap games/leon-tycoon/default.project.json -o build/leon-tycoon/sourcemap.json --include-non-scripts --absolute` → `_build_manifest.py` → `_build_probe.py` → `lune run _probe_lune.luau` (parse check, expect all `MISSING|nil` under the stub) → probe → `_plan.json` → `_build_push.py <idx>` per entry → re-probe. Adaptive long bracket: `[` + `=`*(longest `]`+`=` run + 1) + `[`, a newline after the opener (Luau skips it), and the closer IMMEDIATELY after the content with NO trailing newline — byte-exact.
+- Marker verification (occurrence-count loop `while true … string.find(s,m,from,true)` vs Python `.count()` on disk — all equal): ClockLogic `DUSK_HALF_DARKNESS = 0.5`=1, `<=0.5 until 17:30`=1, `darknessAt`=4; init.client `(573, 190, 393)`=1; LifeView `maxNpcs = 48`=1, `48`=6; PerfGuard `declared`=9, `(declared)`=9, `streamingDeclaredLine`=2.
+- Studio left in Edit mode (get_studio_state), git working tree clean, `.luau` mtimes quiet >230 s before the push (no concurrent writer), no desktop/GUI interaction.

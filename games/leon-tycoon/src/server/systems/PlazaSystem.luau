@@ -194,6 +194,23 @@ local BOARD_WELL_ALPHA = 0.08 -- empty wells read as panels, not as holes
 local PLAQUE_DEPTH = 0.3
 local PLAQUE_WELL_ALPHA = 0.02
 
+-- ── ROUND-14 (#1): board text is sized in CANVAS PIXELS, not by TextScaled ───────────────────────
+-- The round-13 critic measured every row label at TextSize = 8 on the live 4752 x 1683 canvas: 15
+-- real labels, real rows, and 0.04-stud glyphs on a 198 px/stud face. Cause: `TextScaled` fits ONCE,
+-- against the label's size at that moment, and a FixedSize SurfaceGui whose canvas later GROWS 1.5x ->
+-- 3x (the round-13 proximity canvas) never re-fits its TextScaled line — 8 px stayed 8 px while the
+-- face it sits on grew to 198 px/stud. So TextScaled is no longer the sizing authority on these
+-- boards. Every board label carries the BOX it lives in as an attribute (fractions of the canvas),
+-- and `layoutBoardText` turns that box into a real TextSize from the canvas the surface shows RIGHT
+-- NOW — at draw time and again on every proximity canvas step. Both bounds (row band height, column
+-- width) are linear in the canvas, so the row cap in STUDDS is invariant across every canvas scale
+-- (1.01 studs at 1.5x, at 2.75x and at 3x); tests/wall_text.spec.luau pins that invariance.
+local ROW_TEXT_FILL = 0.95 -- line height (TextSize) as a fraction of the label's box height
+local ROW_GUTTER_PIXELS = 2 -- the -2 px in a row frame, so two bands never touch
+local MIN_TEXT_PIXELS = 1
+local MAX_TEXT_PIXELS = 4096 -- our own ceiling; CityLogic already clamps the canvas to 8192 px
+local ROW_TEXT_FLOOR_SHARE = 0.5 -- a row glyph must be > half its row's pixel height (the assertion)
+
 local PlazaSystem = {}
 
 local inited = false
@@ -1222,6 +1239,151 @@ local function boardSurface(model: Model): SurfaceGui?
 	return surface
 end
 
+-- ---------------------------------------------------------------------------------------------
+-- ROUND-14 (#1): canvas-driven board text. Two engine-free helpers plus the one layout pass.
+-- ---------------------------------------------------------------------------------------------
+
+--- TextSize (canvas px) that fills a `boxW` x `boxH` box (canvas px) with `text`: the HEIGHT bound
+--- (a 0.95-line inside the box) and the WIDTH bound (the line's own em advance must fit) whichever is
+--- smaller. Engine-free and built on CityLogic's advance table, so a spec can re-derive the number.
+local function fittedTextPixels(
+	boxW: number,
+	boxH: number,
+	text: string,
+	advanceEm: number?
+): number
+	local height = if boxH == boxH and boxH > 0 then boxH * ROW_TEXT_FILL else 0
+	local advance = if advanceEm ~= nil and advanceEm > 0
+		then advanceEm
+		else CityLogic.PLAZA_WALL.letterEm
+	local em = CityLogic.lineEm(text, advance)
+	local width = if em > 0 and boxW == boxW and boxW > 0 then boxW / em else height
+	local size = math.min(height, width)
+	if size ~= size then
+		return MIN_TEXT_PIXELS
+	end
+	return math.clamp(math.floor(size + 0.5), MIN_TEXT_PIXELS, MAX_TEXT_PIXELS)
+end
+
+--- Declare the box a board label must fill, in fractions of the surface canvas, and the advance of
+--- its own face (letters 0.62 em, mono figures 0.60). `gutterPx` is subtracted from the box height
+--- (a row frame is 2 px shorter than its band, so neighbouring bands never touch).
+local function markText(
+	label: TextLabel,
+	boxW: number,
+	boxH: number,
+	advanceEm: number?,
+	gutterPx: number?
+): TextLabel
+	label:SetAttribute("boxW", boxW)
+	label:SetAttribute("boxH", boxH)
+	label:SetAttribute("advanceEm", advanceEm or CityLogic.PLAZA_WALL.letterEm)
+	label:SetAttribute("gutterPx", gutterPx or 0)
+	label:SetAttribute("textPx", 0)
+	return label
+end
+
+--- Size EVERY marked label on one board from the canvas the surface is showing right now, and return
+--- how many it sized. Runs at draw time and again on every proximity canvas step — which is the whole
+--- point: a row's glyph height is a fraction of the canvas, never a number frozen at creation.
+local function layoutBoardText(surface: SurfaceGui): number
+	local canvas = surface.CanvasSize
+	if canvas.X <= 0 or canvas.Y <= 0 then
+		return 0
+	end
+	local sized = 0
+	for _, child in surface:GetDescendants() do
+		if child:IsA("TextLabel") then
+			local boxW = child:GetAttribute("boxW")
+			local boxH = child:GetAttribute("boxH")
+			if typeof(boxW) == "number" and typeof(boxH) == "number" then
+				local advance = child:GetAttribute("advanceEm")
+				local gutter = child:GetAttribute("gutterPx")
+				local gutterPx = if typeof(gutter) == "number" then gutter else 0
+				local size = fittedTextPixels(
+					(boxW :: number) * canvas.X,
+					(boxH :: number) * canvas.Y - gutterPx,
+					child.Text,
+					if typeof(advance) == "number" then advance else nil
+				)
+				-- An explicit size is the authority: TextScaled would override it (and is the thing
+				-- that froze at 8 px when the round-13 canvas grew).
+				if child.TextScaled then
+					child.TextScaled = false
+				end
+				if child.TextSize ~= size then
+					child.TextSize = size
+				end
+				child:SetAttribute("textPx", size)
+				sized += 1
+			end
+		end
+	end
+	return sized
+end
+
+--- The draw-time assertion this regression gets to keep (round-14 #1). Every ROW label must fill more
+--- than HALF of its row's pixel height, where the row height is computed from the canvas the surface
+--- is showing. The measurement is `TextBounds.Y` where the engine has laid the text out, and the
+--- computed TextSize where it has not (a server SurfaceGui is never rasterised, so TextBounds may
+--- legitimately read 0 there — a false FAIL would be worse than no check, and a silent pass is why
+--- this took three rounds). Prints the pixel math either way, once per distinct canvas, and records
+--- the verdict on the wall so the next critic reads a number instead of measuring a capture.
+local function verifyWallRows(model: Model, surface: SurfaceGui, rows: number): ()
+	local canvas = surface.CanvasSize
+	if canvas.Y <= 0 or rows < 1 then
+		return
+	end
+	local rowPx = canvas.Y * CityLogic.PLAZA_WALL.rowWellFraction / rows - ROW_GUTTER_PIXELS
+	local need = rowPx * ROW_TEXT_FLOOR_SHARE
+	local measured = math.huge
+	local computed = 0
+	local labels = 0
+	for _, child in surface:GetDescendants() do
+		if child:IsA("TextLabel") and child:GetAttribute("rowLabel") == true then
+			labels += 1
+			local bounds = child.TextBounds.Y
+			if bounds > 0 and bounds < measured then
+				measured = bounds
+			end
+			computed = math.max(computed, child.TextSize)
+		end
+	end
+	if labels == 0 then
+		return
+	end
+	local source = if measured < math.huge then "measured" else "computed"
+	local labelPx = if measured < math.huge then measured else computed
+	local pxPerStud = canvas.Y / math.max(0.001, WALL_HEIGHT)
+	local capStuds = labelPx * CityLogic.PLAZA_WALL.capRatio / pxPerStud
+	local ok = labelPx > need
+	local verdict = if ok then "VERIFIED" else "FAIL"
+	local line = if ok
+		then `[plaza] wall rows {verdict} (label {labelPx}px / row {string.format("%.0f", rowPx)}px {source}, {labels} labels, {rows} rows, canvas {canvas.X}x{canvas.Y}, {string.format(
+			"%.2f",
+			capStuds
+		)} studs)`
+		else `[plaza] wall rows {verdict} (label {labelPx}px / row {string.format(
+			"%.0f",
+			rowPx
+		)}px {source}, needs > {string.format("%.0f", need)}px, {rows} rows, canvas {canvas.X}x{canvas.Y})`
+
+	model:SetAttribute("rowTextVerified", ok)
+	model:SetAttribute("rowTextPx", labelPx)
+	model:SetAttribute("rowBandPx", rowPx)
+	model:SetAttribute("rowTextSource", source)
+	model:SetAttribute("rowTextCapStuds", capStuds)
+	if surface:GetAttribute("rowTextReport") == line then
+		return
+	end
+	surface:SetAttribute("rowTextReport", line)
+	if ok then
+		print(line)
+	else
+		warn(line)
+	end
+end
+
 --- ROUND-13 / A7: the proximity canvas. `CityLogic.wallCanvasScale` is the contract (1.5x base at
 --- 120 studs and beyond, doubling to 3x inside 30) and this is only the engine half: read the
 --- nearest player's distance to the wall, snap the scale to a step so a walking player does not
@@ -1267,6 +1429,16 @@ local function applyWallCanvas(target: WallTarget, scale: number): string?
 	local canvas = Vector2.new(width, height)
 	if surface.CanvasSize ~= canvas then
 		surface.CanvasSize = canvas
+	end
+	-- ROUND-14 (#1): a canvas step is exactly the moment the round-13 regression happened — the face
+	-- gets bigger and every TextScaled line stays the size it was fitted at. Re-size the board's text
+	-- from the NEW canvas, then re-assert that the rows fill their bands.
+	layoutBoardText(surface)
+	local rows = surface:GetAttribute("rowCount")
+	if typeof(rows) == "number" then
+		task.defer(function(): ()
+			verifyWallRows(target.model, surface, rows :: number)
+		end)
 	end
 	target.model:SetAttribute("canvasScale", scale)
 	target.model:SetAttribute("canvasPixels", `{width}x{height}`)
@@ -1362,6 +1534,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		-- plaza pad, and tracking is what makes a header legible at that distance.
 		title.Text = WorldGenPlan.signageText(view.header)
 		title.FontFace = BOARD_HEADER_FONT
+		-- ROUND-14 (#1): the header is board text as well — its box is the header band, 0.88 wide.
+		markText(title, 0.88, WallText.PANELS.header.h - 0.02, CityLogic.PLAZA_WALL.letterEm)
 	end
 
 	local list = surface:FindFirstChild("Panel2")
@@ -1379,6 +1553,11 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 	-- contract (a 13-char name in a 0.53-wide column is what caps the glyphs at ~1.03 studs), so the
 	-- painter must not invent its own widths or the logged cap would be a fiction.
 	local columns = CityLogic.PLAZA_WALL
+	-- ROUND-14 (#1): the box each row label fills, as fractions of the CANVAS — the panel's share of
+	-- the face width times the column's share of the panel, and the row well's share of the face
+	-- height split by the row count. `layoutBoardText` multiplies these by the live canvas.
+	local panelW = columns.panelWidthFraction
+	local rowBoxH = columns.rowWellFraction / rowCount
 	for index, row in view.rows do
 		if index > rowCount then
 			break
@@ -1389,12 +1568,15 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		band.BackgroundColor3 = BRASS
 		band.BackgroundTransparency = if row.isLocal then BOARD_ROW_ALPHA else 1
 		band.Position = UDim2.fromScale(0, (index - 1) / rowCount)
-		band.Size = UDim2.fromScale(1, 1 / rowCount)
+		-- ROUND-14 (#1): a FIXED-HEIGHT row frame (band height - 2 px gutter) carrying one line of
+		-- text sized from the canvas, so the row's glyphs are a fraction of the board and not a
+		-- number that froze when the surface was 1.5x smaller.
+		band.Size = UDim2.new(1, 0, 1 / rowCount, -ROW_GUTTER_PIXELS)
 		band.ZIndex = 2
 		band.Parent = content
 
 		local ink = if row.isLocal then SLATE else CREAM
-		boardText(
+		local rank = boardText(
 			band,
 			"Rank",
 			row.rankText,
@@ -1403,7 +1585,9 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			if row.isLocal then SLATE else BRASS,
 			BOARD_NUMBER_FONT_MEDIUM
 		)
-		boardText(
+		markText(rank, panelW * columns.rankFraction, rowBoxH, columns.monoEm, ROW_GUTTER_PIXELS)
+		rank:SetAttribute("rowLabel", true)
+		local name = boardText(
 			band,
 			"Name",
 			row.name,
@@ -1412,6 +1596,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			ink,
 			BOARD_ROW_FONT
 		)
+		markText(name, panelW * columns.nameFraction, rowBoxH, columns.letterEm, ROW_GUTTER_PIXELS)
+		name:SetAttribute("rowLabel", true)
 		local value = boardText(
 			band,
 			"Value",
@@ -1422,6 +1608,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			BOARD_NUMBER_FONT
 		)
 		value.TextXAlignment = Enum.TextXAlignment.Right
+		markText(value, panelW * columns.valueFraction, rowBoxH, columns.monoEm, ROW_GUTTER_PIXELS)
+		value:SetAttribute("rowLabel", true)
 	end
 
 	-- A board with no qualified player keeps its header and says why, instead of a blank well.
@@ -1436,6 +1624,8 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			BOARD_ROW_FONT
 		)
 		empty.TextXAlignment = Enum.TextXAlignment.Center
+		-- ROUND-14 (#1): the empty notice is board text too — its box is the rows panel's, scaled.
+		markText(empty, panelW * 0.9, columns.rowWellFraction * 0.3, columns.letterEm)
 	end
 
 	local footer = surface:FindFirstChild("Panel3")
@@ -1452,6 +1642,9 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 			BOARD_ROW_FONT
 		)
 		captionLabel.TextXAlignment = Enum.TextXAlignment.Center
+		-- ROUND-14 (#1): the footer band is 0.09 of the face, inside the 0.92-wide panel.
+		local footerH = WallText.PANELS.footer.h
+		markText(captionLabel, panelW * 0.92, footerH, columns.letterEm)
 	end
 
 	-- STUDIO PREVIEW corner tag (LTY-20): sample/in-memory boards are never passed off as live.
@@ -1474,11 +1667,23 @@ local function paintWall(target: WallTarget, view: LeaderboardLogic.WallView): (
 		label.ZIndex = 4
 	end
 	(tag :: TextLabel).Visible = view.studioPreview
+	markText(tag :: TextLabel, 0.3, 0.06, columns.letterEm)
+
+	-- ROUND-14 (#1): every board label now knows its box, so one layout pass sizes the whole surface
+	-- from the canvas it is showing. `rowCount` rides on the surface for the draw-time assertion.
+	surface:SetAttribute("rowCount", rowCount)
+	local sized = layoutBoardText(surface)
+	target.model:SetAttribute("boardTextLabels", sized)
 
 	target.model:SetAttribute("board", target.kind)
 	target.model:SetAttribute("boardRows", #view.rows)
 	target.model:SetAttribute("boardStudioPreview", view.studioPreview)
 	target.model:SetAttribute("boardFooter", view.footer)
+
+	-- TextBounds lands a frame after the text does, so the assertion is DEFERRED, never dropped.
+	task.defer(function(): ()
+		verifyWallRows(target.model, surface, rowCount)
+	end)
 end
 
 --- Repaint both walls from one snapshot. `localUserId` is the player whose row gets the brass band.
@@ -1800,6 +2005,12 @@ function PlazaSystem.init(): ()
 	-- critic to trust a screenshot. Round-12 raises the floor 0.80 -> 1.0 studs (4 rows of 1.071-cap)
 	-- and adds the base plaque that names the map boards, whose cap is logged on the same line.
 	print(`[plaza] {CityLogic.describePlazaWall(WALL_HEIGHT, WALL_WIDTH)}`)
+	-- ROUND-14 (#1): and HOW those studs reach the screen. The round-13 canvas growth silently left
+	-- every row TextScaled at TextSize = 8; board text is now a box fraction of the live canvas, so
+	-- a canvas step re-sizes it and `verifyWallRows` asserts the result.
+	print(
+		`[plaza] wall board text: explicit TextSize = box(x,y) x canvas, {ROW_TEXT_FILL} line in a fixed-height row frame; rows must exceed {ROW_TEXT_FLOOR_SHARE} of their band (asserted at draw + every canvas step)`
+	)
 end
 
 return PlazaSystem

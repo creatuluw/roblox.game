@@ -35,6 +35,19 @@
 -- RE-AFFIRMED, not retuned: setupRig() checks it and warns if it ever drifts, because the de-band
 -- must never buy its sky with the city's darkness.
 --
+-- ROUND-14 #2 NIGHT DOME (A3, 3rd round of the contour rings). Round-13 pushed the atmosphere three
+-- to their floor and a critic STILL walked out with concentric rings - and now with a brown-amber
+-- cast at 22:00. The knobs were never the cause: the atmosphere reads its colour from the SKYBOX,
+-- and the stock day faces (`sky512_*`) are a painted sky - clouds, a cream horizon fringe and a
+-- zenith gradient. At night that paint occupies 40-60 of the 256 luminance levels, so its
+-- iso-luminance lines quantise into rings, and its cream band is what the atmosphere reports as
+-- amber air. So the rig now swaps the DOME, not the air: once `darkness >= NightSkyGrade.NIGHT_FACE_SWAP`
+-- (0.90, the last few minutes of dusk, where a face change is least visible) all six faces move to
+-- the flat indoor cube (`indoor512_*`: no horizon, no clouds, nothing that can quantise) and
+-- `Atmosphere.Color` walks the grade's per-channel ramp to the flat deep navy RGB(12,18,34) - never
+-- through the golden tint. The day faces, the day palette and the atmosphere three are byte-identical
+-- to the verified frames, and the swap is one content write per dusk / per dawn, never per tick.
+--
 -- ROUND-08 NIGHT PASS: the streets were dark. The plaza has always flipped its own 10 lamps, but the
 -- city's roads had none, so the canonical night `street` pose (eye 36,13,36 -> look 0,7,0) counted 0
 -- lamps and 0 lit windows. WorldGenPlan now places 44 brass street lamps (tag `StreetLamp`) and THIS
@@ -180,24 +193,28 @@ local UPDATE_INTERVAL = 0.25
 local GOLDEN_TINT_STRENGTH = 0 -- user decision 2026-12-02: NO custom golden-hour grade; normal MT-style daylight + standard Roblox patterns (refs are neutral bright daylight). Keep the warmthAt plumbing for HUD only.
 -- Brass accent #D9A441 warmed towards the brick-red end of the palette for sunset light.
 local GOLDEN_TINT = Color3.fromRGB(226, 138, 64)
--- The six stock engine skybox faces: the neutral bright day sky, no external asset to fail on.
-type SkyFaces = {
-	SkyboxBk: string,
-	SkyboxDn: string,
-	SkyboxFt: string,
-	SkyboxLf: string,
-	SkyboxRt: string,
-	SkyboxUp: string,
-}
+-- ROUND-14 #2 NIGHT DOME: the six faces live in `NightSkyGrade` (engine-free, headless-tested), not
+-- here. `DAY_FACES` is the painted stock sky every verified daylight frame was judged on;
+-- `NIGHT_FACES` is the FLAT indoor cube that replaces it once the dome is dark. The swap exists
+-- because a Sky's paint is what the atmosphere reads its colour from AND what quantises into the
+-- concentric contour rings a critic photographed three rounds running - no atmosphere number can fix
+-- a banded texture. See NightSkyGrade's header for the face-family verification.
+local function applySkyFaces(skybox: Sky, faces: NightSkyGrade.SkyFaceSet): ()
+	skybox.SkyboxBk = faces.bk
+	skybox.SkyboxDn = faces.dn
+	skybox.SkyboxFt = faces.ft
+	skybox.SkyboxLf = faces.lf
+	skybox.SkyboxRt = faces.rt
+	skybox.SkyboxUp = faces.up
+end
 
-local SKY_FACES: SkyFaces = {
-	SkyboxBk = "rbxasset://textures/sky/sky512_bk.tex",
-	SkyboxDn = "rbxasset://textures/sky/sky512_dn.tex",
-	SkyboxFt = "rbxasset://textures/sky/sky512_ft.tex",
-	SkyboxLf = "rbxasset://textures/sky/sky512_lf.tex",
-	SkyboxRt = "rbxasset://textures/sky/sky512_rt.tex",
-	SkyboxUp = "rbxasset://textures/sky/sky512_up.tex",
-}
+--- Which face family the rig is carrying right now (`false` = day). A `Sky` write is a content
+--- reload, so it happens ONCE per dusk and once per dawn - never four times a second.
+local skyFaceNight = false
+
+local function rgbColor(rgb: NightSkyGrade.SkyRgb): Color3
+	return Color3.fromRGB(rgb.r, rgb.g, rgb.b)
+end
 
 export type Palette = {
 	ambient: Color3,
@@ -210,12 +227,15 @@ export type Palette = {
 }
 
 --- Golden-hour streets: cream/warm grey ambient over the §7 slate-and-brick palette.
+-- ROUND-14 #2: `atmosphereColor` is now the day ENDPOINT of `NightSkyGrade.skyAt` (read from the
+-- module, never retyped here) - the value is unchanged at 214,204,190, so the CORE-07 daylight probe
+-- still reads the §7 sky.
 local DAY_PALETTE: Palette = {
 	ambient = Color3.fromRGB(56, 48, 42),
 	outdoorAmbient = Color3.fromRGB(168, 156, 140),
 	brightness = 3,
 	fogColor = Color3.fromRGB(198, 190, 178),
-	atmosphereColor = Color3.fromRGB(214, 204, 190),
+	atmosphereColor = rgbColor(NightSkyGrade.DAY_SKY),
 	atmosphereDecay = Color3.fromRGB(106, 112, 125),
 	exposure = 0.15,
 }
@@ -239,7 +259,9 @@ local NIGHT_PALETTE: Palette = {
 	outdoorAmbient = glowColor(NIGHT_GLOW.outdoorAmbient),
 	brightness = 0.9,
 	fogColor = Color3.fromRGB(20, 27, 40),
-	atmosphereColor = Color3.fromRGB(28, 36, 51),
+	-- ROUND-14 #2: the night sky target, straight from the grade (12,18,34) - not the retired
+	-- 28,36,51, which sat close enough to grey that a warm skybox band read as brown-amber air.
+	atmosphereColor = rgbColor(NightSkyGrade.NIGHT_NAVY),
 	atmosphereDecay = Color3.fromRGB(18, 24, 33),
 	exposure = 0.55,
 }
@@ -275,6 +297,8 @@ export type RigSummary = {
 	-- ROUND-10 night aerial glow: the CityGlow sheets driven and whether they are raised.
 	cityGlowCount: number,
 	cityGlowLit: boolean,
+	-- ROUND-14 #2: which of the two face families the dome is carrying right now ("day"/"night").
+	skyFaceSet: string,
 }
 
 local LightingSystem = {}
@@ -431,13 +455,10 @@ local function setupRig()
 	bloom = glow
 
 	local skybox = ensureInstance("Sky", SKY_NAME) :: Sky
-	-- Stock engine faces keep the day sky neutral-bright and asset-id-free.
-	skybox.SkyboxBk = SKY_FACES.SkyboxBk
-	skybox.SkyboxDn = SKY_FACES.SkyboxDn
-	skybox.SkyboxFt = SKY_FACES.SkyboxFt
-	skybox.SkyboxLf = SKY_FACES.SkyboxLf
-	skybox.SkyboxRt = SKY_FACES.SkyboxRt
-	skybox.SkyboxUp = SKY_FACES.SkyboxUp
+	-- Stock engine faces keep the day sky neutral-bright and asset-id-free. The night set is applied
+	-- by the cycle (see `apply`), never here: a boot is always a day boot until the clock says night.
+	applySkyFaces(skybox, NightSkyGrade.DAY_FACES)
+	skyFaceNight = false
 	skybox.CelestialBodiesShown = true
 	skybox.StarCount = STAR_COUNT
 	skybox.SkyboxOrientation = Vector3.new(0, 0, 0)
@@ -688,12 +709,17 @@ local function reportGrade(grade: NightSkyGrade.SkyGrade): ()
 	end
 	reportedGrade = grade
 	local dither = string.format("%.2f", NightSkyGrade.ditherRatio(grade))
+	local dome = grade.sky
 	print(
 		`[LightingSystem] sky grade ({if nightNow then "night" else "day"}): `
 			.. `Atmosphere.Density {string.format("%.2f", grade.density)} `
 			.. `(day {string.format("%.2f", NightSkyGrade.DAY.density)}), `
 			.. `Glare {string.format("%.2f", grade.glare)}, Haze {string.format("%.2f", grade.haze)}, `
-			.. `stars {grade.starCount} (dither x{dither} vs day) - gradient de-banded`
+			.. `stars {grade.starCount} (dither x{dither} vs day), `
+			.. `sky {dome.r},{dome.g},{dome.b} `
+			.. `({if NightSkyGrade.isDeepNavy(dome) then "flat deep navy" else "graded"}), `
+			.. `faces {if skyFaceNight then "night (flat)" else "day (stock)"} `
+			.. `- gradient de-banded`
 	)
 end
 
@@ -715,10 +741,6 @@ local function apply(stamp: number)
 	)
 	local fog =
 		blend(DAY_PALETTE.fogColor, NIGHT_PALETTE.fogColor, darkness):Lerp(GOLDEN_TINT, tint)
-	local haze = blend(DAY_PALETTE.atmosphereColor, NIGHT_PALETTE.atmosphereColor, darkness):Lerp(
-		GOLDEN_TINT,
-		tint * 0.8
-	)
 	local decay = blend(DAY_PALETTE.atmosphereDecay, NIGHT_PALETTE.atmosphereDecay, darkness)
 
 	Lighting.ClockTime = clockTime
@@ -730,13 +752,40 @@ local function apply(stamp: number)
 
 	-- ROUND-12 sky de-band: density/glare/haze and the star dither all walk the SAME darkness the
 	-- palette does, so the atmosphere cannot de-band before the city has gone dark.
+	-- ROUND-14 #2: the atmosphere COLOUR now comes from the grade too (a straight per-channel ramp to
+	-- the flat deep navy, 12,18,34 at full night) and it is deliberately NOT run through the golden
+	-- tint: a hue shift on the night sky is exactly how a flat cube turns brown-amber on camera.
 	local grade = NightSkyGrade.at(darkness)
 	if atmosphere ~= nil then
-		atmosphere.Color = haze
+		atmosphere.Color = rgbColor(grade.sky)
 		atmosphere.Decay = decay
 		atmosphere.Density = grade.density
 		atmosphere.Glare = grade.glare
 		atmosphere.Haze = grade.haze
+	end
+	-- ROUND-14 #2: the DOME itself. The painted stock faces carry the horizon gradient and clouds
+	-- that quantise into contour rings and read warm through the atmosphere, so once the dome is
+	-- dark it wears the flat indoor cube instead. Contained: a failed content write must never cost
+	-- the city its night.
+	local nightFaces = NightSkyGrade.usesNightFaces(darkness)
+	if sky ~= nil and skyFaceNight ~= nightFaces then
+		skyFaceNight = nightFaces
+		local faces = if nightFaces then NightSkyGrade.NIGHT_FACES else NightSkyGrade.DAY_FACES
+		local wrote = pcall(applySkyFaces, sky, faces)
+		if not wrote then
+			-- The rig keeps the family it had; the colour grade below still flattens the sky.
+			skyFaceNight = not nightFaces
+			warn(`[LightingSystem] sky face swap to {if nightFaces then "night" else "day"} failed`)
+		else
+			print(
+				`[LightingSystem] sky faces {if nightFaces
+					then "NIGHT (flat indoor cube)"
+					else "DAY (stock sky)"} `
+					.. `- {if nightFaces
+						then NightSkyGrade.NIGHT_FACES.bk
+						else NightSkyGrade.DAY_FACES.bk}`
+			)
+		end
 	end
 	-- StarCount is an integer the engine replicates on every write: only touch it when it moves.
 	if sky ~= nil and sky.StarCount ~= grade.starCount then
@@ -914,6 +963,7 @@ function LightingSystem.rig(): RigSummary
 		atmosphereHaze = hazeHaze,
 		skyGrade = grade,
 		starDitherRatio = NightSkyGrade.ditherRatio(grade),
+		skyFaceSet = if skyFaceNight then "night" else "day",
 		nightFloorAmbient = glowColor(NIGHT_GLOW.ambient),
 		nightFloorOutdoorAmbient = glowColor(NIGHT_GLOW.outdoorAmbient),
 		bloomIntensity = glowIntensity,
