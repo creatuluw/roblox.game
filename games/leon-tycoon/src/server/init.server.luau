@@ -162,7 +162,7 @@ end
 -- a critic could not tell which code state a session's log came from - self-identification is the
 -- freshness proof). ORCHESTRATOR PROTOCOL from this round on: the label bumps EVERY round, even when
 -- nothing else in this file changes.
-print("[sync] code state round-14-2026-12-04")
+print("[sync] code state round-19-2026-12-04")
 -- The round's own manifest: a canary is only useful if it says what changed next to the stamp.
 print(
 	"[sync] round-14 #4: aerial pose (568,180,380) -> (420,0,208) with a 132-stud track run so the "
