@@ -180,7 +180,7 @@ local BLOCK_ATTRIBUTE = "blockId"
 -- District tint plate transparency before ownership, captured once per plate.
 local BASE_TRANSPARENCY_ATTRIBUTE = "baseTransparency"
 -- An owned block outline is a little less see-through, so the owner colour reads at zoom.
-local OWNED_TRANSPARENCY = 0.55
+local OWNED_TRANSPARENCY = 0.72 -- round-14: 0.55 rendered the owned plate as a hot neon slab field on the player's own block (r14 critic, 56x56 neon at night)
 -- Safety reconcile: a sale path (CityStore.clearPlayer) lives outside this system, so a slow
 -- sweep guarantees a released block returns to its district tint even if nobody tells us.
 local RECONCILE_SECONDS = 15

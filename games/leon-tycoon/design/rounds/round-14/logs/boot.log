@@ -1,0 +1,44 @@
+# round-14 boot log (verbatim key lines, fresh playtest THIS session, studio c863953b, placeId 130801253090344)
+
+[QA] handler coverage 39/39 commands (0 missing, 0 orphaned)
+[sync] code state round-14-2026-12-04
+[sync] round-14 #4: aerial pose (568,180,380) -> (420,0,208) with a 132-stud track run so the moving consist is IN the aerial frame + the night-sky pass + kerb-band field dressing (12 street trees / 4 kiosks / 8 parked cars, tags StreetTree/Kiosk/ParkedProp) + a capture-contract viewport check at client boot; the round-13 build printed round-12-2026-12-04, the round-12 build round-12-2026-12-04
+
+[capture-contract] DEGRADED: viewport 1x1 < 1690x1080 — resize the Studio window to 1690x1080 before capture batches
+  (NOTE critic: sampled at client boot before the viewport settles; the live viewport was 1383x824.8 for the whole session)
+
+[WorldGen] street lamps: 44 brass posts / 88 parts (tag StreetLamp), 16 inside the canonical street pose; night pass = Neon globe + PointLight(range 20, brightness 1.5)
+[WorldGen] street dressing: 12 trees / 4 kiosks / 8 parked cars (tags StreetTree/Kiosk/ParkedProp, kerb band 1.7..1.9 studs inside the kerb); frames in the canonical poses: avenue 8L/3R, business-row 4L/2R, old-town-lane 5L/7R, golden 7L/3R
+[WorldGen] aerial pose (568, 180, 380) -> (420, 0, 208): plate 71.0% / city 48.7% / bay 78.6% of the 1690x1080 capture (round-10 pose: 54.4% plate), no sky in frame; 5 coast landmarks 120..150 studs, bay ring 160 studs (field luma 91 / plate 233)
+[rail] consist 2 car(s) / 10 part(s) on a 132-stud track (consist 38 studs): travel +-52.8 studs, leg 12s, dwell 5s, 30 Hz
+
+[CityLife] pose beats avenue-a 15.5p/5.4c lit 15.5 (beat 8/5) PASS, business-row 10.8p/5.4c lit 10.8 (beat 8/5) PASS, bakery-corner 8.7p/4.4c lit 8.7 (beat 7/4) PASS, old-town 17.7p/12.0c lit 17.2 (beat 6/3) PASS, night-street 15.5p/5.4c lit 15.5 (beat 6/2) PASS   (printed twice, both PASS)
+
+[LightingSystem] night floor re-affirmed: ambient 48,60,82, outdoor 54,68,92 (round-10 values, unchanged)
+[LightingSystem] dusk curve (0 through 17:00, <=0.5 until 17:30, full dark by 18:00): 16:45=0.00 17:00=0.00 17:30=0.50 17:40=0.63 18:00=1.00 22:00=1.00
+[LightingSystem] street lamps OFF (44)   [boot, day]
+-- after Clock.set 22:00:
+[LightingSystem] QA clock offset +307654s -> sun 22:00 (night), darkness=1.00
+[LightingSystem] sky faces NIGHT (flat indoor cube) - rbxasset://textures/sky/indoor512_bk.tex
+[LightingSystem] sky grade (night): Atmosphere.Density 0.22 (day 0.35), Glare 0.03, Haze 1.20, stars 2400 (dither x0.80 vs day), sky 12,18,34 (flat deep navy), faces night (flat) - gradient de-banded
+[LightingSystem] street lamps ON (44)
+[LightingSystem] city glow ON (10 plates)
+
+[plaza] wall rows VERIFIED (label 100px / row 159px measured, 12 labels, 4 rows, canvas 2592x918, 0.67 studs)   [draw-time, base canvas]
+[plaza] wall canvas LeaderboardWall1 -> x2.75 4752x1683 px (nearest player 39 studs)
+[plaza] wall canvas LeaderboardWall2 -> x3.00 5184x1836 px (nearest player 37 studs)
+[plaza] wall rows FAIL (label 100px / row 293px measured, needs > 146px, 4 rows, canvas 4752x1683)
+[plaza] wall rows FAIL (label 100px / row 319px measured, needs > 160px, 4 rows, canvas 5184x1836)
+
+[panels] LIFO self-test open stack=[map > cosmetics] depth=2 top=cosmetics -> back1 ... -> back2 handled=true mapClosed=true empty=true -> PASS
+[cosmetics] single instance (registry == settingsPanel.cosmetics: true)
+[cosmetics] self-test open=true stack="cosmetics" back=true closed=true single=true -> PASS
+[perf] streaming=on (declared) radius=1000 min=64 target=1000 verdict=ok (declared)
+[perf] server parts=20642 (City=20550 Horizon=92) -> workspace:ServerPartCount=20642 $parts=ok budget=61152 multiplier=4.24 bound=90000
+[perf] reduce pass 1 delta: Stats.InstanceCount 84961 -> 84305 (-656 instances)
+[perf] instances top8: Part=19435 TextLabel=1667 SurfaceGui=1178 BillboardGui=461 UITextSizeConstraint=185 Model=119 Vector3Value=71 Attachment=54
+[perf] fps=60 mem=2790 level=0
+[LeaderboardSystem] OrderedDataStore unavailable (502 ...) - boards stay IN MEMORY this session and the walls/panel show STUDIO PREVIEW
+[input] hud touch targets: 3/3 at least 56 px
+[hud] layout 1383x824 phone=false short=false manage=200x64 clock=196x100
+[asset-scan] id 203785492 absent from place + build ... error originates outside the game (engine/plugin); closing as environmental

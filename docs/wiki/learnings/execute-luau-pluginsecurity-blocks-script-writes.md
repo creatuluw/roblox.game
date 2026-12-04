@@ -3,6 +3,7 @@ type: Learning
 title: "execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget"
 description: The Assistant's execute_luau can write `Script.Source` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
 tags: [rojo, plugin-security, screenshots]
+resource: tools/studio-mcp.cmd
 timestamp: "2026-12-02T15:07:15.972Z"
 ---
 

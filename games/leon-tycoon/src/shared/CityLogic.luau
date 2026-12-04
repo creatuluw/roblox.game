@@ -801,7 +801,7 @@ CityLogic.UNOWNED_MAX_SATURATION = UNOWNED_MAX_SATURATION
 -- distinct from each other AND from the muted un-owned tint (which never exceeds 0.35 saturation),
 -- map colours stay >= 0.68. Round-12 adds the third surface that reads the world tint: the floating
 -- block outlines (CitySystem.paintOutline), which are the plates the critic measured.
-local OWNER_WORLD_MAX_SATURATION = 0.5
+local OWNER_WORLD_MAX_SATURATION = 0.42 -- round-14 pastel wash: 0.50 read as hot candy-pink planes; 0.42 keeps the carpet composite above the 0.30 ownership-readability floor while calming the street
 -- 1% steps: 100 candidates is exact enough and the loop is deterministic (no RNG), so every server
 -- and every Lune run land on the same colour.
 local OWNER_TINT_STEPS = 100

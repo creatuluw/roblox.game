@@ -1,0 +1,39 @@
+{
+  "round": 14,
+  "state": {
+    "canary": "round-14-2026-12-04 VERIFIED in boot",
+    "coverage": "39/39",
+    "baseline": { "permits": 1, "cash": 500, "businesses": 0, "day": 2 },
+    "lossDayChain": {
+      "lever": "BusinessConfigRequest priceMult 1.5 x4 on B11:S14 Grocer (real remote, acks true x4)",
+      "day3": { "slabId": "B11:S14", "net": -45.396, "revenue": 130.005, "costs": 175.401, "streak": 0, "streakOk": false },
+      "afterSecondSim": { "declining": true },
+      "others": "4 businesses profitable streak=4",
+      "hudChips": "Grocer streak 0 red X -$45.40; profitable chips match digest to the cent"
+    },
+    "bakeryFixture": "+$100 at full stock (60 units); revenue $300 - stock $120 - wages $40 - rent $30 - utilities $10 (ceiling: assumes everything sells)",
+    "ftue": { "first": { "dispatched": true, "tutorialDoneBefore": false, "done": true }, "afterDataReset": { "clearedBusinesses": 5, "releasedSlabs": 5, "cash": 500, "tutorialDoneBefore": false } },
+    "auction": { "start": "A1 B12 force list 3000", "hostile": "refused with example", "bid": { "held": 3100, "cashBefore": 31776.255, "cashAfter": 28676.255 }, "settle": { "highBid": 3100, "landlord": 12098332566 } },
+    "offline": { "rejoin3h": "4 day lines, identical replay per day", "charms": [0.958, 0.963, 0.969, 1.022, 1.028], "distinct": true },
+    "campaign": { "cost": 200, "multiplier": 1.25, "duration": 86400 },
+    "upgrades": { "bought": 3, "capRefused": true, "capReason": "cap", "discount": 0.7 },
+    "mapTruth": { "drift": [], "match": true, "header": "48 blocks · 42 for sale · 2 yours · 5 businesses" },
+    "hardening": { "validators": "11/11", "burst": "60->6/60s", "guards": "6x 0/0", "limiter": "3/120" },
+    "threeBakeries": { "floors": [2, 1, 2], "bladeSign": [true, true, false], "windowPattern": ["band", "band", "pair"], "distinct": true },
+    "railConsist": { "t0": "Car1 z-15.5 Car2 z+4.5", "t1plus13s": "Car1 z+69.7 Car2 z+89.7", "delta": 85.2, "track": "132 studs, x=616", "inAerialFrame": "geometrically yes (screen 0.77-0.78), visually HUD-occluded sliver" },
+    "npcMotion": { "tracked": 12, "deltas": [39.6, 49.0, 51.7, 51.8, 54.0, 54.0, 54.5], "window": "~6s" },
+    "panels": { "lifoBootTest": "PASS x2", "liveBack": "dispatched, all scrims false" },
+    "night": { "clock": "22:00 darkness 1.00", "lamps": "ON (44)", "glow": "ON (10)", "floors": "ambient 48,60,82 outdoor 54,68,92", "skyLog": "flat indoor512 faces + Atmosphere.Color 12,18,34", "skyPixels": "brown-amber dome 83,46,4 / 93,53,2 / 60,30,2 — navy grade never reaches the faces" },
+    "plazaWalls": { "baseCanvas": "VERIFIED label 100px/row 159px", "proximityCanvas": "FAIL label 100px vs row 293/319px (game's own assert)", "mechanism": "TextSize computed from base canvas only; proximity rescale never re-derives it", "readAt25studs": "title + footer + rank-1 gold band partial; rows not transcribable; 1 player = 1 data row" },
+    "a4Defect": { "found": "owned-block outline plates", "values": "Neon 56x0.2x56 col(0.67,0.33,0.51) sat 0.51 trans 0.55 (owned) vs 0.88-0.90 (un-owned)", "pixels": [234, 111, 176], "mutingInverted": "my slabs muted 0.41 Concrete, un-owned slabs vivid 0.71 Brick on the SAME owned block", "serverEqualsClient": true },
+    "captureContract": { "bootLine": "DEGRADED viewport 1x1 < 1690x1080 + resize instruction", "artifact": "sampled before viewport settles; live session viewport 1383x824.8", "deviation": "live-as-canonical documented since r10" },
+    "onClientEvent": 0,
+    "errors": "0 non-environmental (DataStore StudioAccess + plugin asset-id noise closed as environmental at boot)"
+  },
+  "captures": {
+    "aerialPose": "568,180,380 -> (420,0,208) — NEW tightened pose live",
+    "plateFill": { "rowExtentPct": 84.0, "colExtentPct": 75.3, "combinedPct": 79.6, "bar": ">=60", "verdict": "MET", "method": "critic row/column-extent math, HUD margins excluded; plate = non-water non-HUD pixels" },
+    "cornerOverflow": "SE corner clips off-frame (screen +0.67,-1.43); NW/NE/SW in-frame at the edges",
+    "blindAB": "4 pairs, seed 1414, rubric 5x12 — see ROUND.md"
+  }
+}

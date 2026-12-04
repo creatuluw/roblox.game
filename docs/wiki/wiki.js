@@ -323,6 +323,7 @@ type: Decision
 title: Per-player persistent city for v1 (pending lock)
 description: "Superseded: the per-player private city was the interim recommendation before the user locked the persistent shared city (ADR-003). Shared-city rivalry is v1, not post-v1"
 tags: [architecture, persistence]
+resource: docs/adr/003-persistent-shared-city.md
 timestamp: "2026-12-01T18:00:27.253Z"
 ---
 
@@ -396,7 +397,7 @@ okf_version: "0.2"
 <!-- wiki-nav:start -->
 ## Navigation map
 
-Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 122 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T04:06:22.656Z.
+Auto-generated detailed index of every docs/wiki/ concept — the map the LLM uses to locate information. 122 concept(s). Regenerated on init and on wiki_mark_synced. Generated 2026-12-04T05:23:12.807Z.
 
 Each entry: [title](concept-id.md) — description. Links are clickable in /wiki; pass the concept-id (link target minus .md) to wiki_get.
 
@@ -481,7 +482,7 @@ Each entry: [title](concept-id.md) — description. Links are clickable in /wiki
 - [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,
 - [LeonTycoon architecture transfers to Luau/Lune](learnings/leontycoon-architecture-transfers-to-luau-lune.md) — The LeonTycoon inspiration project's architecture — pure-logic sim, seeded determinism, command-log replay — plus its damped pooled-market + RCI demand economy
 - [LeonTycoon campaign baseline](learnings/leontycoon-campaign-baseline.md) — Baseline at campaign start: 11/49 features done, gate green with 145 specs / 0 failed, Rojo↔Studio sync connected. Visual baseline (round-00 evidence) is primit
-- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped at \`ANIMATION.maxNp
+- [LeonTycoon citizen gait is camera-radius-gated — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round-12 finding, round-13 update: citizen limb swing is gated by ANIMATION.radiusStuds=80 around the CAMERA and capped at ANIMATION.maxNpcs=48 (raised from 24), recruited by screen coverage
 - [LeonTycoon scaffold maps to tycoon recipe with heavy ADR overrides](learnings/leontycoon-scaffold-maps-to-tycoon.md) — \`games/leon-tycoon\` uses the management-station tycoon recipe (Retail/Restaurant Tycoon 2 style with NPC customers), but 16 pre-existing ADRs override it: share
 - [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas
 - [luau-lsp joins Rojo sourcemap paths onto the CWD: per-game gates need rojo sourcemap --absolute](learnings/luau-lsp-joins-rojo-sourcemap-paths.md) — Symptom
@@ -684,6 +685,18 @@ timestamp: "2026-12-04T05:15:10.651Z"
 - Run order unchanged: \`rojo sourcemap games/leon-tycoon/default.project.json -o build/leon-tycoon/sourcemap.json --include-non-scripts --absolute\` → \`_build_manifest.py\` → \`_build_probe.py\` → \`lune run _probe_lune.luau\` (parse check, expect all \`MISSING|nil\` under the stub) → probe → \`_plan.json\` → \`_build_push.py <idx>\` per entry → re-probe. Adaptive long bracket: \`[\` + \`=\`*(longest \`]\`+\`=\` run + 1) + \`[\`, a newline after the opener (Luau skips it), and the closer IMMEDIATELY after the content with NO trailing newline — byte-exact.
 - Marker verification (occurrence-count loop \`while true … string.find(s,m,from,true)\` vs Python \`.count()\` on disk — all equal): ClockLogic \`DUSK_HALF_DARKNESS = 0.5\`=1, \`<=0.5 until 17:30\`=1, \`darknessAt\`=4; init.client \`(573, 190, 393)\`=1; LifeView \`maxNpcs = 48\`=1, \`48\`=6; PerfGuard \`declared\`=9, \`(declared)\`=9, \`streamingDeclaredLine\`=2.
 - Studio left in Edit mode (get_studio_state), git working tree clean, \`.luau\` mtimes quiet >230 s before the push (no concurrent writer), no desktop/GUI interaction.
+
+## 2026-12-04 sixth run (round-14 diff, 8 files)
+
+- Studio located via \`list_roblox_studios\` matched by placeId 130801253090344 (id \`c863953b-2d36-42d9-af43-673021ad0825\`). It was in **Play** mode (Focused DataModel: Client) → \`start_stop_play {is_start:false}\` → "Game Stopped" → \`get_studio_state\` confirmed Edit. Every write below went to the Edit datamodel only.
+- Script count stays **64** (\`_build_manifest.py\` asserted manifest == disk set in both directions, 64 == 64). Lune parse check of the probe under the stub: 64 × \`MISSING|nil\`, as expected.
+- **Before** = 56 SAME / 8 STALE / 0 MISSING; **after** = **64/64 byte-identical** by an independent full re-probe. All 8 pushes returned \`VERIFY=SAME\` on the first attempt (zero transient parse-error retries). Largest pushed this run: WorldGenPlanData 162,760 B.
+- Stale set (old→new B): \`client/init.client.luau\` 70,554→70,341 (Script, RunContext Client); \`client/perf/PerfGuardBoot.client.luau\` 1,883→4,827 (Script, Client); \`shared/NightSkyGrade.luau\` 6,878→14,496; \`shared/WorldGenPlanData.luau\` 135,531→162,760; \`server/init.server.luau\` 6,151→6,451 (Script, Server); \`server/systems/LightingSystem.luau\` 42,848→46,648; \`server/systems/PlazaSystem.luau\` 68,595→79,162; \`server/systems/WorldGen.luau\` 34,552→37,211.
+- **The dispatch brief listed 6 files; the hash-diff found 8** — \`client/init.client.luau\` and \`server/systems/WorldGen.luau\` were stale as well (round-13→14 drift outside the brief). Push exactly what differs, never a brief's list. Spec files (\`tests/*.spec.luau\`) are not part of the Rojo project, so the manifest excludes them automatically — nothing to skip by hand.
+- **200k-cap headroom is shrinking again**: \`WorldGenPlan.luau\` is 164,183 B and \`WorldGenPlanData.luau\` 162,760 B — both sync fine, but each has only ~35 KB left before [[script-source-200k-cap-blocks-big-files]] bites. The next data growth in WorldGenPlan should go into a third module, not into either of these.
+- Marker verification (occurrence-count loop vs Python \`.count\` on disk — all equal): PlazaSystem \`TextScaled\`=14, NightSkyGrade \`spaceskybox\`=1, WorldGenPlanData \`568\`=6, PerfGuardBoot \`capture-contract\`=5, init.server \`round-14-2026-12-04\`=1. RunContext probe: Client/JuiceClient/PerfGuardBoot = Client, Server = Server (updates never touch RunContext).
+- Each phase (probe → plan → 8 pushes → re-probe → markers) ran as one codemode script; no \`task.wait()\` was needed — a Source write is a single small edit and Studio never froze. Wall time for the 8 pushes: ~4.5 s.
+- Studio left in Edit mode (\`get_studio_state\`), git tree clean, \`.luau\` mtimes ~300 s quiet before the push (no concurrent writer), no desktop/GUI interaction, no playtest started.
 `,
   "learnings/connect-server-sync-listener-after-handler-exists.md": `---
 type: Learning
@@ -729,13 +742,14 @@ Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessio
 5. Clock.set label lag: the HUD day/night chip lags the LightingSystem ClockTime by up to ~10s (re-derive cadence) — probe Lighting.ClockTime, not the HUD, before night/day captures.
 
 6. ADR-006 chain gate also gates the FTUE starter placement (refused "chain" at permits=2 with 2 businesses) — the starter card is not exempt from the chain.
+
+7. **Round-14 (2026-12-04): the capture contract self-checks at client boot.** \`PerfGuardBoot.client.luau\` now prints one status line comparing \`workspace.CurrentCamera.ViewportSize\` against the 1690x1080 reference frame every critic batch is judged at: \`[capture-contract] OK: viewport WxH >= 1690x1080\`, \`[capture-contract] DEGRADED: … resize the Studio window to 1690x1080 before capture batches\`, or \`[capture-contract] UNKNOWN: no Camera at boot\` (one deferred retry, then reported as unknown, never as passed). This exists because round-13 was shot at 1383x825 — a silently smaller viewport changes vertical FOV, so an A/B against a 1690x1080 reference compares two different framings. **Grep the boot log for \`capture-contract\` and fix DEGRADED before the first shot**; "no DEGRADED line" is not evidence — the OK line is.
 `,
   "learnings/day-night-cycle-rules-out-lighting-bakes.md": `---
 type: Learning
 title: Day/night cycle is a gameplay signal, ruling out static lighting bakes
 description: Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would hide an actual game
 tags: [graphics, design]
-resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
 resource: games/leon-tycoon/src/server/systems/LightingSystem.luau
 timestamp: "2026-12-04T05:15:10.651Z"
 ---
@@ -751,6 +765,8 @@ Because the game uses a real-time 24h clock with business hours as literal mecha
 **Verified/updated 2026-12-04:** \`GOLDEN_TINT_STRENGTH = 0\`, exposure 0.55, never-read \`Technology\` and the live timeOffset all still hold, but the round-08 ambient floor RGB(38,48,66) was superseded by the round-10 night aerial pass (A3): the night palette now reads its floors from \`WorldGenPlan.NIGHT_GLOW\` — ambient 48,60,82 / outdoor 54,68,92. Read the NIGHT_GLOW contract for current numbers, not the older constant.
 
 **Round-13 verified (2026-12-04, source-verified):** all of the above still holds. Two round-13 changes to cite correctly: (1) the dusk ramp was compressed inside \`ClockLogic.darknessAt\` — darkness 0 through 17:00, 0.5 at 17:30 (\`DUSK_HALF_DARKNESS\`), then 0.5 → 1 over 17:30–18:00, full dark for the whole 18:00–06:00 window (anchors: darkness(16:45)=0, darkness(17:40)≈0.63); LightingSystem follows for free because every palette input, the sky grade and the exposure blend on that one number, the lamp/glow passes still flip on the 18:00 \`night\` bucket, and the boot prints \`ClockLogic.duskEvidenceLine()\` so a playtest log states the curve the build actually runs. (2) The night sky grade moved again — \`NightSkyGrade.NIGHT\` is now density 0.22, glare 0.03, haze 1.2, starCount 2400; read NightSkyGrade, not the older round-12 header constants. The \`setupRig()\` guard still re-affirms the NIGHT_GLOW floors (48,60,82 / 54,68,92) and warns on drift.
+
+**Round-14 night dome (2026-12-04, source-verified):** the third round of the contour rings fixed the SOURCE, not the air. Round-13's atmosphere floor still photographed concentric rings plus a brown-amber cast at 22:00, because the atmosphere reads its colour from the SKYBOX and the stock day faces (\`sky512_*\`) are a painted sky (clouds, cream horizon fringe, zenith gradient) whose 40-60 night luminance levels quantise into iso-luminance rings. So at \`darkness >= NightSkyGrade.NIGHT_FACE_SWAP\` (0.90, the last few minutes of dusk) LightingSystem swaps all six Sky faces to the FLAT indoor cube (\`indoor512_*\` — no horizon, no clouds, nothing that can quantise; one content write per dusk / per dawn, pcall-guarded), and \`Atmosphere.Color\` walks \`NightSkyGrade.skyAt\`'s straight per-channel ramp to flat deep navy **RGB(12,18,34)** (the retired night value 28,36,51 sat close enough to grey that a warm skybox band read as amber air), never through the golden tint. Terminology note: the round-14 commit message says "spaceskybox", but the requested \`spaceskybox_1024_*\` face family does NOT exist in this engine build — the flat family actually used is \`indoor512_*\` (verified against the engine content table; \`null_plainsky512_*\` is the documented fallback). The atmosphere three, day faces, day palette and dusk curve are unchanged; day \`atmosphereColor\` now reads \`NightSkyGrade.DAY_SKY\` (214,204,190) so the CORE-07 daylight probe stays byte-identical. The \`[LightingSystem] sky grade\` log line now reports the dome colour and which face family is live.
 `,
   "learnings/deep-red-post-mortem-lessons.md": `---
 type: Learning
@@ -789,6 +805,7 @@ type: Learning
 title: Delegation must stay strictly worse than active play
 description: "Question 10 analysis surfaced a design constraint: because the game has a real-time clock, players are often away, so delegation must remain viable — but a sing"
 tags: [game-design, delegation]
+resource: docs/adr/010-operational-middle-delegation.md
 timestamp: "2026-12-01T18:26:29.980Z"
 ---
 
@@ -814,6 +831,7 @@ type: Learning
 title: "execute_luau has PluginSecurity: direct Script.Source writes bypass the Rojo widget"
 description: The Assistant's execute_luau can write \`Script.Source\` directly with PluginSecurity, enabling a fully programmatic sync path that bypasses the Rojo widget entir
 tags: [rojo, plugin-security, screenshots]
+resource: tools/studio-mcp.cmd
 timestamp: "2026-12-02T15:07:15.972Z"
 ---
 
@@ -828,6 +846,7 @@ type: Learning
 title: Experience must be published before Open Cloud restriction lists it
 description: When restricting an API key by Experience on Roblox, an empty experience list means the place hasn't been published yet — run File → Publish to Roblox As... in 
 tags: [roblox, gotcha]
+resource: tools/cloud.ps1
 timestamp: "2026-12-01T17:59:17.886Z"
 ---
 
@@ -858,7 +877,8 @@ Zoomed-out fidelity (MT reference look) is produced in \`WorldGenPlan.plan()\` �
   - **Skyline**: landmarks must clear the 8..20-stud roofline — a kit tower under the 40-stud floor is REFUSED, not shrunk; PartSpec gained \`rx\`/\`rz\` (XYZ-order degrees) for the clock hands that lie in the ±X/±Z tower faces.
   - **Horizon context**: \`buildHorizon\` emits 32 distant hill/tree-line masses 1,200–1,600 studs out (30–80 studs tall) plus 14 sand/clay shoreline rims along the canal, tagged \`Horizon\`/\`Shoreline\`. WorldGen puts them in **Workspace.Horizon**, a Model with \`ModelStreamingMode.Persistent\` — past the streaming radius a non-persistent model would stream out and never be seen. Idempotence counts them separately: the city marker is \`plan.meta.total\` minus the horizon parts.
 - **Round-08 night pass + pose street** — 44 brass street lamps on the roads (post + globe, tag \`StreetLamp\`, one \`WorldGenPlan.STREET_LAMP\` contract shared with LightingSystem and tests/world_gen_plan.spec.luau — the first plan parts ever placed on a road besides paint). They sit inside the canonical street pose's frustum; \`LifePlan.poseReservations\` reserves citizen/car floors for the five canonical cameras (\`poseBeats\`) and weights lamp-lit rings (\`litRings\`) so night poses read. Name signage switched to screen-resolution **BillboardGui** (\`WorldGenPlan.BillboardSpec\`) so shop names survive compressed captures at 15..40 studs — a SurfaceGui on a 5.6 x 1.05 stud board does not.
-- **Budget**: part CEILING is 20,000 (raised in round-04; asserted by tests/world_gen_plan.spec.luau); box fallback ≈ 8,216 parts (round-08: 8,128 pose-street baseline + 88 street-lamp parts), live kit path ≈ 19,100 parts. \`plan.meta.total\` is PARTS, not buildings. This 20,000 is the kit-city CONTENT ceiling — distinct from PerfBudget.WORLD_PARTS = 61,152 (2,352 slabs × 26), the §13 whole-world capacity bound that PerfGuard prints at boot; the content ceiling is what a worldgen regression trips, the capacity bound is what §13's playtest audit reads.
+- **Round-14 kerbside field-breaking dressing (lives in WorldGenPlanData.luau, the data half)** — 12 street trees / 4 market kiosks / 8 static parked cars (100 parts: 12×3 + 4×4 + 8×6) placed only inside the four judged street frames (\`WorldGenPlanData.DRESSING_POSES\`) and split across each frame's view axis (\`inDressingCone\` / \`poseOffset\`), because the round-13 defects were side-specific (pair1's left-edge lavender field, pair2's bare-tan right half). Three dedicated tags — \`StreetTree\` / \`Kiosk\` / \`ParkedProp\` — deliberately **not** \`Ambience\`: that tag is the shop-slab census (every Ambience part carries a slab id; reusing it would have faked the census). \`WorldGen.init\` prints a per-pose \`leftL/rightR\` count line so a log reader checks the same definitions the placement pass uses.
+- **Budget**: part CEILING is 20,000 (raised in round-04; asserted by tests/world_gen_plan.spec.luau); box fallback ≈ **8,364 parts** (round-14: 8,128 pose-street baseline + 88 lamp parts + round-10 glow/skyline/cranes + 100 street-dressing parts), live kit path ≈ **18,970 parts** (round-14; was ≈19,100 pre-round-10 restatement — WorldGen's header is the authority). \`plan.meta.total\` is PARTS, not buildings. This 20,000 is the kit-city CONTENT ceiling — distinct from PerfBudget.WORLD_PARTS = 61,152 (2,352 slabs × 26), the §13 whole-world capacity bound that PerfGuard prints at boot; the content ceiling is what a worldgen regression trips, the capacity bound is what §13's playtest audit reads.
 
 Gotchas worth remembering:
 
@@ -985,8 +1005,9 @@ Alongside real-time production behavior, the sim carries an internal acceleratab
   "learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md": `---
 type: Learning
 title: "LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources"
-description: "Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,"
+description: "LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose while the CAPTURE pose served by Camera.spec {pose="aerial"} comes from the client pose table in init.client.luau. Round-13 closed the drift; round-14 tightened both to (568,180,380) -> (420,0,208) — 70.8% row-extent fill, corners clip."
 tags: [leon-tycoon, round-12, aerial, capture-contract, critic-protocol]
+resource: games/leon-tycoon/src/shared/WorldGenPlanData.luau
 timestamp: "2026-12-04T05:15:10.651Z"
 ---
 
@@ -995,6 +1016,8 @@ timestamp: "2026-12-04T05:15:10.651Z"
 Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-rig pose (e.g. "(573,190,393)->(420,0,208) plate 69.6%") while the CAPTURE pose actually served by \`Camera.spec {pose="aerial"}\` comes from the client pose table in \`games/leon-tycoon/src/client/init.client.luau\` (~line 771). In round-12 the builder updated WorldGen's rig and claimed the capture pose moved, but the init.client table still held the round-11 pose (636,420,508)->(336,0,208) — the claim was falsified because only one of the two moved. Rule for critics: verify the capture pose by reading \`Camera.spec\`'s printed cframe (or the init.client source), never the WorldGen boot line; and judge plate-fill % from the actual capture, not WorldGen's self-report.
 
 **Round-13 resolution (2026-12-04, source-verified):** the drift was closed — the capture pose was ported to the WorldGen rig: init.client's \`aerial\` pose table entry now reads \`(573, 190, 393) -> (420, 0, 208)\`, matching the WorldGen measuring rig's round-13 values (the round-11 pose (636,420,508) is gone). The verification rule stands: read \`Camera.spec\`'s printed cframe (or the init.client pose table), never the WorldGen boot line.
+
+**Round-14 update (2026-12-04, source-verified):** both sides moved together again — the rig tightened to \`(568, 180, 380) -> (420, 0, 208)\` (\`WorldGenPlanData.AERIAL_EYE\`/\`AERIAL_TARGET\`) and init.client's table mirrors it verbatim. What round-14 bought, measured with a ROW-EXTENT fill (per pixel row, the plate's left-to-right span / frame width — the spec re-derives it): island plate fills **70.8%** of the 1690x1080 capture (round-12's ray-cast measure said 69.5%), clearing the >=60% bar; **three of the four island corners project off-frame** (the plate overflows the capture instead of being inscribed — the critic's "diamond ~50% max"); and the city body fill rises only 44.5% -> **48.3%, which is the composition ceiling**: 60% body fill needs an eye around 130 studs, where every 120-150-stud skyline tower projects above the frame — the 60%-body-fill invariant and the 140-stud tallest-landmark invariant are mutually exclusive with one eye, so clearing 60% on the built body needs a skyline redesign, not another camera nudge. The moving rail consist is now IN frame (lands at px ~1,561) via the extended station track run (\`RAIL_TRACK_RUN\`).
 `,
   "learnings/leontycoon-architecture-transfers-to-luau-lune.md": `---
 type: Learning
@@ -1545,6 +1568,7 @@ type: Learning
 title: rokit add has no non-interactive trust prompt
 description: \`rokit add\` requires an interactive y/N trust confirmation with no flag to skip it, so tools like asphalt must be installed manually (documented in INSTALL.md) 
 tags: [rokit]
+resource: rokit.toml
 timestamp: "2026-12-01T17:43:40.502Z"
 ---
 
@@ -1579,7 +1603,9 @@ timestamp: "2026-12-03T16:48:23.131Z"
 
 Consequence for the sync procedure ([[byte-exact-studio-sync-without-rojo-hash-diff]]): \`games/leon-tycoon/src/shared/WorldGenPlan.luau\` is now 215,885 bytes (was 190,815 in Studio), so it cannot be pushed into Studio by a direct \`execute_luau\` Source write — and **Rojo sets the same property, so Rojo cannot sync it either**. Any source file over ~200 KB must be **split on disk** before it can land in Studio at all.
 
-**RESOLVED 2026-12-03 round-08/09:** WorldGenPlan was split along one seam — \`WorldGenPlan.luau\` (145,015 bytes) keeps the composition + \`plan()\`, \`WorldGenPlanData.luau\` (95,088 bytes) owns the constants, aerial pose maths and every distant-world/street-furniture pass (\`buildHorizon\`, \`buildStreetLamps\`, …). Both halves are far under the cap again; the shared contracts are one aliased table (\`WorldGenPlan.PALETTE == WorldGenPlanData.PALETTE\`), and \`tests/world_gen_plan.spec.luau\` pins the seam (aliases identical, every cross-seam pass exported, moved-family outputs re-derived through the data half). Watch file size during growth rounds: \`wc -c\` on the biggest src files before attempting a sync, and split at a named seam rather than truncating.
+**RESOLVED 2026-12-03 round-08/09:** WorldGenPlan was split along one seam — \`WorldGenPlan.luau\` (145,015 bytes at the split) keeps the composition + \`plan()\`, \`WorldGenPlanData.luau\` (95,088 bytes at the split) owns the constants, aerial pose maths and every distant-world/street-furniture pass (\`buildHorizon\`, \`buildStreetLamps\`, …). Both halves are far under the cap again; the shared contracts are one aliased table (\`WorldGenPlan.PALETTE == WorldGenPlanData.PALETTE\`), and \`tests/world_gen_plan.spec.luau\` pins the seam (aliases identical, every cross-seam pass exported, moved-family outputs re-derived through the data half).
+
+**Round-14 status (2026-12-04, \`wc -c\` verified):** growth continued — \`WorldGenPlan.luau\` is now **164,183 B** and \`WorldGenPlanData.luau\` **162,760 B** (the data half absorbed the aerial pixel-fill maths, the sky/glow contracts and the round-14 kerbside dressing), each ~35 KB under the 200,000-char cap. All 64 Rojo-mapped scripts under \`games/leon-tycoon/src\` were verified byte-identical between disk and the Studio Edit DataModel on 2026-12-04 — both halves sync fine at these sizes. The split-time sizes above are kept as history; \`wc -c\` on the biggest src files before a sync remains the operative rule, and the data half is the one to watch (it more than doubled since the split).
 
 Known engine limit, not an MCP quirk — DevForum threads: "Increase Script Source property character limit from 200,000", "String too long - Trying to edit source of script". Watch file size during growth rounds; check \`wc -c\` on the biggest src files before attempting a sync.
 `,
@@ -1936,7 +1962,7 @@ okf_version: "0.2"
 Auto-generated digest of the most recent conventions, decisions, rules and
 development patterns, plus architecture and global patterns — newest first.
 The actual files live in the wiki subfolders; follow the links (clickable in /wiki).
-Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04:06:22.720Z.
+Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T05:23:12.839Z.
 
 ## Recent Decisions
 
@@ -1977,10 +2003,11 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04
 
 ## Recent Learnings — development patterns
 
-- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-r… (2026-12-04)
-- [LeonTycoon citizen gait is camera-radius-gated with a 24-rig cap — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round 12 critic finding: LeonTycoon's citizen limb swing (LifeView.luau) is gated by \`ANIMATION.radiusStuds=80\` around the CAMERA and capped… (2026-12-04)
+- [Business.place ignored blockId entirely](learnings/business-place-ignored-blockid-entirely.md) — Passing \`blockId=B44\` to \`Business.place\` silently fell through to auto-pick because the function never read \`blockId\`. Now resolves the nam… (2026-12-04)
 - [Byte-exact Studio sync without Rojo: hash-diff, then codemode bash → execute_luau Source writes](learnings/byte-exact-studio-sync-without-rojo-hash-diff.md) — Byte-exact Studio sync without Rojo (Rojo plugin "connected but not patching") (2026-12-04)
 - [Day/night cycle is a gameplay signal, ruling out static lighting bakes](learnings/day-night-cycle-rules-out-lighting-bakes.md) — Because the game uses a real-time 24h clock with business hours as literal mechanics (9–17 / 18–24), a fixed golden-hour lighting bake would… (2026-12-04)
+- [LeonTycoon aerial pose: WorldGen measuring rig vs capture contract are different sources](learnings/leontycoon-aerial-pose-worldgen-measuring-rig-vs-capture-con.md) — Round 12 critic finding (2026-12-04): LeonTycoon has TWO aerial poses that can drift apart. WorldGen's boot line reports its own measuring-r… (2026-12-04)
+- [LeonTycoon citizen gait is camera-radius-gated — sample near the camera and report the ratio](learnings/leontycoon-citizen-gait-is-camera-radius-gated-with-a-24-rig.md) — Round-12 finding, round-13 update: citizen limb swing is gated by ANIMATION.radiusStuds=80 around the CAMERA and capped at ANIMATION.maxNpcs… (2026-12-04)
 - [Studio sync session had no Studio MCP tools: drive StudioMCP.exe via Python MCP stdio client; stop a running Play session; sync under a concurrent repo writer](learnings/studio-sync-mcp-stdio-client-play-mode-concurrent-writer.md) — Round-10 sync (run #49) — MCP tools absent from pi session, Studio found in Play mode, repo being edited live by another agent (2026-12-03)
 - [Critic capture session recipe v2: FTUE cards, custom holds, black-frame diagnosis, streaming-sensitive bound](learnings/critic-capture-session-recipe-v2-ftue-cards-custom-holds-bla.md) — Critic round-09 (2026-12-03) reusable facts for future LeonTycoon capture sessions: (2026-12-03)
 - [Luau long-bracket trap: a JSON array literal \`[[...]]\` is a STRING, not a table — and other execute_luau probe gotchas](learnings/luau-long-bracket-trap-execute-luau-probe-gotchas.md) — Luau long-bracket trap in generated execute_luau code, plus two probe-API gotchas (2026-12-03)
@@ -1996,7 +2023,6 @@ Regenerated on every wiki write and on wiki_mark_synced. Generated 2026-12-04T04
 - [Rojo stale-sync failure mode: plugin reconnect persists stale place](learnings/rojo-stale-sync-plugin-reconnect-persists-stale.md) — When Studio is reopened mid-round (here at 11:46) its Rojo plugin can show as connected while the place is actually frozen at an old checkpo… (2026-12-02)
 - [Rojo plugin 'Edit tree is stale' disconnect](learnings/rojo-plugin-edit-tree-is-stale-disconnect.md) — During long sessions the Rojo plugin can disconnect with an 'Edit tree is stale' error mid-task. When this happens, do NOT chase computer-us… (2026-12-02)
 - [M2 wave order fixed: permits → auctions → offline → campaigns → leaderboards → advisor/hardening](learnings/m2-wave-order-fixed-permits-auctions-offline.md) — Wave M2 was frozen into a 6-piece sequential battle plan mapped to files and ADRs (001/002/004/005/006/007/009/015/016), with acceptance cri… (2026-12-02)
-- [Stray Windows-reserved nul file blocks git](learnings/stray-windows-reserved-nul-file-blocks-git.md) — A builder can emit a file literally named \`nul\`, a Windows reserved name that git cannot stage/commit normally, blocking commits. Remove it … (2026-12-02)
 
 ## Architecture
 
@@ -2020,7 +2046,7 @@ timestamp: "2026-12-03T14:52:21.225Z"
 
 **roblox.game** is a multi-game Roblox monorepo managed by [moon](https://moonrepo.dev) (moon 2.6.8). It currently holds three games — \`games/starter\`, \`games/example-arena\`, and \`games/leon-tycoon\` — sharing one strict-Luau library (\`lib/shared/\`), one pinned toolchain (\`rokit.toml\`: rojo, selene, stylua, luau-lsp, lune, wally), and one per-game quality gate (\`tools/check.cmd <game>\` / \`moon run <game>:check\`). Code lives on disk and syncs into Roblox Studio via Rojo.
 
-The current build effort is **LeonTycoon** (\`games/leon-tycoon\`), a Monopoly-Tycoon-style persistent shared-city tycoon: 16 locked decisions in \`docs/adr/0001–0016\` (grill-docs interview in \`CONTEXT.md\`), ground-truth research in \`docs/research/\`, visual fidelity refs in \`docs/reference/visual-refs/monopoly-tycoon/\`. Its M1 core loop (place → staff → settle → ledger) is playable and playtest-verified, with a city life layer (LTY-24: sidewalks, 120 NPC citizens, cars, buses), day/night lighting (LTY-25), V2 streetscape worldgen (LTY-26: lane paint, crosswalks, park trees, street names, docks), the plots-first world + round-03/05 aerial passes (plots-first composition per DECISIONS revision 2026-12-01b — implemented in WorldGenPlan, per-slab roof dressing, landmark skyline, horizon ring), and wave M3 (FTUE seven-step machine, Juice feedback, Cosmetics per ADR-013, PerfGuard fps ladder, StreamingEnabled) landed on top; round-04/06 fidelity passes covered typography, two-band walls/signage, market price elasticity (loss days reachable) and streak-chip truth, with the custom golden-hour tint disabled per user decision; round-07/08 added the aerial capture pack (capture-ready QA markers, Theme.cardFits capture aids, Camera.spec pose contract), a moving RailSystem consist, 44 WorldGen street lamps + a lifted night-lighting floor, LifePlan pose beats/reservations with night citizen clustering, and the BillboardGui signage switch (WorldGenPlan is now ~216 KB — over Roblox's 200k-char \`Script.Source\` cap, so it must be split on disk before it can sync into Studio). Build state is tracked in \`games/leon-tycoon/design/PROGRESS.md\` and \`features.json\` (49 features, 14 done), with visual-fidelity rounds and evidence bundles under \`design/rounds/\`.
+The current build effort is **LeonTycoon** (\`games/leon-tycoon\`), a Monopoly-Tycoon-style persistent shared-city tycoon: 16 locked decisions in \`docs/adr/0001–0016\` (grill-docs interview in \`CONTEXT.md\`), ground-truth research in \`docs/research/\`, visual fidelity refs in \`docs/reference/visual-refs/monopoly-tycoon/\`. Its M1 core loop (place → staff → settle → ledger) is playable and playtest-verified, with a city life layer (LTY-24: sidewalks, 120 NPC citizens, cars, buses), day/night lighting (LTY-25), V2 streetscape worldgen (LTY-26: lane paint, crosswalks, park trees, street names, docks), the plots-first world + round-03/05 aerial passes (plots-first composition per DECISIONS revision 2026-12-01b — implemented in WorldGenPlan, per-slab roof dressing, landmark skyline, horizon ring), and wave M3 (FTUE seven-step machine, Juice feedback, Cosmetics per ADR-013, PerfGuard fps ladder, StreamingEnabled) landed on top; round-04/06 fidelity passes covered typography, two-band walls/signage, market price elasticity (loss days reachable) and streak-chip truth, with the custom golden-hour tint disabled per user decision; round-07/08 added the aerial capture pack (capture-ready QA markers, Theme.cardFits capture aids, Camera.spec pose contract), a moving RailSystem consist, 44 WorldGen street lamps + a lifted night-lighting floor, LifePlan pose beats/reservations with night citizen clustering, and the BillboardGui signage switch; round-13/14 (2026-12-04) compressed the dusk curve (darkness 0.5 at 17:30, full dark by 18:00), tightened the aerial pose to (568,180,380)→(420,0,208) — island plate at 70.8% row-extent fill (≥60% bar, corners clip; ~48% city-body fill is the measured composition ceiling), swapped the night sky to a flat indoor-cube dome (\`indoor512_*\`) with a per-channel navy ramp RGB(12,18,34) that kills the contour rings and brown-amber cast the atmosphere inherited from the painted day faces, fixed the plaza wall rows TextScaled regression with canvas-pixel sizing + a draw-time assertion, added kerbside field dressing (12 trees / 4 kiosks / 8 parked cars, tags StreetTree/Kiosk/ParkedProp) and a PerfGuardBoot boot capture-contract viewport check (1690x1080). WorldGenPlan's round-08 size overflow is RESOLVED: the module was split on disk into \`WorldGenPlan.luau\` (164,183 B) + \`WorldGenPlanData.luau\` (162,760 B), both syncing byte-exactly into Studio (all 64 Rojo-mapped scripts identical, 2026-12-04). Build state is tracked in \`games/leon-tycoon/design/PROGRESS.md\` and \`features.json\` (49 features, 14 done), with visual-fidelity rounds and evidence bundles under \`design/rounds/\`.
 
 Layout:
 
@@ -2256,6 +2282,12 @@ timestamp: "2026-12-02T10:19:28.105Z"
 # Critic A/B evaluation loop
 
 A recurring critic loop that re-shoots poses, runs blind A/B against four street refs plus an aerial ref, records traffic-motion video, verifies live behaviors (night restage, park refusals), and scores UI. Round-02: 0/7 accepted but street fidelity 26%→56%, aerial 55%→80%. Verdicts post to the progress page.
+
+**Round-14 (2026-12-04): the build now self-reports the loop's three hygiene contracts in the boot log** — grep these before judging any capture batch:
+
+- \`[capture-contract]\` — PerfGuardBoot's client-boot viewport check against the 1690x1080 reference frames (OK / DEGRADED / UNKNOWN; round-13 was shot at 1383x825, which silently changed vertical FOV).
+- \`[plaza] wall rows VERIFIED/FAIL\` — the draw-time assertion that every plaza board row label fills >50% of its row's pixel height on the canvas the surface is showing right now (the round-13 TextScaled regression: labels froze at 8 px while the round-13 proximity canvas grew 1.5x→3x). Verdict + pixel math are also recorded as \`rowTextVerified\`/\`rowTextPx\`/\`rowBandPx\` attributes on the wall model.
+- \`[sync] code state round-14-2026-12-04\` — the per-round canary (orchestrator protocol: it bumps EVERY round, even when init.server is otherwise untouched) that identifies which code state a session's log came from; round-13 shipped a build still printing \`round-12-2026-12-04\`.
 `,
   "pages/entities/index.md": `# Entities
 
