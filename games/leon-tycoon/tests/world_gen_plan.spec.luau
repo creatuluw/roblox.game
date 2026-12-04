@@ -57,6 +57,15 @@
 --     asserted inside its own canonical frame (re-derived with WorldGenPlanData.inDressingCone), on
 --     BOTH sides of that frame's view axis (the two defects are side-specific), clear of every
 --     street-lamp station, and at least two pieces sit in pair1's left edge and pair2's right half;
+--   * round-19 CANONICAL-EYE EXCLUSION (round-15 critic item 4, asked twice: "a two-sphere lollipop
+--     kerb tree sits dead-centre in the avenue-a canonical camera (~25% of the frame, 1-2 studs from
+--     the eye) and blocks business-row's left third"): the dressing pass now answers EVERY canonical
+--     camera, not just its own frame — 7 eyes / view segments (Camera.spec + LifePlan.POSE_BEATS) at
+--     a 7-stud radius. Measured on the round-16 build, StreetTree_business-row_3_Trunk stood 0.67
+--     studs off the business-row view ray; the refusal slides that station to its next kerb slot and
+--     the same measurement now reads 7.7. The specs re-derive both shapes (eye sphere and ray tube)
+--     without trusting the placement helper, pin the meta report and the one-line boot print, and
+--     assert the quota (12 trees / 4 kiosks / 8 cars), ground contact and build-to-build determinism;
 --   * round-05 AERIAL LIFE + BRIDGE CONTINUITY: three 8-part boats moored in the canal, a two-car
 --     train on the station's track pair, and the landings / parapets / quays that make a bridge
 --     read as a bridge from a shallow camera;
@@ -169,6 +178,8 @@ type PlanMeta = {
 	-- Round-10 night aerial glow (A3): 2 plates x NIGHT_GLOW.layers nested Neon sheets.
 	cityGlowCount: number,
 	cityGlowPartCount: number,
+	-- Round-19 canonical-eye no-block contract (see WorldGenPlan.PlanMeta).
+	dressingEyeClearance: { { name: string, studs: number } },
 	-- Round-05 aerial life + bridge continuity.
 	canalBoatCount: number,
 	railTrainCount: number,
@@ -5106,6 +5117,259 @@ return function(t, m)
 				if string.find(part.name, "_Canopy$") ~= nil then
 					assert(part.sx >= 6, `canopy "{part.name}" is only {part.sx} studs across`)
 				end
+			end
+		end
+	)
+
+	-- ── round-19: the canonical-eye no-block contract (critic round-15 item 4, asked twice) ──────
+	-- The defect: a two-sphere lollipop kerb tree stood 1-2 studs from the avenue-a eye and covered
+	-- ~25% of that frame, and another blocked business-row's left third (pair fidelity 83%->70%,
+	-- 85%->71%). The cause was structural: the dressing pass only ever asked its OWN frame, so a piece
+	-- planted for one camera was legal standing in another camera's near field (measured on the
+	-- round-16 build: Kiosk_business-row_2 stood 1.36 studs off the business-row view RAY, its sign
+	-- 0.78). These specs re-measure BOTH shapes of the contract — the 7-stud eye sphere and the
+	-- 7-stud tube round every eye->target view ray — without trusting the placement pass, and pin the
+	-- boot line the critic greps.
+
+	local EYE_RADIUS = WorldGenPlanData.EYE_CLEAR_RADIUS
+
+	local function dressingAnchors(): { PartSpec }
+		local out: { PartSpec } = {}
+		for _, prefix in { "StreetTree_", "Kiosk_", "ParkedCar_" } do
+			for _, part in anchorsMatching(prefix) do
+				table.insert(out, part)
+			end
+		end
+		return out
+	end
+
+	local function findEye(name: string)
+		for _, eye in WorldGenPlanData.CANONICAL_EYES do
+			if eye.name == name then
+				return eye
+			end
+		end
+		return nil
+	end
+
+	t:test(
+		"street dressing: the canonical-eye table mirrors the Camera.spec poses and the LifePlan beats",
+		function()
+			local eyes = WorldGenPlanData.CANONICAL_EYES
+			assert(#eyes == 7, `{#eyes} canonical eyes, expected 7`)
+			-- name, eye (x, y, z), target (x, y, z) — copied from init.client's `Camera.spec` poseNames
+			-- (aerial / street / plaza / golden / night) and LifePlan.POSE_BEATS (avenue-a,
+			-- business-row, bakery-corner, old-town, night-street = the avenue camera again).
+			local expected = {
+				{ name = "avenue-a", eye = { 352, 13, 140 }, target = { 300, 8, 208 } },
+				{ name = "business-row", eye = { 66, 11, 130 }, target = { 220, 9, 220 } },
+				{ name = "bakery", eye = { 60, 11, 60 }, target = { 76, 9, 76 } },
+				{ name = "plaza", eye = { 280, 10, 246 }, target = { 280, 6, 208 } },
+				{ name = "night-avenue", eye = { 352, 13, 140 }, target = { 300, 8, 208 } },
+				{ name = "aerial", eye = { 568, 180, 380 }, target = { 420, 0, 208 } },
+				{ name = "street", eye = { 36, 13, 36 }, target = { 0, 7, 0 } },
+			}
+			for index, row in expected do
+				local eye = eyes[index]
+				assert(eye.name == row.name, `eye {index} is "{eye.name}", expected "{row.name}"`)
+				assert(
+					eye.eye.x == row.eye[1] and eye.eye.y == row.eye[2] and eye.eye.z == row.eye[3],
+					`{row.name}: eye is ({eye.eye.x}, {eye.eye.y}, {eye.eye.z}), the capture moved`
+				)
+				assert(
+					eye.target.x == row.target[1]
+						and eye.target.y == row.target[2]
+						and eye.target.z == row.target[3],
+					`{row.name}: target is ({eye.target.x}, {eye.target.y}, {eye.target.z}), the capture moved`
+				)
+				assert(
+					eye.radius == 7,
+					`{row.name}: exclusion radius {eye.radius}, expected 7 studs`
+				)
+			end
+			assert(EYE_RADIUS == 7, `EYE_CLEAR_RADIUS is {EYE_RADIUS}, expected 7`)
+			-- night-avenue IS the avenue camera after dark, so the same tree blocks both frames.
+			local night = findEye("night-avenue")
+			local avenue = findEye("avenue-a")
+			assert(night ~= nil and avenue ~= nil, "the avenue eyes are missing")
+			assert(
+				night.eye.x == avenue.eye.x and night.eye.z == avenue.eye.z,
+				"night-avenue is not the avenue-a camera"
+			)
+			-- A fresh copy: a caller cannot corrupt the contract every later plan reads.
+			local copy = WorldGenPlanData.canonicalEyes()
+			copy[1].eye.x = 0
+			assert(
+				WorldGenPlanData.CANONICAL_EYES[1].eye.x == 352,
+				"canonicalEyes() hands out the live contract table"
+			)
+		end
+	)
+
+	t:test(
+		"street dressing: no piece stands inside a canonical eye sphere or on a view ray",
+		function()
+			local anchors = dressingAnchors()
+			assert(
+				#anchors == 24,
+				`{#anchors} dressing anchors, expected 12 trees + 4 kiosks + 8 cars`
+			)
+			local worstEye, worstRay = math.huge, math.huge
+			for _, eye in WorldGenPlanData.CANONICAL_EYES do
+				for _, anchor in anchors do
+					local dx, dz = anchor.x - eye.eye.x, anchor.z - eye.eye.z
+					local toEye = math.sqrt(dx * dx + dz * dz)
+					-- Re-derived here, not read back through eyeClearanceAt: the spec measures the RAY
+					-- independently, so a bug in the shared helper cannot hide a blocked frame.
+					local toRay = WorldGenPlanData.pointSegmentDistance(
+						anchor.x,
+						anchor.z,
+						eye.eye.x,
+						eye.eye.z,
+						eye.target.x,
+						eye.target.z
+					)
+					assert(
+						toEye >= eye.radius - 1e-6,
+						`"{anchor.name}" stands {toEye} studs from the {eye.name} eye (bar {eye.radius})`
+					)
+					assert(
+						toRay >= eye.radius - 1e-6,
+						`"{anchor.name}" stands {toRay} studs off the {eye.name} view ray (bar {eye.radius})`
+					)
+					worstEye = math.min(worstEye, toEye)
+					worstRay = math.min(worstRay, toRay)
+				end
+			end
+			-- The rule is doing WORK, not passing vacuously: the tightest piece still hugs the bar
+			-- (measured 7.7 on this build; before the fix it was 0.7, the round-15 defect), and nothing
+			-- of the dressing was simply exiled from the frames.
+			assert(
+				worstRay <= EYE_RADIUS + 5,
+				`the nearest dressing piece is {worstRay} studs off every view ray — the kerbs were emptied`
+			)
+			assert(worstEye >= EYE_RADIUS, `a piece stands {worstEye} studs from an eye`)
+		end
+	)
+
+	t:test(
+		"street dressing: the boot line reports >= 7 studs of eye clearance for every ground pose",
+		function()
+			local stations: { { x: number, z: number } } = {}
+			for _, anchor in dressingAnchors() do
+				table.insert(stations, { x = anchor.x, z = anchor.z })
+			end
+			local report = WorldGenPlanData.eyeClearanceReport(stations)
+			assert(
+				#report == #WorldGenPlanData.CANONICAL_EYES,
+				`{#report} clearance rows, expected one per canonical eye`
+			)
+			-- The meta field is the SAME measurement (WorldGenPlan.plan reads the final part list), so a
+			-- critic's log line and the spec cannot disagree.
+			local meta = plan.meta.dressingEyeClearance
+			assert(#meta == #report, `{#meta} meta rows, expected {#report}`)
+			for index, row in report do
+				assert(
+					meta[index].name == row.name,
+					`meta row {index} is {meta[index].name}, expected {row.name}`
+				)
+				assert(
+					math.abs(meta[index].studs - row.studs) < 1e-9,
+					`{row.name}: meta says {meta[index].studs} studs, the parts measure {row.studs}`
+				)
+				if row.name ~= "aerial" then
+					assert(
+						row.studs >= EYE_RADIUS,
+						`{row.name}: {row.studs} studs of dressing eye clearance, bar {EYE_RADIUS}`
+					)
+				end
+			end
+			-- The line the critic greps: every eye named, one decimal each, comma separated. `aerial` is
+			-- the one pose exempt from the ground bar (its eye is 180 studs up), so it is asserted to be
+			-- REPORTED rather than to clear 7 — a missing aerial column would hide a change of that pose.
+			local line = WorldGenPlanData.eyeClearanceLine(report)
+			for _, row in report do
+				assert(
+					string.find(line, `{row.name} `, 1, true) ~= nil,
+					`the boot line omits {row.name}: {line}`
+				)
+			end
+			local _, commas = string.gsub(line, ",", ",")
+			assert(commas == #report - 1, `the boot line has {commas} separators: {line}`)
+			assert(string.find(line, "%.", 1) ~= nil, `the boot line carries no decimals: {line}`)
+		end
+	)
+
+	t:test(
+		"street dressing: blocked stations slid to their next kerb slot - quotas, ground contact, determinism",
+		function()
+			local anchors = dressingAnchors()
+			local trees, kiosks, cars = 0, 0, 0
+			for _, anchor in anchors do
+				if string.find(anchor.name, "_Trunk$") ~= nil then
+					trees += 1
+				elseif string.find(anchor.name, "_Plinth$") ~= nil then
+					kiosks += 1
+				else
+					cars += 1
+				end
+			end
+			-- The refusal may MOVE a piece, never delete one: the quota is round-16's split (the avenue
+			-- frame is pedestrian, so the twelve trees / four kiosks / eight cars live in the other three).
+			assert(
+				trees == WorldGenPlanData.DRESSING_TREE_TOTAL
+					and kiosks == WorldGenPlanData.DRESSING_KIOSK_TOTAL
+					and cars == WorldGenPlanData.DRESSING_CAR_TOTAL,
+				`{trees} trees / {kiosks} kiosks / {cars} cars, expected 12 / 4 / 8`
+			)
+			-- On-street, not floating: every station sits in the kerb band of a real road line, and every
+			-- tree / kiosk stands ON the road top — a slid station may not end up hovering over the field.
+			for _, anchor in anchors do
+				local lateral = math.min(distanceToRoadLine(anchor.x), distanceToRoadLine(anchor.z))
+				assert(
+					lateral >= 4.3 and lateral <= 8,
+					`"{anchor.name}" is {lateral} studs off a road line — not a kerb slot`
+				)
+				if string.find(anchor.name, "_Body$") == nil then
+					assert(
+						math.abs((anchor.y - anchor.sy / 2) - 0.75) < 1e-6,
+						`"{anchor.name}" stands at y {anchor.y - anchor.sy / 2}, not on the road top`
+					)
+				end
+			end
+			-- ...and every parked car is grounded on its four wheels (the body rides the chassis lift).
+			local wheels = 0
+			for _, part in tagged(WorldGenPlanData.PARKED_PROP_TAG) do
+				if string.find(part.name, "_Wheel") ~= nil then
+					wheels += 1
+					assert(
+						math.abs((part.y - part.sy / 2) - 0.75) < 1e-6,
+						`wheel "{part.name}" floats at y {part.y - part.sy / 2}`
+					)
+				end
+			end
+			assert(wheels == 32, `{wheels} parked wheels, expected 8 cars x 4`)
+			-- Deterministic: the same seed and the same candidate order pick the same stations, so a
+			-- reconnect or a second server sees the same street.
+			local second = WorldGenPlan.plan(CityLogic)
+			local again: { PartSpec } = {}
+			for _, prefix in { "StreetTree_", "Kiosk_", "ParkedCar_" } do
+				for _, part in second.parts do
+					if string.sub(part.name, 1, #prefix) == prefix and isDressingAnchor(part) then
+						table.insert(again, part)
+					end
+				end
+			end
+			assert(
+				#again == #anchors,
+				`the second plan placed {#again} anchors, the first {#anchors}`
+			)
+			for index, anchor in anchors do
+				local other = again[index]
+				assert(
+					other.name == anchor.name and other.x == anchor.x and other.z == anchor.z,
+					`station {index} moved between two builds: "{anchor.name}" -> "{other.name}"`
+				)
 			end
 		end
 	)
