@@ -548,6 +548,12 @@ local function buildPedModel(actor: Actor): Model
 			Enum.Material.SmoothPlastic
 		)
 		part.CFrame = CFrame.new(Vector3.new(spec.x, spec.y, spec.z))
+		-- ROUND-20 (user): real-life bodies — the torso and head are SOLID, so a player walking
+		-- the sidewalk bumps into a citizen instead of passing through them. Limbs stay thin air
+		-- (no snagging), and CanQuery/CanTouch stay false so the life layer never eats a QA ray.
+		if spec.name == "Torso" or spec.name == "Head" then
+			part.CanCollide = true
+		end
 		if spec.face then
 			-- The bundled Roblox smiley: 'rbxasset://textures/face.png' ships with the client, so this
 			-- costs no upload and cannot rot into a broken-asset box.

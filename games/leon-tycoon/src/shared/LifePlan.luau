@@ -657,10 +657,13 @@ local BUS_LOOP_COUNT = 3
 --- Night: the base drops to a fraction of one, which is what turns the surviving ~30% of the crowd
 --- (96 of 320) into clusters under the lit windows instead of a thin scatter over 48 dark rings. The
 --- framed rings are lit (street lamps line every road), so they are where the small hours survive.
+-- ROUND-20 (user): the square is a calm promenade, not a crowd magnet — consumers walk the
+-- STREETS and the business frontages, so park drops to a mild scenic boost and shop stays the
+-- biggest draw (a consumer city).
 local DAY_SPREAD =
-	{ base = 1, park = 3.5, shop = 4.5, ambience = 1.4, owned = 0.8, frames = 1.4, max = 8 }
+	{ base = 1, park = 1.2, shop = 4.5, ambience = 1.4, owned = 0.8, frames = 1.4, max = 8 }
 local NIGHT_SPREAD =
-	{ base = 0.15, park = 4, shop = 5, ambience = 0.5, owned = 1.2, frames = 2.4, max = 7 }
+	{ base = 0.15, park = 1.5, shop = 5, ambience = 0.5, owned = 1.2, frames = 2.4, max = 7 }
 -- How many placed businesses one ring may stack: a block with three bakeries is busier than a
 -- block with one, but a shop frontage is not worth an unlimited crowd.
 local SHOP_STACK_MAX = 3
@@ -1058,23 +1061,16 @@ function LifePlan.pedRoutes(): { Route }
 		for col = 1, BLOCKS_W do
 			local points: { Waypoint }
 			if isParkBlock(row, col) then
+				-- ROUND-20 (user): NOBODY walks the mayor square or the green. All four park
+				-- blocks walk the park's OUTER sidewalk perimeter — the real streets around the
+				-- 2x2 park, where the shops and crosswalks are. The apron/terrace is decor only.
+				local ox0, _, oz0 = ringBounds(3, 4, SIDEWALK_OFFSET)
+				local _, ox1, _, oz1 = ringBounds(4, 5, SIDEWALK_OFFSET)
 				points = {
-					{
-						x = PLAZA_CENTER_X - PLAZA_APRON_RADIUS,
-						z = PLAZA_CENTER_Z - PLAZA_APRON_RADIUS,
-					},
-					{
-						x = PLAZA_CENTER_X + PLAZA_APRON_RADIUS,
-						z = PLAZA_CENTER_Z - PLAZA_APRON_RADIUS,
-					},
-					{
-						x = PLAZA_CENTER_X + PLAZA_APRON_RADIUS,
-						z = PLAZA_CENTER_Z + PLAZA_APRON_RADIUS,
-					},
-					{
-						x = PLAZA_CENTER_X - PLAZA_APRON_RADIUS,
-						z = PLAZA_CENTER_Z + PLAZA_APRON_RADIUS,
-					},
+					{ x = ox0, z = oz0 },
+					{ x = ox1, z = oz0 },
+					{ x = ox1, z = oz1 },
+					{ x = ox0, z = oz1 },
 				}
 			else
 				local x0, x1, z0, z1 = ringBounds(row, col, SIDEWALK_OFFSET)
@@ -1935,7 +1931,7 @@ local POSE_BEATS: { PoseBeat } = {
 		-- cars in the whole city) it starved every block ring. 1 is what 40 studs of lane can
 		-- honestly carry: ~14 cars, one every 41 studs, with the crowd this frame always had (25p).
 		name = "avenue-a",
-		peds = 8,
+		peds = 6,
 		cars = 1,
 		phase = "day",
 		pose = copiedPose("avenue", "avenue-a"),
@@ -1978,7 +1974,7 @@ local POSE_BEATS: { PoseBeat } = {
 		-- The 22:00 street shot of the round-03 log is the avenue-a camera again, judged after dark
 		-- (round-07 read 0p/0c there). The floor is lower, but its people must be on a LIT ring.
 		name = "night-street",
-		peds = 6,
+		peds = 5,
 		-- ROUND-16 (#1): 2 -> 1, for the same reason avenue-a dropped to 1 — it is the same camera,
 		-- and this floor is the one the plan would otherwise have to over-reserve.
 		cars = 1,
